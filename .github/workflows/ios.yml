@@ -95,11 +95,13 @@ jobs:
           path: ${{ runner.temp }}/KeyForge.xcresult
           if-no-files-found: ignore
 
-  # Le lancement de l'app et de l'extension sur le simulateur, à part : sur les Mac de
-  # GitHub, simctl se bloque parfois au point d'emporter le runner. Ce job peut échouer
-  # sans rendre la CI rouge ; la compilation et les tests restent dans le job principal.
+  # Le lancement de l'app et de l'extension sur le simulateur, à part et seulement à la
+  # demande (Actions → iOS → Run workflow) : sur l'image xcode-27 de GitHub, simctl fige
+  # le runner jusqu'à l'annulation, sans journal. Les tests du job principal tournent
+  # déjà dans l'app lancée sur le simulateur.
   simulator:
     name: Launch on the simulator (indicative)
+    if: github.event_name == 'workflow_dispatch'
     needs: build-and-test
     runs-on: xcode-27
     continue-on-error: true
