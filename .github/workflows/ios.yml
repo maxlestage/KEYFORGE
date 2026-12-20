@@ -24,7 +24,7 @@ jobs:
     # Xcode 27 et le SDK iOS 27, exigés par App Store Connect à partir d'avril 2027
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: ios
@@ -87,13 +87,78 @@ jobs:
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
           exit $status
 
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: KeyForge-xcresult
+          path: ${{ runner.temp }}/KeyForge.xcresult
+          if-no-files-found: ignore
+
+  # Le lancement de l'app et de l'extension sur le simulateur, à part : sur les Mac de
+  # GitHub, simctl se bloque parfois au point d'emporter le runner. Ce job peut échouer
+  # sans rendre la CI rouge ; la compilation et les tests restent dans le job principal.
+  simulator:
+    name: Launch on the simulator (indicative)
+    needs: build-and-test
+    runs-on: xcode-27
+    continue-on-error: true
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Select the newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sed -E 's/.*Xcode_([0-9.]+)\.app/\1 &/' \
+            | grep -viE "beta|release_candidate" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2)
+          echo "Using $xcode"
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      - name: Build
+        run: |
+          set +e
+          xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
+          [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
+          exit $status
+
+      - name: Pick an iPhone simulator
+        id: sim
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          phones = []
+          for runtime, devices in data.items():
+              if "iOS" not in runtime:
+                  continue
+              version = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit())
+              for d in devices:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      phones.append((version, d["name"], d["udid"]))
+          phones.sort()
+          if not phones:
+              sys.exit("no iPhone simulator available")
+          print(phones[-1][2])
+          name, version = phones[-1][1], ".".join(map(str, phones[-1][0]))
+          print(f"{name} (iOS {version})", file=sys.stderr)
+          ')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+
       # Indicative : sur un runner lent, simctl peut dépasser ses limites alors que tout
       # va bien. Le démarrage de l'app est déjà vérifié par l'étape Test (les tests
       # tournent dans l'app lancée sur le simulateur) ; cette étape ajoute la capture et
       # l'enregistrement de l'extension, sans bloquer la CI.
       - name: Run on the simulator (app and AutoFill extension)
-        continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 10
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
@@ -163,10 +228,3 @@ jobs:
           path: ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
-      - name: Upload the test results
-        if: failure()
-        uses: actions/upload-artifact@v5
-        with:
-          name: KeyForge-xcresult
-          path: ${{ runner.temp }}/KeyForge.xcresult
-          if-no-files-found: ignore
