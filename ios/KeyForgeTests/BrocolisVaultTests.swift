@@ -110,6 +110,6 @@ final class BrocolisVaultTests: XCTestCase {
         let key = BrocolisHasard.bytes(32)
         let sealed = try VaultSeal.seal(items, key: key, crypto: crypto)
         let json = try BrocolisV4.acceptPSK(String(decoding: sealed, as: UTF8.self), key: key, crypto: crypto)
-        XCTAssertEqual(try JSONDecoder().decode([VaultItem].self, from: Data(json.utf8)), items)
+        XCTAssertEqual(try VaultContents.decode(Data(json.utf8)).items, items)
     }
 }
