@@ -1,0 +1,23 @@
+# Diagnostic : les versions de Xcode et des SDK iOS installées sur les runners macOS.
+# Lancement manuel.
+name: Xcode versions
+
+on:
+  workflow_dispatch:
+
+jobs:
+  xcodes:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Installed Xcode versions and iOS SDKs
+        run: |
+          sw_vers -productVersion
+          for x in /Applications/Xcode*.app; do
+            sdk=$(DEVELOPER_DIR="$x/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo "?")
+            echo "$x → iOS SDK $sdk"
+          done
