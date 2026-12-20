@@ -148,10 +148,12 @@ struct BrocolisVault {
             remote = try VaultSeal.openContents(data, key: common, crypto: AppleCrypto.self)
         }
         let merged = VaultMerge.merge(contents, remote)
-        if merged != remote || (try syncVault.load()) == nil {
+        let cloudIsEmpty = try syncVault.load() == nil
+        if merged != remote || cloudIsEmpty {
             try syncVault.save(VaultSeal.seal(merged, key: common, crypto: AppleCrypto.self))
         }
-        let rekey = previousKey != common || (try key.load()).map({ [UInt8]($0) }) != common
+        let deviceKey = try key.load().map { [UInt8]($0) }
+        let rekey = previousKey != common || deviceKey != common
         // Rien de neuf pour cet appareil : son coffre est déjà à jour.
         if merged != contents || rekey || !isSealed() {
             try vault.save(VaultSeal.seal(merged, key: common, crypto: AppleCrypto.self))
