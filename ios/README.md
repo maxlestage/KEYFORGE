@@ -21,6 +21,7 @@ Application SwiftUI pour iPhone et iPad, iOS 17 ou plus récent, sans aucune dé
 | **Vers Mots de passe** | Sur iOS 26 et plus récent, *Réglages → iPhone et Mots de passe → Transférer vers l'app Mots de passe* copie les identifiants du coffre (identifiant, mot de passe, site) dans l'app Mots de passe d'Apple ou un autre gestionnaire, par l'échange d'identifiants d'iOS (format CXF de la FIDO Alliance), après Face ID. Ils sont alors synchronisés par le trousseau iCloud et restent disponibles sans KeyForge. Les notes ne sont pas transférées. |
 | **Codes de validation** | Chaque entrée peut porter un **code de validation (2FA)** : KeyForge calcule le code TOTP (RFC 6238 : SHA-1, SHA-256 ou SHA-512, 6 à 8 chiffres, période de 5 à 300 s) sur l'appareil. Ajout par le scanner de QR code, une clé secrète collée ou un lien `otpauth://` ; la fiche affiche le code du moment et son compte à rebours. KeyForge déclare le schéma `otpauth` : il peut être choisi dans *Réglages → Général → Remplissage automatique et mots de passe → Configurer les codes dans*, et les liens et QR codes de configuration s'y ouvrent alors. Sur iOS 18 et plus récent, l'extension propose le code au-dessus du clavier dans les champs de code de validation, après Face ID ; iOS ne reçoit que le site et un libellé, jamais le secret. |
 | **Enregistrer** | Sur iOS 26.2 et plus récent, après une inscription ou un changement de mot de passe dans Safari ou une app, iOS propose d'enregistrer l'identifiant **dans KeyForge** (capacité `SupportsSavePasswordCredentials`, `ASSavePasswordRequest`). `VaultSave` décide : même site et même identifiant, le mot de passe est mis à jour ; sinon une nouvelle entrée ; déjà à jour, rien. Avec la clé du coffre dans la Secure Enclave, l'extension affiche une confirmation après Face ID ; avec le verrouillage biométrique coupé, un nouvel identifiant est enregistré sans rien afficher, et un remplacement demande toujours l'accord du propriétaire. |
+| **Synchronisation** | *Réglages → Synchroniser avec iCloud*, comme l'app Mots de passe d'Apple : le coffre (identifiants, codes de validation, notes, favoris) et les réglages partagés passent par le **trousseau iCloud**, chiffré de bout en bout par Apple, sur tous les appareils du compte. Le coffre y reste scellé par Brocolis. Activée sur un appareil, la synchronisation l'est sur tous ; coupée sur un, chacun garde son coffre. |
 | **Recevoir** | Collez un message `[[BROCOLIS:v4:…]]` chiffré pour vous : le secret s'affiche avec l'empreinte de l'expéditeur, à copier ou à ranger dans le coffre. |
 
 Niveaux de robustesse selon l'entropie : moins de 28 bits *Très faible*, moins de 36 *Faible*,
@@ -139,6 +140,30 @@ de 160 octets, clé ML-KEM-768 de cliquet), scellé à nouveau avec une clé ép
 automatique, jamais synchronisés ni restaurés ailleurs (`WhenUnlockedThisDeviceOnly`) :
 `BrocolisVault` les lit et les écrit pour l'app et pour l'extension, qui déchiffre après Face ID.
 
+### Synchronisation par le trousseau iCloud
+
+`BrocolisVault` ajoute deux éléments **synchronisables** du trousseau (`kSecAttrSynchronizable`,
+groupe partagé avec l'extension) : la clé commune du coffre et le coffre scellé sous cette clé.
+Le trousseau iCloud les transporte, chiffrés de bout en bout par Apple ; aucun serveur de
+KeyForge n'existe.
+
+- **Activer** (après Face ID) : la clé de ce coffre devient la clé commune, le coffre est copié
+  dans iCloud. La synchronisation est active pour tout le compte dès que la clé commune existe.
+- **Rejoindre** : un autre appareil la trouve à l'ouverture du coffre, verse ses propres entrées
+  dans le coffre iCloud, rescelle le sien sous la clé commune, le relit, puis seulement remplace
+  sa clé. Un ralliement interrompu reste lisible (la clé commune est essayée).
+- **Fusion** (`VaultMerge`) à chaque ouverture et à chaque écriture, app et extension comprises :
+  entrée par entrée, la plus récemment modifiée l'emporte ; les suppressions sont retenues
+  (`VaultContents.deleted`, un an) pour qu'une entrée supprimée ne revienne pas depuis un appareil
+  resté hors ligne ; l'ordre est stable, donc deux appareils à jour ne se renvoient rien.
+- **Couper** : le coffre et la clé d'iCloud sont effacés ; chaque appareil garde son coffre et la
+  clé commune, sur l'appareil, et la Secure Enclave peut reprendre la clé.
+- La clé commune ne peut pas être gardée par la Secure Enclave, qui ne laisse rien sortir de
+  l'appareil : avec la synchronisation, la protection est celle du trousseau iCloud.
+- Réglages partagés (`AppSettings`, un élément synchronisable) : presse-papiers, retours
+  haptiques, mode par défaut et options du générateur ; le plus récent l'emporte. Le
+  verrouillage biométrique et l'identité Brocolis restent propres à chaque appareil.
+
 ### La clé du coffre dans la Secure Enclave
 
 Lire le trousseau ne suffit pas à ouvrir le coffre. Avec le verrouillage biométrique (actif par
@@ -166,7 +191,8 @@ scellé dont la clé manque n'est jamais écrasé : il reste fermé et l'erreur 
 le coffre supprime aussi sa clé. Tests : `BrocolisVaultTests` (vecteurs du générateur
 déterministe de brocolis-proto, charabia, sceau, mauvaise clé, ancien format) et
 `VaultEnclaveTests` (enveloppe, coffre dans le trousseau, coffre dans la Secure Enclave et
-migration interrompue quand le banc d'essai fournit une enclave).
+migration interrompue quand le banc d'essai fournit une enclave) et `VaultSyncTests` (fusion,
+suppressions, format, deux appareils sur un même trousseau iCloud, réglages).
 
 ## Chiffrement post-quantique (Brocolis 🥦 v4)
 

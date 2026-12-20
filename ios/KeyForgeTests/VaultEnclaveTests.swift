@@ -70,7 +70,10 @@ final class VaultEnclaveTests: XCTestCase {
             vault: KeychainStore(service: "com.maxlestage.KeyForge.tests.vault", account: id),
             key: KeychainStore(service: "com.maxlestage.KeyForge.tests.vault-key", account: "brocolis-" + id),
             enclave: KeychainStore(service: "com.maxlestage.KeyForge.tests.vault-key", account: "enclave-" + id),
-            enclaveUserPresence: false
+            enclaveUserPresence: false,
+            // Jamais le vrai trousseau iCloud du compte dans les tests.
+            syncVault: KeychainStore(service: "com.maxlestage.KeyForge.tests.vault", account: "icloud-" + id),
+            syncKey: KeychainStore(service: "com.maxlestage.KeyForge.tests.vault-key", account: "icloud-" + id)
         )
         addTeardownBlock { try? vault.erase() }
         do {

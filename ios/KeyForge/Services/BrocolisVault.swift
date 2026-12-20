@@ -2,26 +2,44 @@ import Foundation
 import LocalAuthentication
 
 /// Le coffre dans le trousseau, scellé par Brocolis 🥦 (`VaultSeal`) : partagé par l'app
-/// et l'extension de remplissage automatique.
+/// et l'extension de remplissage automatique, et, si la synchronisation est active, par
+/// tous les appareils du compte Apple.
 ///
-/// Des éléments du trousseau, dans le groupe partagé, jamais synchronisés ni restaurés
-/// sur un autre appareil (`WhenUnlockedThisDeviceOnly`) :
+/// Sur cet appareil, dans le groupe partagé, jamais restaurés ailleurs
+/// (`WhenUnlockedThisDeviceOnly`) :
 /// - le coffre scellé, `[[BROCOLIS:v4:…]]` ;
 /// - sa clé de 256 bits, tirée du hasard de Brocolis à la première écriture, sous l'une
 ///   de ces deux formes :
 ///   - **enclave** : enveloppée pour une clé de la Secure Enclave, que la puce ne libère
 ///     qu'après Face ID, Touch ID ou le code (`VaultEnclave`) ;
-///   - **brocolis** : telle quelle, tant que la Secure Enclave n'a pas pris le relais
-///     (appareil sans code, verrouillage biométrique coupé, simulateur).
+///   - **brocolis** : telle quelle (synchronisation active, appareil sans code,
+///     verrouillage biométrique coupé, simulateur).
 ///
-/// Le passage de l'une à l'autre écrit et vérifie la nouvelle forme avant d'effacer
-/// l'ancienne : une interruption laisse les deux, et la clé telle quelle l'emporte.
+/// Dans le **trousseau iCloud** (synchronisé, chiffré de bout en bout par Apple), quand
+/// la synchronisation est active :
+/// - la clé du coffre, la même pour tous les appareils ;
+/// - le coffre scellé par cette clé, fusionné avec celui de chaque appareil à chaque
+///   ouverture et à chaque écriture (`VaultMerge`).
+///
+/// La synchronisation est active pour tout le compte dès que la clé iCloud existe : un
+/// autre appareil la trouve à l'ouverture suivante, verse ses entrées dans le coffre
+/// iCloud et adopte la clé commune (gardée aussi sur l'appareil, pour que le coffre reste
+/// lisible si la synchronisation est coupée ailleurs).
 struct BrocolisVault {
     var vault = KeychainStore()
     var key = KeychainStore(service: "com.maxlestage.KeyForge.vault-key", account: "brocolis")
     var enclave = KeychainStore(service: "com.maxlestage.KeyForge.vault-key", account: "enclave")
     /// Faux dans les tests seulement : une clé d'enclave utilisable sans authentification.
     var enclaveUserPresence = true
+    var syncVault = KeychainStore(service: "com.maxlestage.KeyForge.vault", account: "icloud", synchronizable: true)
+    var syncKey = KeychainStore(service: "com.maxlestage.KeyForge.vault-key", account: "icloud", synchronizable: true)
+
+    /// Le coffre ouvert : son contenu et la clé qui l'a ouvert (en mémoire seulement).
+    struct Opened: Equatable {
+        var contents: VaultContents
+        var key: [UInt8]?
+        var items: [VaultItem] { contents.items }
+    }
 
     /// Vrai si le coffre rangé est scellé par Brocolis (faux s'il est vide ou en clair).
     func isSealed() -> Bool {
@@ -40,8 +58,14 @@ struct BrocolisVault {
         (try? key.load()) != nil
     }
 
-    /// La clé du coffre : telle quelle si elle existe, sinon rendue par la Secure Enclave
-    /// (`context` déjà authentifié), sinon `nil` (pas encore de coffre scellé).
+    /// Vrai si la synchronisation iCloud est active pour le compte (la clé commune est
+    /// dans le trousseau iCloud).
+    func isSyncEnabled() -> Bool {
+        (try? syncKey.load()) != nil
+    }
+
+    /// La clé de cet appareil : telle quelle si elle existe, sinon rendue par la Secure
+    /// Enclave (`context` déjà authentifié), sinon `nil`.
     func storedKey(context: LAContext?) throws -> [UInt8]? {
         if let plain = try key.load() { return [UInt8](plain) }
         guard let data = try enclave.load() else { return nil }
@@ -52,22 +76,55 @@ struct BrocolisVault {
         return try VaultEnclave.reveal(record, context: context)
     }
 
-    /// Les entrées déchiffrées (ou lues en clair pour un coffre d'une version précédente)
-    /// et la clé qui les a ouvertes, à garder en mémoire tant que le coffre est ouvert.
-    func open(context: LAContext?) throws -> (items: [VaultItem], key: [UInt8]?) {
-        guard let data = try vault.load() else { return ([], try? storedKey(context: context)) }
-        guard VaultSeal.isSealed(data) else {
-            return (try VaultSeal.open(data, key: nil, crypto: AppleCrypto.self), nil)
-        }
-        let secret = try storedKey(context: context)
-        return (try VaultSeal.open(data, key: secret, crypto: AppleCrypto.self), secret)
+    // MARK: Ouvrir
+
+    /// Le coffre de cet appareil, fusionné avec celui d'iCloud quand la synchronisation
+    /// est active (et cet appareil rallié à la clé commune s'il ne l'était pas encore).
+    func open(context: LAContext?) throws -> Opened {
+        let local = try openLocal(context: context)
+        guard let common = try syncKey.load().map({ [UInt8]($0) }) else { return local }
+        return try commit(local.contents, key: common, previousKey: local.key)
     }
 
-    /// Scelle et range les entrées avec `known` (la clé du coffre ouvert), sinon la clé
-    /// rangée. Une clé neuve n'est créée que s'il n'en existe aucune et que le coffre
-    /// rangé n'est pas déjà scellé (sinon, elle le rendrait illisible). Renvoie la clé.
+    /// Le coffre de cet appareil seulement.
+    private func openLocal(context: LAContext?) throws -> Opened {
+        guard let data = try vault.load() else {
+            return Opened(contents: VaultContents(), key: try? storedKey(context: context))
+        }
+        guard VaultSeal.isSealed(data) else {
+            return Opened(contents: try VaultSeal.openContents(data, key: nil, crypto: AppleCrypto.self), key: nil)
+        }
+        let secret = try storedKey(context: context)
+        do {
+            return Opened(contents: try VaultSeal.openContents(data, key: secret, crypto: AppleCrypto.self), key: secret)
+        } catch {
+            // Un ralliement interrompu : le coffre est déjà scellé par la clé commune.
+            if let common = try syncKey.load().map({ [UInt8]($0) }), common != secret,
+               let contents = try? VaultSeal.openContents(data, key: common, crypto: AppleCrypto.self) {
+                return Opened(contents: contents, key: common)
+            }
+            throw error
+        }
+    }
+
+    // MARK: Écrire
+
+    /// Scelle et range les entrées (sans suppressions à transmettre). Renvoie la clé.
     @discardableResult
     func save(_ items: [VaultItem], key known: [UInt8]? = nil, context: LAContext? = nil) throws -> [UInt8] {
+        try save(VaultContents(items: items), key: known, context: context).key ?? []
+    }
+
+    /// Scelle et range le contenu avec `known` (la clé du coffre ouvert), sinon la clé
+    /// rangée. Avec la synchronisation, le contenu est d'abord fusionné avec celui
+    /// d'iCloud : le résultat renvoyé est ce qui est désormais rangé. Une clé neuve
+    /// n'est créée que s'il n'en existe aucune et que le coffre rangé n'est pas déjà
+    /// scellé (sinon, elle le rendrait illisible).
+    @discardableResult
+    func save(_ contents: VaultContents, key known: [UInt8]? = nil, context: LAContext? = nil) throws -> Opened {
+        if let common = try syncKey.load().map({ [UInt8]($0) }) {
+            return try commit(contents, key: common, previousKey: known)
+        }
         let secret: [UInt8]
         if let known {
             secret = known
@@ -78,17 +135,70 @@ struct BrocolisVault {
             secret = BrocolisHasard.bytes(32)
             try key.save(Data(secret))
         }
-        try vault.save(VaultSeal.seal(items, key: secret, crypto: AppleCrypto.self))
-        return secret
+        try vault.save(VaultSeal.seal(contents, key: secret, crypto: AppleCrypto.self))
+        return Opened(contents: contents, key: secret)
+    }
+
+    /// Fusionne `contents` avec le coffre d'iCloud, puis range le résultat des deux côtés
+    /// sous la clé commune. Si cet appareil avait sa propre clé, le coffre est d'abord
+    /// rescellé et relu sous la clé commune ; l'ancienne clé n'est effacée qu'ensuite.
+    private func commit(_ contents: VaultContents, key common: [UInt8], previousKey: [UInt8]?) throws -> Opened {
+        var remote = VaultContents()
+        if let data = try syncVault.load() {
+            remote = try VaultSeal.openContents(data, key: common, crypto: AppleCrypto.self)
+        }
+        let merged = VaultMerge.merge(contents, remote)
+        if merged != remote || (try syncVault.load()) == nil {
+            try syncVault.save(VaultSeal.seal(merged, key: common, crypto: AppleCrypto.self))
+        }
+        let rekey = previousKey != common || (try key.load()).map({ [UInt8]($0) }) != common
+        // Rien de neuf pour cet appareil : son coffre est déjà à jour.
+        if merged != contents || rekey || !isSealed() {
+            try vault.save(VaultSeal.seal(merged, key: common, crypto: AppleCrypto.self))
+        }
+        if rekey {
+            guard let stored = try vault.load(),
+                  (try? VaultSeal.openContents(stored, key: common, crypto: AppleCrypto.self)) == merged
+            else { throw VaultSealError.unreadable }
+            // La clé commune, gardée aussi sur l'appareil : le coffre reste lisible même
+            // si la synchronisation est coupée depuis un autre appareil.
+            try key.save(Data(common))
+            try enclave.delete()
+        }
+        return Opened(contents: merged, key: common)
+    }
+
+    // MARK: Synchronisation iCloud
+
+    /// Active la synchronisation pour tout le compte. Si un autre appareil l'a déjà
+    /// activée, cet appareil la rejoint ; sinon la clé de ce coffre devient la clé
+    /// commune et le coffre est copié dans le trousseau iCloud.
+    @discardableResult
+    func enableSync(_ opened: Opened) throws -> Opened {
+        if let common = try syncKey.load().map({ [UInt8]($0) }) {
+            return try commit(opened.contents, key: common, previousKey: opened.key)
+        }
+        let common = opened.key ?? BrocolisHasard.bytes(32)
+        try syncKey.save(Data(common))
+        guard try syncKey.load() == Data(common) else { throw VaultSealError.missingKey }
+        return try commit(opened.contents, key: common, previousKey: opened.key)
+    }
+
+    /// Coupe la synchronisation pour tout le compte : le coffre et la clé d'iCloud sont
+    /// effacés. Chaque appareil garde son coffre et la clé commune, sur l'appareil.
+    func disableSync() throws {
+        try syncVault.delete()
+        try syncKey.delete()
     }
 
     // MARK: Secure Enclave
 
     /// Confie la clé du coffre à la Secure Enclave. La clé telle quelle n'est effacée
     /// qu'après que l'enclave a rendu la bonne clé, relue depuis le trousseau.
-    /// `context` : déjà authentifié. Sans clé telle quelle, rien à faire.
+    /// `context` : déjà authentifié. Sans clé telle quelle, ou avec la synchronisation
+    /// (la clé commune est dans le trousseau iCloud), rien à faire.
     func protect(context: LAContext) throws {
-        guard let plain = try key.load() else { return }
+        guard !isSyncEnabled(), let plain = try key.load() else { return }
         let secret = [UInt8](plain)
         let record = try VaultEnclave.protect(secret, context: context, userPresence: enclaveUserPresence)
         try enclave.save(JSONEncoder().encode(record))
@@ -118,11 +228,12 @@ struct BrocolisVault {
         try enclave.delete()
     }
 
-    /// Efface le coffre et sa clé, sous toutes ses formes : le prochain coffre aura une
-    /// clé neuve.
+    /// Efface le coffre et sa clé, sous toutes ses formes, y compris dans iCloud : la
+    /// synchronisation est alors coupée pour tous les appareils, qui gardent leur coffre.
     func erase() throws {
         try vault.delete()
         try key.delete()
         try enclave.delete()
+        try disableSync()
     }
 }

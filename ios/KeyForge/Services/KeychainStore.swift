@@ -28,6 +28,10 @@ struct KeychainStore {
     /// For an item the extension must not read (the post-quantum identity): the app's
     /// own access group, `<équipe>.<suffixe>`, instead of the shared default group.
     var privateGroupSuffix: String?
+    /// Vrai pour un élément du **trousseau iCloud** : synchronisé entre les appareils du
+    /// compte Apple, chiffré de bout en bout par Apple. Faux (par défaut) : il ne quitte
+    /// jamais cet appareil.
+    var synchronizable = false
 
     /// Where a new item goes: the app's own group for a private item, else the default.
     private var groupForNewItem: String? {
@@ -43,6 +47,7 @@ struct KeychainStore {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: synchronizable ? kCFBooleanTrue as Any : kCFBooleanFalse as Any,
         ]
     }
 
@@ -60,9 +65,12 @@ struct KeychainStore {
     }
 
     func save(_ data: Data) throws {
+        // Un élément synchronisé ne peut pas être « cet appareil seulement ».
         let attributes: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecAttrAccessible as String: synchronizable
+                ? kSecAttrAccessibleWhenUnlocked
+                : kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
         let status = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {

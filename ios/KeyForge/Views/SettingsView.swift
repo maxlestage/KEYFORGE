@@ -4,7 +4,9 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
+    @Environment(GeneratorModel.self) private var generator
     @State private var confirmErase = false
+    @State private var switchingSync = false
     @State private var backupMode: BackupView.Mode?
     @State private var composing = false
 
@@ -20,6 +22,9 @@ struct SettingsView: View {
 
     /// Où en est la clé du coffre, et pourquoi quand la Secure Enclave ne l'a pas prise.
     private var enclaveDetail: String {
+        if vault.isSyncEnabled {
+            return "La même sur tous vos appareils, dans le trousseau iCloud chiffré de bout en bout"
+        }
         if vault.isEnclaveProtected {
             return "Libérée seulement après \(BiometricAuth.label) ou le code de l'iPhone"
         }
@@ -30,6 +35,29 @@ struct SettingsView: View {
         return vault.isSealed
             ? "Elle rejoint la Secure Enclave à la prochaine ouverture du coffre"
             : "Elle rejoindra la Secure Enclave dès la première entrée"
+    }
+
+    /// Active ou coupe la synchronisation iCloud, après authentification ; les réglages
+    /// suivent aussitôt.
+    private func setSync(_ enabled: Bool) {
+        guard enabled != vault.isSyncEnabled, !switchingSync else { return }
+        switchingSync = true
+        Task {
+            defer { switchingSync = false }
+            guard await vault.setSync(enabled, protectKey: settings.biometricLock) else {
+                if let message = vault.errorMessage {
+                    toasts.show(message, symbol: "exclamationmark.icloud.fill")
+                    vault.errorMessage = nil
+                }
+                return
+            }
+            if enabled, settings.syncWithCloud() { generator.reloadOptions() }
+            Haptics.success()
+            toasts.show(
+                enabled ? "Coffre synchronisé avec iCloud" : "Synchronisation iCloud coupée",
+                symbol: enabled ? "icloud.fill" : "icloud.slash"
+            )
+        }
     }
 
     var body: some View {
@@ -72,6 +100,27 @@ struct SettingsView: View {
                     Text("Sécurité")
                 } footer: {
                     Text("Le coffre demande \(BiometricAuth.label) à chaque ouverture et se verrouille dès que l'app passe en arrière-plan. Avec ce verrouillage, la clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone, qui ne la libère qu'à vous. Les copies restent sur cet appareil (pas de presse-papiers universel).")
+                }
+                .listRowBackground(Color.surface)
+
+                Section {
+                    Toggle(isOn: Binding(get: { vault.isSyncEnabled }, set: setSync)) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Synchroniser avec iCloud")
+                                Text(vault.isSyncEnabled ? "Coffre et réglages sur tous vos appareils" : "Ce coffre reste sur cet iPhone")
+                                    .font(.caption)
+                                    .foregroundStyle(Color.textSecondary)
+                            }
+                        } icon: {
+                            Image(systemName: vault.isSyncEnabled ? "icloud.fill" : "icloud.slash")
+                        }
+                    }
+                    .disabled(switchingSync)
+                } header: {
+                    Text("Synchronisation")
+                } footer: {
+                    Text("Comme l'app Mots de passe d'Apple : le coffre (identifiants, codes de validation, notes, favoris) et les réglages passent par votre trousseau iCloud, chiffré de bout en bout. Le coffre y reste scellé par Brocolis. Activée ici, la synchronisation l'est sur tous vos appareils connectés au même compte Apple, avec le trousseau iCloud activé (Réglages → votre nom → iCloud → Mots de passe et trousseau). Sa clé est alors la même partout : elle quitte la Secure Enclave. Votre identité Brocolis reste propre à chaque appareil.")
                 }
                 .listRowBackground(Color.surface)
 
@@ -155,15 +204,16 @@ struct SettingsView: View {
                     }
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(vault.isEnclaveProtected ? "Clé gardée par la Secure Enclave" : "Clé dans le trousseau de cet iPhone")
+                            Text(vault.isSyncEnabled ? "Clé dans le trousseau iCloud"
+                                : (vault.isEnclaveProtected ? "Clé gardée par la Secure Enclave" : "Clé dans le trousseau de cet iPhone"))
                                 .foregroundStyle(.white)
                             Text(enclaveDetail)
                                 .font(.caption)
                                 .foregroundStyle(Color.textSecondary)
                         }
                     } icon: {
-                        Image(systemName: vault.isEnclaveProtected ? "cpu.fill" : "key.fill")
-                            .foregroundStyle(vault.isEnclaveProtected ? Color.green : Color.gold)
+                        Image(systemName: vault.isSyncEnabled ? "icloud.fill" : (vault.isEnclaveProtected ? "cpu.fill" : "key.fill"))
+                            .foregroundStyle(vault.isEnclaveProtected || vault.isSyncEnabled ? Color.green : Color.gold)
                     }
                     Button(role: .destructive) {
                         confirmErase = true
@@ -174,7 +224,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Coffre")
                 } footer: {
-                    Text("Sur cet iPhone, le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Cette clé ne quitte pas l'appareil (ni iCloud, ni sauvegarde) et, gardée par la Secure Enclave, elle n'est libérée qu'après \(BiometricAuth.label) ou le code : lire le trousseau ne suffit pas. Elle dépend du code de l'iPhone : gardez une sauvegarde chiffrée. Effacer le coffre supprime toutes les entrées et cette clé.")
+                    Text(vault.isSyncEnabled
+                        ? "Le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Avec la synchronisation, cette clé est dans votre trousseau iCloud, chiffré de bout en bout par Apple, comme les mots de passe de l'app Mots de passe. Effacer le coffre l'efface sur cet iPhone et coupe la synchronisation : vos autres appareils gardent le leur."
+                        : "Sur cet iPhone, le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Cette clé ne quitte pas l'appareil (ni iCloud, ni sauvegarde) et, gardée par la Secure Enclave, elle n'est libérée qu'après \(BiometricAuth.label) ou le code : lire le trousseau ne suffit pas. Elle dépend du code de l'iPhone : gardez une sauvegarde chiffrée. Effacer le coffre supprime toutes les entrées et cette clé.")
                 }
                 .listRowBackground(Color.surface)
 

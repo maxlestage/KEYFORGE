@@ -25,10 +25,18 @@ struct RootView: View {
                 status: vaultOK ? (vault.isSealed ? "scellé" : "vide") : "à vérifier", ok: vaultOK
             ),
             BootStep(
-                id: 3, symbol: "cpu.fill", label: "Clé du coffre",
-                status: vault.isEnclaveProtected ? "Secure Enclave" : (vault.isSealed ? "trousseau" : "à créer")
+                id: 3, symbol: vault.isSyncEnabled ? "icloud.fill" : "cpu.fill", label: "Clé du coffre",
+                status: vault.isSyncEnabled ? "trousseau iCloud"
+                    : (vault.isEnclaveProtected ? "Secure Enclave" : (vault.isSealed ? "trousseau" : "à créer"))
             ),
         ]
+    }
+
+    /// Au lancement et au retour dans l'app : l'état de la synchronisation iCloud (un autre
+    /// appareil a pu l'activer) et les réglages changés sur un autre appareil.
+    private func syncFromCloud() {
+        vault.refreshStatus()
+        if settings.syncWithCloud() { generator.reloadOptions() }
     }
 
     var body: some View {
@@ -79,7 +87,9 @@ struct RootView: View {
         .sheet(item: $incomingCode) { incoming in
             OneTimeCodeSetupView(generator: incoming.generator)
         }
+        .task { syncFromCloud() }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .active { syncFromCloud() }
             if phase == .background {
                 // The decrypted entries and the session history leave memory.
                 vault.lock()

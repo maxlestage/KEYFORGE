@@ -74,6 +74,20 @@ final class GeneratorModel {
         generation += 1
     }
 
+    /// Reprend les options rangées (arrivées d'un autre appareil par iCloud).
+    func reloadOptions() {
+        let stored = (
+            settings.load(PasswordOptions.self, key: AppSettings.Keys.passwordOptions),
+            settings.load(PassphraseOptions.self, key: AppSettings.Keys.passphraseOptions),
+            settings.load(PinOptions.self, key: AppSettings.Keys.pinOptions),
+            settings.load(GibberishOptions.self, key: AppSettings.Keys.gibberishOptions)
+        )
+        if let value = stored.0, value != password { password = value }
+        if let value = stored.1, value != passphrase { passphrase = value }
+        if let value = stored.2, value != pin { pin = value }
+        if let value = stored.3, value != gibberish { gibberish = value }
+    }
+
     func clearHistory() {
         history.removeAll()
     }

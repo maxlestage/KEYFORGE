@@ -52,8 +52,9 @@ final class AutoFillModel {
 
     /// Ce que l'enregistrement demandé changera dans le coffre.
     private(set) var savePlan: VaultSave.Plan = .unchanged
-    /// La clé et le contexte qui ont ouvert le coffre, pour le sceller à nouveau.
-    private var openedKey: [UInt8]?
+    /// Le coffre ouvert (avec ses suppressions et sa clé) et le contexte qui l'a ouvert,
+    /// pour le sceller à nouveau.
+    private var opened: BrocolisVault.Opened?
     private var openedContext: LAContext?
 
     /// Le coffre scellé par Brocolis 🥦, déchiffré ici après Face ID.
@@ -184,22 +185,25 @@ final class AutoFillModel {
         let plan = plan(for: draft, in: opened.items)
         if plan == .unchanged { return true }
         if case .update = plan, !mayOverwrite { return false }
-        return write(plan, to: opened.items, key: opened.key, context: nil)
+        return write(plan, to: opened, context: nil)
     }
 
     /// Le propriétaire a confirmé : le coffre est scellé à nouveau avec l'identifiant.
     func confirmSave() {
-        if write(savePlan, to: items, key: openedKey, context: openedContext) {
+        guard let opened else { return }
+        if write(savePlan, to: opened, context: openedContext) {
             onSaved?()
         }
     }
 
-    private func write(_ plan: VaultSave.Plan, to items: [VaultItem], key: [UInt8]?, context: LAContext?) -> Bool {
-        let updated = VaultSave.apply(plan, to: items)
+    private func write(_ plan: VaultSave.Plan, to opened: BrocolisVault.Opened, context: LAContext?) -> Bool {
+        var contents = opened.contents
+        contents.items = VaultSave.apply(plan, to: contents.items)
         do {
-            try store.save(updated, key: key, context: context)
+            // Avec la synchronisation iCloud, l'identifiant part aussi vers les autres appareils.
+            let saved = try store.save(contents, key: opened.key, context: context)
             // iOS proposera aussitôt ce nouvel identifiant au-dessus du clavier.
-            AutoFillIdentities.sync(updated)
+            AutoFillIdentities.sync(saved.items)
             return true
         } catch {
             phase = .failed("L'identifiant n'a pas pu être enregistré : \(error.localizedDescription)")
@@ -212,7 +216,7 @@ final class AutoFillModel {
         do {
             let opened = try store.open(context: context)
             items = opened.items
-            openedKey = opened.key
+            self.opened = opened
             openedContext = context
             return true
         } catch {
