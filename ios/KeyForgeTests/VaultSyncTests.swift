@@ -18,8 +18,11 @@ final class VaultSyncTests: XCTestCase {
 
     func testBothDevicesAddEntries() {
         let a = item("A"), b = item("B"), c = item("C")
-        let merged = VaultMerge.merge(VaultContents(items: [a, b]), VaultContents(items: [a, c]), now: at(10))
-        XCTAssertEqual(merged.items.map(\.title), ["A", "B", "C"])
+        let phone = VaultContents(items: [a, b]), pad = VaultContents(items: [a, c])
+        let merged = VaultMerge.merge(phone, pad, now: at(10))
+        XCTAssertEqual(Set(merged.items.map(\.title)), ["A", "B", "C"])
+        // Le même coffre, quel que soit l'appareil qui fusionne : rien à se renvoyer.
+        XCTAssertEqual(VaultMerge.merge(pad, phone, now: at(10)), merged)
     }
 
     func testNewestChangeWins() {
