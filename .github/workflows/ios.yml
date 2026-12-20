@@ -21,7 +21,9 @@ concurrency:
 jobs:
   build-and-test:
     name: Build and test (simulator)
-    runs-on: macos-26
+    # Xcode 27 et le SDK iOS 27, exigés par App Store Connect à partir d'avril 2027
+    # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
+    runs-on: xcode-27
     timeout-minutes: 40
     defaults:
       run:
