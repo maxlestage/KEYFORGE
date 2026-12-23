@@ -19,6 +19,10 @@ on:
         description: "Version affichée (vide : celle du projet)"
         required: false
         default: ""
+      commit:
+        description: "Commit à livrer (vide : le dernier de master)"
+        required: false
+        default: ""
 
 concurrency:
   group: testflight
@@ -41,6 +45,8 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Check the secrets
         env:
@@ -104,6 +110,8 @@ jobs:
       TEAM_ID: ${{ needs.prepare.outputs.team || secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Select the newest Xcode
         run: |
