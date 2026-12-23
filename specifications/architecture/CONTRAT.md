@@ -303,3 +303,37 @@ rien refaire.
   (un autre appareil peut ne pas être à jour), jamais réécrit. L'utilisateur l'efface par un bouton
   quand tous ses appareils sont à jour.
 - Une passkey annonce `BS = 1` quand la synchronisation est active.
+
+## 12. L'app iOS
+
+### Clés (`Services/KeyRing.swift`)
+Éléments du trousseau, `WhenUnlockedThisDeviceOnly`, jamais synchronisés, service
+`com.maxlestage.KeyForge.core` :
+
+| Compte | Contenu | Groupe |
+|---|---|---|
+| `vault`, `identity` | clés maîtresses | privé à l'app |
+| `autofill` | clé de remplissage | partagé avec l'extension |
+| `generation` | dernière génération connue de la base | privé à l'app |
+
+- Une clé est rangée **enveloppée par la Secure Enclave** (verrouillage biométrique actif) ou telle
+  quelle (coupé, appareil sans code, simulateur). Une seule authentification ouvre les trois.
+- Renouvellement : les clés neuves sont rangées à part et relues **avant** l'appel au cœur, promues
+  après son `Ok`. Au lancement, s'il reste des clés neuves, essayer les actuelles puis les neuves.
+- Les clés survivent à une désinstallation, la base non : un repère dans le conteneur distingue une
+  installation neuve d'une base disparue. Une base disparue n'est jamais recréée en silence.
+
+### Extension
+Elle lit `autofill`, l'instantané et les dépôts (service `com.maxlestage.KeyForge.autofill`, groupe
+partagé), et n'écrit que des dépôts, un par élément.
+
+### Base et fichiers
+Dans `Application Support/KeyForge`, exclus des sauvegardes d'iOS, protection `complete`. La session
+est fermée dès que l'app passe en arrière-plan.
+
+### Interface
+- Clair, sombre, ou réglage du système (défaut). Aucune couleur fixe dans une vue : tout vient de
+  `Theme`. Contraste d'au moins 4,5:1 pour le texte.
+- iPhone : onglets. iPad : barre latérale et colonnes. Mêmes écrans, aucune logique en double.
+- Dynamic Type jusqu'aux tailles d'accessibilité, VoiceOver, « Réduire les animations ».
+- Le cœur est appelé hors du fil principal ; aucun secret ne reste dans l'état d'une vue fermée.
