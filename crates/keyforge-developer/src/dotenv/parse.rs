@@ -18,7 +18,7 @@ pub(super) fn parse(text: &str) -> Result<Dotenv> {
     let mut first_lines: HashMap<String, usize> = HashMap::new();
     while !rest.is_empty() {
         let (line, ending, next) = split_line(rest);
-        let (content, ending, next) = if is_blank_or_comment(line) {
+        let (content, ending, next) = if is_blank_or_comment(line_start(line)) {
             (Content::Verbatim(line.into()), ending, next)
         } else {
             match read_variable(rest, line) {
@@ -60,6 +60,13 @@ fn split_line(text: &str) -> (&str, Ending, &str) {
     }
 }
 
+/// La ligne sans son retrait. Des fichiers mis bout à bout gardent chacun sa marque d'ordre des
+/// octets : elle ne fait pas partie du nom, sinon la variable, ignorée ici, réapparaîtrait le
+/// jour où sa ligne deviendrait la première.
+fn line_start(line: &str) -> &str {
+    line.trim_start_matches(|c| BLANK.contains(&c) || c == BOM)
+}
+
 fn is_blank_or_comment(line: &str) -> bool {
     let text = line.trim_start_matches(BLANK);
     text.is_empty() || text.starts_with('#')
@@ -68,7 +75,7 @@ fn is_blank_or_comment(line: &str) -> bool {
 /// Lit la variable au début de `source`, dont `line` est la première ligne. Rend aussi ce
 /// qui suit la variable, à partir de sa fin de ligne.
 fn read_variable<'a>(source: &'a str, line: &'a str) -> core::result::Result<(Entry, &'a str), IssueKind> {
-    let declaration = line.trim_start_matches(BLANK);
+    let declaration = line_start(line);
     let (exported, declaration) = strip_export(declaration);
     let (name, value) = declaration.split_once('=').ok_or(IssueKind::MissingEquals)?;
     let key = name.trim_end_matches(BLANK);

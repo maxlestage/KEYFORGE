@@ -269,3 +269,16 @@ proptest! {
         }
     }
 }
+
+/// Trouvé par fuzzing : deux fichiers mis bout à bout, chacun avec sa marque.
+#[test]
+fn marques_d_ordre_des_octets_au_milieu() {
+    let text = "\u{feff}A=1\n\u{feff}A=2\n\u{feff}\u{feff} export B=3\n\u{feff}# note\n";
+    let mut file = Dotenv::parse(text).unwrap();
+    assert_eq!(file.render().expose(), text);
+    assert_eq!(file.get("A").unwrap().expose(), "2");
+    assert_eq!(file.get("B").unwrap().expose(), "3");
+    assert!(file.remove("A").unwrap());
+    let read = Dotenv::parse(file.render().expose()).unwrap();
+    assert_eq!((read.get("A"), read.variables()), (None, file.variables()));
+}
