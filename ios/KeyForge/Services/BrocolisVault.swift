@@ -83,7 +83,7 @@ struct BrocolisVault {
     func open(context: LAContext?) throws -> Opened {
         let local = try openLocal(context: context)
         guard let common = try syncKey.load().map({ [UInt8]($0) }) else { return local }
-        return try commit(local.contents, key: common, previousKey: local.key)
+        return try commit(local.contents, isStored: true, key: common, previousKey: local.key)
     }
 
     /// Le coffre de cet appareil seulement.
@@ -142,7 +142,11 @@ struct BrocolisVault {
     /// Fusionne `contents` avec le coffre d'iCloud, puis range le résultat des deux côtés
     /// sous la clé commune. Si cet appareil avait sa propre clé, le coffre est d'abord
     /// rescellé et relu sous la clé commune ; l'ancienne clé n'est effacée qu'ensuite.
-    private func commit(_ contents: VaultContents, key common: [UInt8], previousKey: [UInt8]?) throws -> Opened {
+    /// `isStored` : `contents` vient d'être lu dans le coffre de cet appareil. Sinon, c'est un
+    /// changement à y ranger, même si la fusion avec iCloud n'y ajoute rien.
+    private func commit(
+        _ contents: VaultContents, isStored: Bool = false, key common: [UInt8], previousKey: [UInt8]?
+    ) throws -> Opened {
         var remote = VaultContents()
         if let data = try syncVault.load() {
             remote = try VaultSeal.openContents(data, key: common, crypto: AppleCrypto.self)
@@ -155,7 +159,7 @@ struct BrocolisVault {
         let deviceKey = try key.load().map { [UInt8]($0) }
         let rekey = previousKey != common || deviceKey != common
         // Rien de neuf pour cet appareil : son coffre est déjà à jour.
-        if merged != contents || rekey || !isSealed() {
+        if !isStored || merged != contents || rekey || !isSealed() {
             try vault.save(VaultSeal.seal(merged, key: common, crypto: AppleCrypto.self))
         }
         if rekey {
