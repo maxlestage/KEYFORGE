@@ -45,8 +45,8 @@ demandé : le générateur reste utilisable sans ouvrir le coffre, comme aujourd
   Issues proposées : réessayer, restaurer une sauvegarde, reprendre depuis iCloud.
 - **Première ouverture** : trois choix, commencer, restaurer une sauvegarde, reprendre depuis iCloud.
   Dire une fois, clairement, que supprimer l'app supprime le coffre sans sauvegarde ni iCloud.
-- **iCloud** : l'activation dit ce qui part et ce qui reste. Couper propose de garder ou d'effacer la
-  copie, sans rien choisir d'avance.
+- **iCloud** : l'activation dit ce qui part et ce qui reste. Couper efface la copie
+  iCloud pour tous les appareils du compte, chacun gardant son coffre : c'est dit avant de confirmer.
 - **Fermeture en arrière-plan** : une saisie en cours est gardée le temps de la réouverture, en
   mémoire, et masquée.
 - **Suppression** : corbeille pendant 30 jours ; seule la suppression définitive demande confirmation.
