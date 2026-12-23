@@ -110,7 +110,8 @@ ios/
 - **Coffre** : toutes les entrées forment un JSON stocké dans *un* élément du trousseau
   (`kSecClassGenericPassword`, service `com.maxlestage.KeyForge.vault`), avec
   `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` : lisible seulement quand l'iPhone est déverrouillé,
-  jamais synchronisé dans iCloud ni restauré sur un autre appareil. Les entrées ne sont en mémoire
+  ni synchronisé ni restauré sur un autre appareil. Si la synchronisation est activée (coupée par
+  défaut), une copie scellée passe aussi par le trousseau iCloud (voir plus bas). Les entrées ne sont en mémoire
   que pendant que le coffre est ouvert.
 - **Coffre partagé avec l'extension** : l'élément du coffre vit dans le groupe de trousseau
   `com.maxlestage.KeyForge.shared`, lisible par l'app et par l'extension de remplissage
@@ -137,8 +138,8 @@ sauvegarde chiffrée : `[[BROCOLIS:v4:…]]`, en-tête chiffré, AES-256-GCM, re
 de 160 octets, clé ML-KEM-768 de cliquet), scellé à nouveau avec une clé éphémère neuve à chaque
 écriture. La clé du coffre (256 bits, tirée de `BrocolisHasard`) et le coffre scellé sont deux
 éléments distincts du trousseau, dans le groupe partagé avec l'extension de remplissage
-automatique, jamais synchronisés ni restaurés ailleurs (`WhenUnlockedThisDeviceOnly`) :
-`BrocolisVault` les lit et les écrit pour l'app et pour l'extension, qui déchiffre après Face ID.
+automatique, ni synchronisés ni restaurés ailleurs (`WhenUnlockedThisDeviceOnly`) ; la
+synchronisation, en option, en ajoute deux autres, décrits ci-dessous. `BrocolisVault` les lit et les écrit pour l'app et pour l'extension, qui déchiffre après Face ID.
 
 ### Synchronisation par le trousseau iCloud
 

@@ -46,7 +46,7 @@ FORGEZ
 PROTÉGEZ
 • Un coffre pour vos identifiants (site, identifiant, mot de passe, notes, favoris), chiffré par Brocolis 🥦 (AES-256-GCM, clé de 256 bits propre au coffre), synchronisé seulement si vous l'activez.
 • Synchronisé sur tous vos appareils par votre trousseau iCloud, chiffré de bout en bout, comme l'app Mots de passe (en option).
-• La clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone : elle n'est libérée qu'après Face ID, Touch ID ou le code.
+• La clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone : elle n'est libérée qu'après Face ID, Touch ID ou le code. Si vous activez la synchronisation, elle est alors dans votre trousseau iCloud et non plus dans la Secure Enclave.
 • Déverrouillé par Face ID, Touch ID ou le code, verrouillé dès que l'app passe en arrière-plan.
 • Presse-papiers effacé automatiquement, aperçu masqué dans le sélecteur d'apps.
 
@@ -71,7 +71,7 @@ KeyForge ne contient aucun code réseau et ne collecte aucune donnée. Son code 
 **Nouveautés de cette version (4 000)**
 
 ```
-Première version de KeyForge : générateur, coffre protégé par Face ID, remplissage automatique dans Safari et vos apps, transfert vers l'app Mots de passe (iOS 26), partage chiffré en post-quantique et sauvegarde chiffrée.
+Première version de KeyForge : générateur, coffre protégé par Face ID, remplissage automatique dans Safari et vos apps, transfert vers l'app Mots de passe (iOS 26), partage chiffré en post-quantique, sauvegarde chiffrée et, en option, synchronisation par votre trousseau iCloud.
 ```
 
 ## Confidentialité de l'app (étiquette « Confidentialité »)
@@ -82,6 +82,9 @@ Première version de KeyForge : générateur, coffre protégé par Face ID, remp
 
 Le manifeste de confidentialité (`PrivacyInfo.xcprivacy`, app et extension) le déclare
 aussi : aucun suivi, aucun domaine de suivi, aucune donnée collectée.
+
+La synchronisation iCloud, en option et coupée par défaut, n'y change rien : le coffre passe par le
+trousseau iCloud de l'utilisateur, chiffré de bout en bout par Apple, et l'éditeur n'y a jamais accès.
 
 ## Classification par âge
 
@@ -107,9 +110,10 @@ France, de l'ANSSI) :
 - **Notes**
 
 ```
-No account or sign-in: KeyForge works entirely offline on the device.
+No account or sign-in: KeyForge works offline on the device.
 
-- The vault is stored in the iOS Keychain (ThisDeviceOnly) and unlocked with Face ID / Touch ID / passcode. On a device without a passcode, it opens directly.
+- By default, the vault is stored in the iOS Keychain (ThisDeviceOnly). It is unlocked with Face ID / Touch ID / passcode. On a device without a passcode, it opens directly.
+- iCloud sync is optional and off by default (KeyForge > Réglages > Synchroniser avec iCloud). When turned on, the encrypted vault and its key are stored as synchronizable items in the user's own iCloud Keychain; iOS carries them, and we have no access to them.
 - AutoFill: enable KeyForge in Settings > General > AutoFill & Passwords. Saved logins are then suggested in Safari; Face ID is required before any password is filled.
 - "Transfer to Passwords" (iOS 26 only) uses the system Credential Exchange sheet, only on user request.
 - The app makes no network requests; post-quantum encryption (X25519 + ML-KEM-768) is used only to protect secrets the user chooses to share or back up.
