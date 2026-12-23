@@ -1,0 +1,52 @@
+# Écrans de KeyForge 2
+
+Le plan de l'interface. Les règles communes (clair et sombre, accessibilité, iPad) sont dans
+`../architecture/CONTRAT.md` § 12. Un écran n'existe que s'il fait quelque chose : ni page vide, ni
+bouton sans effet, ni « bientôt ».
+
+## Navigation
+
+iPhone : cinq onglets. iPad : la même liste en barre latérale, avec les outils dépliés.
+
+| Onglet | Contenu |
+|---|---|
+| **Accueil** | le tableau de bord (Contrôle) |
+| **Coffre** | coffres, entrées, documents |
+| **Générer** | générateur et analyse |
+| **Outils** | Identités, Partage, Développeur, Récupération, Journal |
+| **Réglages** | Sécurité et confidentialité, iCloud, apparence, remplissage automatique, à propos |
+
+L'app s'ouvre sur l'écran de démarrage, puis sur Générer si le coffre est verrouillé et n'est pas
+demandé : le générateur reste utilisable sans ouvrir le coffre, comme aujourd'hui.
+
+## Les douze modules
+
+| Module | Écrans | Action principale |
+|---|---|---|
+| **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, historique d'une entrée, gestion des coffres, actions en lot | ajouter |
+| **Générateur** | tous les modes, profils, longueur, historique de séance, analyse d'un mot de passe | copier, enregistrer |
+| **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture | créer |
+| **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR ou lien, codes de secours à cocher | copier le code |
+| **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |
+| **Guard** | score, chaque point perdu expliqué, constats groupés, accès direct à l'entrée à corriger, liste locale de fuites | corriger |
+| **Développeur** | projets, environnements, import et export `.env`, secrets à renouveler | ajouter un secret |
+| **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter | ajouter |
+| **Récupération** | sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu et stratégie, import et export d'autres gestionnaires | sauvegarder |
+| **Confidentialité** | délais, presse-papiers, masquage, authentification par action, trois niveaux prêts | choisir un niveau |
+| **Crypto** | ce qui protège quoi, algorithmes, renouvellement des clés, vérification de la base, état de la Secure Enclave | vérifier |
+| **Contrôle** | l'accueil : score, sauvegarde, échéances, iCloud, activité récente | la première chose à corriger |
+
+## Moments délicats
+
+- **Mise à jour depuis KeyForge 1** : une seule authentification, une barre de progression, un
+  compte rendu (« 48 entrées reprises et vérifiées »). En cas d'échec : l'ancien coffre est intact,
+  l'app le dit, propose de réessayer et d'exporter un rapport sans secret.
+- **Base disparue, altérée ou plus ancienne** : écran dédié, jamais de coffre vide à la place.
+  Issues proposées : réessayer, restaurer une sauvegarde, reprendre depuis iCloud.
+- **Première ouverture** : trois choix, commencer, restaurer une sauvegarde, reprendre depuis iCloud.
+  Dire une fois, clairement, que supprimer l'app supprime le coffre sans sauvegarde ni iCloud.
+- **iCloud** : l'activation dit ce qui part et ce qui reste. Couper propose de garder ou d'effacer la
+  copie, sans rien choisir d'avance.
+- **Fermeture en arrière-plan** : une saisie en cours est gardée le temps de la réouverture, en
+  mémoire, et masquée.
+- **Suppression** : corbeille pendant 30 jours ; seule la suppression définitive demande confirmation.
