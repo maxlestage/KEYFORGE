@@ -3,6 +3,9 @@
 Les étapes, dans l'ordre. Une étape est cochée quand elle est terminée, testée et poussée. Le
 contrat technique est dans `architecture/CONTRAT.md`.
 
+La page publique « Feuille de route » du site (`site/src/server/roadmap.rs`) suit ce fichier : quand
+une étape change d'état **pour l'utilisateur** (build TestFlight compris), y changer l'état aussi.
+
 ## Fait
 - [x] 1. Contrat, modèle de menaces (`SECURITY.md`), espace de travail Cargo, politique hors ligne.
 - [x] 2. `keyforge-domain`, `keyforge-crypto`, compatibilité Brocolis (`brocolis/CONTRAT.md`).
@@ -26,8 +29,6 @@ contrat technique est dans `architecture/CONTRAT.md`.
 - [ ] 10. Documentation, `APP_STORE.md`, textes du site ; CI entièrement verte ; build TestFlight.
 
 ## Revient au propriétaire
-- Réactiver GitHub Pages, l'adresse publique choisie : *Settings → Pages → Source : GitHub Actions*.
-  Relancer ensuite le workflow « GitHub Pages » et vérifier l'aide et la confidentialité.
 - Essais sur un vrai iPhone et un vrai iPad (Secure Enclave, Face ID, remplissage automatique).
 - Audit de sécurité externe.
 - Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
