@@ -14,11 +14,11 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       et par relecture contradictoire.
 
 ## À faire
-- [ ] 4. `keyforge-core` : session ouverte, reprise de KeyForge 1, restauration, remplissage
-      automatique (instantané, boîte de dépôt), tableau de bord, journal.
+- [ ] 4. `keyforge-core` : écrit et poussé (750 tests dans l'espace de travail, dont 203 pour core et
+      sync). Reste la relecture contradictoire.
 - [ ] 5. `keyforge-ffi` : pont UniFFI, bindings Swift, `scripts/tester-pont-swift.sh`, essai du pont
       sous Linux, tâche CI « Compilation iOS et pont Swift ».
-- [ ] 5 bis. `keyforge-sync` et son branchement dans core et ffi : synchronisation par le trousseau
+- [ ] 5 bis. `keyforge-sync` : écrite et poussée ; restent sa relecture et son branchement dans core et ffi : synchronisation par le trousseau
       iCloud, un élément par enregistrement. Le propriétaire a demandé de **garder iCloud**.
 - [ ] 6. `fuzz/` : cibles des entrées hostiles, tâche CI de fuzzing court.
 - [ ] 7. App iOS sur le cœur Rust : xcframework dans Xcode, migration sans perte, extension sur
