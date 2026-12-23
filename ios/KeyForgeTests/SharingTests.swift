@@ -169,6 +169,51 @@ final class SharingTests: XCTestCase {
         }
     }
 
+    /// Un code que KeyForge ne sait pas lire ne suffit pas à cacher l'expéditeur.
+    func testAnUnreadableCodeKeepsItsSender() throws {
+        let phone = try peer(), tablet = try peer()
+        let id = try phone.keeper.use(.entries) { session in
+            let shared = SharedItem(
+                title: "Banque", payload: .login(Login(password: "x", otp: "pas un code")), notes: "", fields: []
+            )
+            return try session.acceptItem(item: shared, vault: session.firstVault())
+        }
+        let sealed = try seal(.item(id), phone, .bundle(tablet.bundle, name: "Ada"))
+        try tablet.keeper.use(.entries) { session in
+            let reception = try session.openMessages(sealed.token)
+            let item = try session.item(id: XCTUnwrap(reception.kept.first))
+            XCTAssertEqual(try session.sender(of: XCTUnwrap(item.origin)), .unknown)
+            XCTAssertTrue(item.archived)
+            XCTAssertEqual(item.otpText, "pas un code")
+        }
+    }
+
+    /// Rangé, un message quitte la réserve du cœur ; l'app tuée avant de le ranger, il s'y retrouve, une
+    /// seule fois.
+    func testAnInterruptedReceptionResumes() throws {
+        let phone = try peer(), tablet = try peer()
+        let first = try seal(.text("un"), phone, .bundle(tablet.bundle, name: "Ada"))
+        let second = try seal(.text("deux"), phone, .bundle(tablet.bundle, name: "Ada"))
+        try tablet.keeper.use(.entries) { session in
+            _ = try session.openMessages(first.token)
+            XCTAssertTrue(try session.waitingMessages().isEmpty)
+            // Tuée juste après l'ouverture.
+            _ = try session.receive(text: second.token)
+            XCTAssertEqual(try session.waitingMessages().count, 1)
+        }
+        tablet.keeper.close()
+        let keeper = tablet.device.launch()
+        try keeper.open(.unlock, with: .none)
+        try keeper.use(.entries) { session in
+            let id = try XCTUnwrap(session.takeWaitingMessages().kept.first)
+            XCTAssertEqual(try session.item(id: id).payload, .secureNote(SecureNote(content: "deux")))
+            XCTAssertNotNil(try session.item(id: id).origin)
+            XCTAssertTrue(try session.waitingMessages().isEmpty)
+            XCTAssertEqual(try session.inbox().count, 2)
+            XCTAssertEqual(try session.takeWaitingMessages(), Reception())
+        }
+    }
+
     func testReceivedFile() throws {
         let phone = try peer(), tablet = try peer()
         let source = try folder().appendingPathComponent("photo.txt")

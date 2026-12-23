@@ -22,7 +22,7 @@ enum CloudSyncError: LocalizedError, Equatable {
         case .damagedKey:
             "La clé de synchronisation d'iCloud est abîmée ou vient d'une version plus récente de KeyForge."
         case .invalidKey:
-            "La clé de synchronisation doit faire 256 bits."
+            "La clé de synchronisation doit faire 256\u{A0}bits."
         case .keyPending:
             "Le trousseau iCloud contient déjà un coffre synchronisé, mais pas encore sa clé. Patientez quelques minutes, ou effacez la copie d'iCloud pour recommencer."
         case .notErased:

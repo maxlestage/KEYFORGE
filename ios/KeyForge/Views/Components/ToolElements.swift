@@ -54,7 +54,9 @@ struct VaultReader<Value: Sendable, Content: View>: View {
         } description: {
             Text(error.localizedDescription).formNote()
         } actions: {
-            if !isGone { Button("Réessayer") { attempt += 1 }.buttonStyle(.bordered).tint(.ember) }
+            if !isGone {
+                Button { attempt += 1 } label: { Text("Réessayer").barLabel() }.buttonStyle(.bordered).tint(.ember)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -83,7 +85,8 @@ extension ToastCenter {
 /// Des cartes en colonnes quand la largeur le permet, en une seule sinon, et toujours en une seule aux
 /// tailles de texte d'accessibilité.
 struct CardGrid<Content: View>: View {
-    var minimum: CGFloat = 320
+    /// Pas plus que la largeur utile du plus petit écran (320 points) : une colonne plus large en sortirait.
+    var minimum: CGFloat = 280
     @ViewBuilder let content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -143,6 +146,7 @@ private struct ToolSheet<Content: View>: View {
                 }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
     }
 }
 
@@ -247,6 +251,8 @@ struct ErrorLine: View {
             .font(.footnote.weight(.semibold))
             .foregroundStyle(Color.failure)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onAppear { VoiceOver.say(message) }
+            .onChange(of: message) { _, message in VoiceOver.say(message) }
             .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
@@ -287,7 +293,7 @@ struct NameList: View {
                 .padding(.top, 8)
             } label: {
                 Label {
-                    Text("\(title) : \(names.count)").foregroundStyle(Color.textPrimary)
+                    Text("\(title)\u{A0}: \(names.count)").foregroundStyle(Color.textPrimary)
                 } icon: {
                     Image(systemName: symbol).foregroundStyle(tint)
                 }
@@ -344,7 +350,7 @@ struct SecretInput: View {
                     .tapTarget()
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(isShown ? "Masquer : \(title)" : "Afficher : \(title)")
+            .accessibilityLabel(isShown ? "Masquer\u{A0}: \(title)" : "Afficher\u{A0}: \(title)")
         }
     }
 }
@@ -356,15 +362,40 @@ extension View {
     }
 }
 
+/// Un menu de choix dans une carte, avec son nom : iOS n'y montrerait que la valeur choisie.
+struct CardPicker<Value: Hashable, Choices: View>: View {
+    let title: String
+    @Binding var selection: Value
+    @ViewBuilder let choices: Choices
+
+    var body: some View {
+        AdaptiveRow {
+            Text(title).font(.subheadline.weight(.medium)).accessibilityHidden(true)
+            Picker(title, selection: $selection) { choices }
+                .pickerStyle(.menu)
+                .tint(.ember)
+                // Sur deux lignes en très grand texte, plutôt que coupé à la hauteur d'une seule.
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+        }
+    }
+}
+
 /// Le coffre d'arrivée, s'il y en a plusieurs.
 struct VaultPicker: View {
     var title = "Coffre"
+    /// Hors d'un formulaire.
+    var isInCard = false
     @Binding var selection: UUID?
     @Environment(VaultStore.self) private var vault
 
     var body: some View {
         Group {
-            if vault.vaults.count > 1 {
+            if vault.vaults.count > 1, isInCard {
+                CardPicker(title: title, selection: $selection) {
+                    ForEach(vault.vaults) { Text($0.details.name).tag(Optional($0.id)) }
+                }
+            } else if vault.vaults.count > 1 {
                 Picker(selection: $selection) {
                     ForEach(vault.vaults) { Text($0.details.name).tag(Optional($0.id)) }
                 } label: {
@@ -394,14 +425,11 @@ struct PlaintextFileCard: View {
             Label("Fichier en clair", systemImage: "lock.open.fill")
                 .font(.headline)
                 .foregroundStyle(Color.danger)
-            Text("\(contents) en toutes lettres : quiconque ouvre ce fichier peut tout lire. Rangez-le là où il doit servir, puis supprimez-le de partout.")
+            Text("\(contents) en toutes lettres\u{A0}: quiconque ouvre ce fichier peut tout lire. Rangez-le là où il doit servir, puis supprimez-le de partout.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textPrimary)
             ForEach(remarks, id: \.self) { RemarkLine($0) }
-            ShareLink(item: file, preview: SharePreview(file.lastPathComponent, image: Image(systemName: "doc.plaintext.fill"))) {
-                Label("Enregistrer ou partager", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(EmberButtonStyle())
+            ShareFileButton(file: file)
             Button(role: .destructive) {
                 toasts.perform("Fichier effacé de KeyForge", symbol: "trash.fill") {
                     try await vault.read { try $0.clearExports() }
@@ -424,6 +452,13 @@ struct PlaintextFileCard: View {
             // Verrouillé, le cœur l'a déjà effacé.
             Task { try? await vault.read { try $0.clearExports() } }
         }
+    }
+}
+
+extension View {
+    /// Tient `presence` au courant de ce que cet écran est montré ou non.
+    func tracksPresence(_ presence: ScreenPresence) -> some View {
+        onAppear { presence.came() }.onDisappear { presence.left() }
     }
 }
 

@@ -75,7 +75,7 @@ struct SecurityDigest: Equatable, Sendable {
             }
             return SecurityFix(
                 kind: group.id.kind, severity: group.id.severity, title: group.title,
-                detail: "« \(named.name) ». \(group.advice)", action: "Ouvrir « \(named.name) »", route: route
+                detail: "«\u{A0}\(named.name)\u{A0}». \(group.advice)", action: "Ouvrir «\u{A0}\(named.name)\u{A0}»", route: route
             )
         }
     }

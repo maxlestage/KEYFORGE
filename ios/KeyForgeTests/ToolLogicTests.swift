@@ -110,13 +110,13 @@ final class ToolLogicTests: XCTestCase {
         let project = try await store.change(.shared) { try $0.createProject(name: "Boutique") }
         let text = try Dotenv.parse(text: "API_KEY=un\nVIDE=\nfaux\nPORT=80\nPORT=81\n")
         XCTAssertEqual(text.issues().map(\.label), [
-            "Ligne 3 : pas de signe égal", "Ligne 5 : « PORT » déjà défini ligne 4 : la dernière valeur compte",
+            "Ligne 3\u{A0}: pas de signe égal", "Ligne 5\u{A0}: «\u{A0}PORT\u{A0}» déjà défini ligne 4\u{A0}: la dernière valeur compte",
         ])
         let changes = try await store.change {
             try $0.importDotenv(project: project, environment: "test", vault: vault, file: text)
         }
         XCTAssertEqual(changes.summary, "2 secrets ajoutés")
-        XCTAssertEqual(changes.skipped.map(\.label), ["VIDE : valeur vide"])
+        XCTAssertEqual(changes.skipped.map(\.label), ["VIDE\u{A0}: valeur vide"])
         let again = try await store.read {
             try $0.previewDotenv(project: project, environment: "test", vault: vault, file: text)
         }

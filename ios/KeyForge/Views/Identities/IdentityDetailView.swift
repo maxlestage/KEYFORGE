@@ -71,14 +71,14 @@ struct IdentityDetailView: View {
             }
         }
         .confirmationDialog(
-            "Remplacer « \(identity.name) » par une neuve ?", isPresented: $isConfirmingRenewal, titleVisibility: .visible
+            "Remplacer «\u{A0}\(identity.name)\u{A0}» par une neuve\u{202F}?", isPresented: $isConfirmingRenewal, titleVisibility: .visible
         ) {
             Button("Créer la nouvelle", role: .destructive) { renew(identity) }
         } message: {
             Text(identity.identityType.renewalWarning)
         }
         .confirmationDialog(
-            "Supprimer « \(identity.name) » ?", isPresented: $isConfirmingDeletion, titleVisibility: .visible
+            "Supprimer «\u{A0}\(identity.name)\u{A0}»\u{202F}?", isPresented: $isConfirmingDeletion, titleVisibility: .visible
         ) {
             Button("Supprimer et effacer sa clé privée", role: .destructive) { delete(identity) }
         } message: {
@@ -119,13 +119,13 @@ struct IdentityDetailView: View {
                     Button {
                         follow(successor)
                     } label: {
-                        Label("Voir la nouvelle : \(name)", systemImage: "arrow.forward.circle").wideLabel()
+                        Label("Voir la nouvelle\u{A0}: \(name)", systemImage: "arrow.forward.circle").wideLabel()
                     }
                     .buttonStyle(.bordered)
                     .tint(.ember)
                 }
             case .revoked(let date, let reason):
-                note("Le \(date.formatted(date: .long, time: .omitted)) : \(reason)")
+                note("Le \(date.formatted(date: .long, time: .omitted))\u{A0}: \(reason)")
             }
         }
         .frame(maxWidth: .infinity)
@@ -175,7 +175,7 @@ struct IdentityDetailView: View {
             FactRow(title: "Au", value: certificate.notAfter.formatted(date: .long, time: .omitted), symbol: "calendar.badge.clock")
             FactRow(title: "Clé", value: certificate.key, symbol: "key.fill")
             if certificate.isAuthority {
-                FactRow(title: "Usage", value: "Autorité : il peut en signer d'autres", symbol: "building.columns")
+                FactRow(title: "Usage", value: "Autorité\u{A0}: il peut en signer d'autres", symbol: "building.columns")
             }
             FactRow(title: "Signé par lui-même", value: certificate.selfSigned.label, symbol: "signature")
             FactRow(title: "Numéro de série", value: certificate.serial, symbol: "number", isCode: true)
@@ -208,7 +208,7 @@ struct IdentityDetailView: View {
                 }
                 if identity.canExportPrivateKey {
                     ActionRow(
-                        title: "Exporter la clé privée de « \(identity.name) »", symbol: "key.fill",
+                        title: "Exporter la clé privée de «\u{A0}\(identity.name)\u{A0}»", symbol: "key.fill",
                         detail: "Qui l'obtient peut se faire passer pour vous."
                     ) { sheet = .exportKey }
                 }
@@ -216,7 +216,7 @@ struct IdentityDetailView: View {
             .forgeCard()
         }
         if identity.identityType == .brocolis {
-            ForgeNote("Sa clé privée ne s'exporte pas : deux copies du même appareil se liraient l'une l'autre. Elle ne voyage que dans une sauvegarde complète.")
+            ForgeNote("Sa clé privée ne s'exporte pas\u{A0}: deux copies du même appareil se liraient l'une l'autre. Elle ne voyage que dans une sauvegarde complète.")
         } else if !identity.hasPrivateKey {
             ForgeNote("KeyForge n'a que la partie publique de ce certificat.")
         }
@@ -239,11 +239,11 @@ struct IdentityDetailView: View {
                     detail: "Une identité déjà dans KeyForge prend sa place."
                 ) { sheet = .replace }
             } else if identity.identityType == .certificate, identity.isActive {
-                ForgeNote("Pour le remplacer, importez d'abord le nouveau certificat : il sera proposé ici.")
+                ForgeNote("Pour le remplacer, importez d'abord le nouveau certificat\u{A0}: il sera proposé ici.")
             }
             if identity.isActive || identity.state().isReplaced {
                 ActionRow(
-                    title: "Révoquer", symbol: "nosign", detail: "Pour toujours : elle ne doit plus servir.",
+                    title: "Révoquer", symbol: "nosign", detail: "Pour toujours\u{A0}: elle ne doit plus servir.",
                     isDestructive: true
                 ) { sheet = .revoke }
             }
@@ -285,7 +285,7 @@ struct IdentityDetailView: View {
 
     private func renew(_ identity: IdentitySummary) {
         Task {
-            guard await vault.authorize(.delete, reason: "Remplacez « \(identity.name) »") else { return }
+            guard await vault.authorize(.delete, reason: "Remplacez «\u{A0}\(identity.name)\u{A0}»") else { return }
             toasts.perform("Nouvelle identité créée", symbol: identity.identityType.symbol) {
                 follow(try await vault.change(.none) { try $0.renewIdentity(id: identity.id) })
             }
@@ -294,7 +294,7 @@ struct IdentityDetailView: View {
 
     private func delete(_ identity: IdentitySummary) {
         Task {
-            guard await vault.authorize(.delete, reason: "Supprimez « \(identity.name) »") else { return }
+            guard await vault.authorize(.delete, reason: "Supprimez «\u{A0}\(identity.name)\u{A0}»") else { return }
             toasts.perform("Identité supprimée", symbol: "trash.fill") {
                 try await vault.change(.none) { try $0.deleteIdentity(id: identity.id) }
                 close()
@@ -316,7 +316,7 @@ private extension IdentityType {
         case .brocolis: "Rien de secret ici. Donnez ce paquet à qui veut vous écrire, puis comparez l'empreinte de vive voix."
         case .ssh: "Rien de secret ici. Ajoutez cette ligne au fichier ~/.ssh/authorized_keys du serveur, ou à votre compte GitHub ou GitLab."
         case .signing: "Rien de secret ici. Donnez cette clé, ou son empreinte, à qui doit vérifier vos signatures."
-        case .certificate: "Rien de secret ici : c'est le certificat que vos serveurs présentent."
+        case .certificate: "Rien de secret ici\u{A0}: c'est le certificat que vos serveurs présentent."
         }
     }
 

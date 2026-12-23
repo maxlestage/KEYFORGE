@@ -38,6 +38,7 @@ private struct ImportItems: View {
     /// Ce fichier est une sauvegarde de KeyForge : elle se restaure.
     @State private var isBackup = false
     @State private var problem: String?
+    @State private var presence = ScreenPresence()
 
     private var isWorking: Bool { phase == .reading || phase == .importing }
 
@@ -50,16 +51,19 @@ private struct ImportItems: View {
             case .reading: ToolScroll { WorkingView(title: "Lecture du fichier", message: nil).forgeCard() }
             case .preview(let preview): review(preview)
             case .importing:
-                ToolScroll { WorkingView(title: "Import en cours", message: "Tout, ou rien : gardez KeyForge ouvert.").forgeCard() }
+                ToolScroll { WorkingView(title: "Import en cours", message: "Tout, ou rien\u{A0}: gardez KeyForge ouvert.").forgeCard() }
             case .done(let outcome): ToolScroll { result(outcome) }
             }
         }
         .interactiveDismissDisabled(isWorking)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
-            guard case .success(let url) = result else { return }
             forget()
-            file = PickedFile(url: url)
-            read()
+            switch result {
+            case .success(let url):
+                file = PickedFile(url: url)
+                read()
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
         .sheet(isPresented: $isRestoring) {
             BackupView(mode: .importing)
@@ -72,6 +76,7 @@ private struct ImportItems: View {
                 problem = "Le fichier s'est refermé avec le coffre. Choisissez-le de nouveau."
             }
         }
+        .tracksPresence(presence)
         .onDisappear(perform: forget)
     }
 
@@ -88,7 +93,7 @@ private struct ImportItems: View {
     private var choose: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Le fichier exporté", systemImage: "square.and.arrow.down.fill").font(.headline)
-            Text("Dans l'autre app, cherchez « Exporter », puis choisissez ici le fichier obtenu. KeyForge reconnaît ceux de Mots de passe d'Apple, Chrome, Edge, Firefox, Bitwarden, 1Password, Dashlane et KeyForge, et lit tout autre CSV.")
+            Text("Dans l'autre app, cherchez «\u{A0}Exporter\u{A0}», puis choisissez ici le fichier obtenu. KeyForge reconnaît ceux de Mots de passe d'Apple, Chrome, Edge, Firefox, Bitwarden, 1Password, Dashlane et KeyForge, et lit tout autre CSV.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
             RemarkLine("Vous verrez ce qui entrerait avant que rien ne soit écrit. Un import n'efface et ne remplace jamais rien.")
@@ -140,6 +145,8 @@ private struct ImportItems: View {
                         try file.access { try session.readImport(file: $0, options: options) }
                     }
                 }
+                // L'écran s'est fermé pendant la lecture : ces secrets ne restent pas en mémoire.
+                guard !presence.isGone else { return read.close() }
                 pending = read
                 phrase = ""
                 guard let home else {
@@ -168,7 +175,8 @@ private struct ImportItems: View {
         case .phrase, .columns:
             phase = before
         default:
-            (self.file, phase) = (nil, .choosing)
+            pending?.close()
+            (pending, self.file, phase) = (nil, nil, .choosing)
             isBackup = code == .refused
         }
     }
@@ -246,14 +254,14 @@ private struct ImportItems: View {
             .listRowBackground(Color.surface)
             group("Nouvelles", new)
             group("En double", duplicates)
-            group("Impossibles à importer", incomplete, note: "Un document ou une identité : son contenu n'est pas dans ce fichier.")
+            group("Impossibles à importer", incomplete, note: "Un document ou une identité\u{A0}: son contenu n'est pas dans ce fichier.")
             if !preview.ignored.isEmpty {
                 Section {
                     ForEach(preview.ignored, id: \.position) { line in
-                        RemarkLine("Ligne \(line.position) : \(line.reason)", symbol: "exclamationmark.triangle.fill", color: .warning)
+                        RemarkLine("Ligne \(line.position)\u{A0}: \(line.reason)", symbol: "exclamationmark.triangle.fill", color: .warning)
                     }
                 } header: {
-                    Text("Illisibles : \(preview.ignored.count)").formNote()
+                    Text("Illisibles\u{A0}: \(preview.ignored.count)").formNote()
                 }
                 .listRowBackground(Color.surface)
             }
@@ -274,7 +282,7 @@ private struct ImportItems: View {
             Section {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in ImportRow(line: line) }
             } header: {
-                Text("\(title) : \(lines.count)").formNote()
+                Text("\(title)\u{A0}: \(lines.count)").formNote()
             } footer: {
                 if let note { Text(note).formNote() }
             }
@@ -327,7 +335,7 @@ private struct ImportItems: View {
             )
             if !outcome.created.isEmpty {
                 Button {
-                    toasts.perform("Import défait : entrées à la corbeille", symbol: "arrow.uturn.backward") {
+                    toasts.perform("Import défait\u{A0}: entrées à la corbeille", symbol: "arrow.uturn.backward") {
                         try await vault.trash(outcome.created)
                         phase = .choosing
                     }

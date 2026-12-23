@@ -38,7 +38,10 @@ private struct VerifyBackup: View {
         }
         .interactiveDismissDisabled(isWorking)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
-            if case .success(let url) = result { take(url) }
+            switch result {
+            case .success(let url): take(url)
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
     }
 
@@ -65,7 +68,7 @@ private struct VerifyBackup: View {
             }
             if let problem { ErrorLine(message: problem) }
             if isBad {
-                RemarkLine("Ne comptez plus sur ce fichier : faites une nouvelle sauvegarde.", symbol: "lifepreserver.fill")
+                RemarkLine("Ne comptez plus sur ce fichier\u{A0}: faites une nouvelle sauvegarde.", symbol: "lifepreserver.fill")
             }
             Button(action: check) { Label("Vérifier", systemImage: "checkmark.seal.fill") }
                 .buttonStyle(EmberButtonStyle())
@@ -95,7 +98,7 @@ private struct VerifyBackup: View {
                 Label(line.label, systemImage: line.symbol).font(.subheadline)
             }
             if found.isKnown {
-                RemarkLine("Faite depuis cet appareil : elle est maintenant notée comme vérifiée.", symbol: "checkmark.seal.fill", color: .success)
+                RemarkLine("Faite depuis cet appareil\u{A0}: elle est maintenant notée comme vérifiée.", symbol: "checkmark.seal.fill", color: .success)
             }
             Button {
                 (self.found, file, info) = (nil, nil, nil)
@@ -115,8 +118,11 @@ private struct VerifyBackup: View {
         Task {
             do {
                 try await picked.waitForDownload()
-                info = try await Task.detached { try picked.access { try inspectBackup(file: $0) } }.value
+                let read = try await Task.detached { try picked.access { try inspectBackup(file: $0) } }.value
+                // Un autre fichier a pu être choisi pendant que celui-ci arrivait.
+                if file?.url == url { info = read }
             } catch {
+                guard file?.url == url else { return }
                 Haptics.warning()
                 problem = error.localizedDescription
             }

@@ -168,8 +168,8 @@ struct GeneratorView: View {
             StrengthLabel(strength: model.secret.strength)
 
             HStack(spacing: 6) {
-                Image(systemName: "clock.arrow.circlepath")
-                Text("Temps de craquage estimé : ")
+                Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
+                Text("Temps de craquage estimé\u{A0}: ")
                     + Text(model.secret.strength.crackTime).bold()
             }
             .font(.footnote)
@@ -178,7 +178,7 @@ struct GeneratorView: View {
             .contentTransition(.interpolate)
             .animation(.snappy, value: model.secret.strength)
 
-            Label("Hasard de Brocolis 🥦 : le générateur cryptographique de l'iPhone", systemImage: "dice.fill")
+            Label("Hasard de Brocolis 🥦\u{A0}: le générateur cryptographique de l'appareil", systemImage: "dice.fill")
                 .font(.caption)
                 .foregroundStyle(Color.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,7 +263,7 @@ struct GeneratorView: View {
                     Text("Envoyer avec Brocolis")
                         .font(.headline)
                         .foregroundStyle(Color.textPrimary)
-                    Text("Chiffrée en post-quantique (X25519 + ML-KEM-768) : seul l'iPhone du destinataire pourra l'ouvrir.")
+                    Text("Chiffrée en post-quantique (X25519 + ML-KEM-768)\u{A0}: seul l'appareil du destinataire pourra l'ouvrir.")
                         .font(.caption)
                         .foregroundStyle(Color.textSecondary)
                         .multilineTextAlignment(.leading)
@@ -272,6 +272,7 @@ struct GeneratorView: View {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(Color.textSecondary)
+                    .accessibilityHidden(true)
             }
             .forgeCard(padding: 14)
             .overlay(
@@ -303,7 +304,7 @@ struct GeneratorView: View {
                             .fill(secret.strength.level.color)
                             .frame(width: 8, height: 8)
                             .accessibilityElement()
-                            .accessibilityLabel("Robustesse : \(secret.strength.title)")
+                            .accessibilityLabel("Robustesse\u{A0}: \(secret.strength.title)")
                         Button {
                             copy(secret.value)
                         } label: {
@@ -315,17 +316,16 @@ struct GeneratorView: View {
                 }
                 AdaptiveRow {
                     if model.history.count > 5 {
-                        Button(showsWholeHistory ? "Réduire" : "Tout voir (\(model.history.count))") {
+                        Button {
                             withAnimation(.snappy) { showsWholeHistory.toggle() }
+                        } label: {
+                            Text(showsWholeHistory ? "Réduire" : "Tout voir (\(model.history.count))").linkLabel()
                         }
-                        .frame(minHeight: 44)
                     }
                     Spacer(minLength: 0)
-                    Button("Effacer l'historique", role: .destructive) { model.clearHistory() }
+                    Button(role: .destructive) { model.clearHistory() } label: { Text("Effacer l'historique").linkLabel() }
                         .tint(.danger)
-                        .frame(minHeight: 44)
                 }
-                .font(.subheadline.weight(.semibold))
                 Text("Effacé dès que l'app passe en arrière-plan.")
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)

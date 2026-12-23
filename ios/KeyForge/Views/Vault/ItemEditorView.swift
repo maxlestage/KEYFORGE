@@ -60,11 +60,13 @@ struct ItemEditorView: View {
             .background(Color.ink)
             .scrollDismissesKeyboard(.interactively)
             .disabled(isSaving)
-            .navigationTitle(edited == nil ? draft.kind.label : "Modifier")
+            .navigationTitle(edited == nil ? draft.kind.shortLabel : "Modifier")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Annuler") { if draft == initial { dismiss() } else { isAbandoning = true } }
+                        // Partie, l'entrée s'enregistre : dire le contraire serait faux.
+                        .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if isSaving {
@@ -79,8 +81,9 @@ struct ItemEditorView: View {
         .interactiveDismissDisabled(draft != initial || isSaving)
         .onAppear { home = home ?? vault.vaults.first?.id }
         .task(id: vault.isOpen) {
-            guard vault.isOpen, let found = try? await vault.facets(.all) else { return }
-            facets = found
+            // Fermé, le coffre ne montre plus ses dossiers ni ses étiquettes.
+            guard vault.isOpen else { return facets = ItemFacets() }
+            if let found = try? await vault.facets(.all) { facets = found }
         }
         .alert(
             "Entrée non enregistrée", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
@@ -90,7 +93,7 @@ struct ItemEditorView: View {
         } message: { problem in
             Text(problem)
         }
-        .confirmationDialog("Abandonner cette saisie ?", isPresented: $isAbandoning, titleVisibility: .visible) {
+        .confirmationDialog("Abandonner cette saisie\u{202F}?", isPresented: $isAbandoning, titleVisibility: .visible) {
             Button("Abandonner", role: .destructive) { dismiss() }
         } message: {
             Text(edited == nil ? "Rien ne sera enregistré." : "L'entrée restera telle qu'elle était.")
@@ -216,7 +219,8 @@ struct ItemEditorView: View {
                     try await vault.update(edited, with: draft, since: original)
                     ids = [edited]
                 } else {
-                    ids = try await vault.create(draft, in: vault.isOpen ? home : nil)
+                    // Verrouillé pendant la saisie, le coffre choisi reste le bon.
+                    ids = try await vault.create(draft, in: home)
                 }
                 Haptics.success()
                 onSaved(ids)

@@ -86,7 +86,7 @@ private struct IdentityList: View {
                 Section {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Aucune identité").font(.headline)
-                        ForgeNote("Une identité est une paire de clés à votre nom : pour vous connecter à un serveur, signer un document, ou recevoir des secrets chiffrés. La clé privée reste dans le coffre de cet appareil.")
+                        ForgeNote("Une identité est une paire de clés à votre nom\u{A0}: pour vous connecter à un serveur, signer un document, ou recevoir des secrets chiffrés. La clé privée reste dans le coffre de cet appareil.")
                         Button {
                             sheet = .create
                         } label: {
@@ -199,7 +199,7 @@ struct PasskeysView: View {
                 Text("Passkeys")
                     .font(.title2.weight(.bold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Une passkey remplace le mot de passe d'un site. Elle ne se copie pas et ne sert que sur ce site : iOS la propose à la connexion.")
+                Text("Une passkey remplace le mot de passe d'un site. Elle ne se copie pas et ne sert que sur ce site\u{A0}: iOS la propose à la connexion.")
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .foregroundStyle(Color.textSecondary)

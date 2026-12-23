@@ -113,7 +113,7 @@ private struct LockedView: View {
     private var explanation: String {
         switch request {
         case .create(let creation):
-            "Compte : \(creation.request.username). La passkey est gardée dans votre coffre KeyForge et remplace le mot de passe sur ce site."
+            "Compte\u{A0}: \(creation.request.username). La passkey est gardée dans votre coffre KeyForge et remplace le mot de passe sur ce site."
         case .signIn: "Confirmez pour utiliser votre passkey."
         case .save: "Déverrouillez-le pour enregistrer cet identifiant."
         case .configuration: "Déverrouillez-le pour proposer vos identifiants au-dessus du clavier."
@@ -181,7 +181,7 @@ private struct CredentialListView: View {
                 } header: {
                     Text(othersTitle).formNote()
                 } footer: {
-                    Text("Ces entrées ne sont pas celles de ce site : KeyForge demande confirmation avant de les remplir.")
+                    Text("Ces entrées ne sont pas celles de ce site\u{A0}: KeyForge demande confirmation avant de les remplir.")
                         .formNote()
                 }
             }
@@ -206,13 +206,13 @@ private struct CredentialListView: View {
 
     private var notice: String? {
         if model.isKeyForge1 {
-            return "KeyForge a été mis à jour. Ouvrez l'app une fois : d'ici là, vos identifiants se remplissent, mais rien ne peut être enregistré."
+            return "KeyForge a été mis à jour. Ouvrez l'app une fois\u{A0}: d'ici là, vos identifiants se remplissent, mais rien ne peut être enregistré."
         }
         if model.hasUnreadableDeposits {
-            return "Un enregistrement récent n'est pas lisible ici. Il est gardé : ouvrez l'app KeyForge pour le retrouver."
+            return "Un enregistrement récent n'est pas lisible ici. Il est gardé\u{A0}: ouvrez l'app KeyForge pour le retrouver."
         }
         if let app = model.place.app {
-            return "\(app) n'est lié à aucun site : KeyForge ne peut pas savoir quel identifiant lui revient."
+            return "\(app) n'est lié à aucun site\u{A0}: KeyForge ne peut pas savoir quel identifiant lui revient."
         }
         return nil
     }
@@ -233,17 +233,17 @@ private struct CredentialListView: View {
         if !model.search.isEmpty {
             MessageView(
                 symbol: "magnifyingglass", title: "Aucun résultat",
-                message: "Aucune entrée ne correspond à « \(model.search) »."
+                message: "Aucune entrée ne correspond à «\u{A0}\(model.search)\u{A0}»."
             )
         } else if model.wantsCode {
             MessageView(
                 symbol: "clock.badge.checkmark", title: "Aucun code de validation",
-                message: "Ajoutez un code de validation à une entrée dans l'app KeyForge : il apparaîtra ici."
+                message: "Ajoutez un code de validation à une entrée dans l'app KeyForge\u{A0}: il apparaîtra ici."
             )
         } else {
             MessageView(
                 symbol: "tray", title: "Aucun identifiant",
-                message: "Enregistrez vos identifiants dans l'app KeyForge : ils apparaîtront ici."
+                message: "Enregistrez vos identifiants dans l'app KeyForge\u{A0}: ils apparaîtront ici."
             )
         }
     }
@@ -368,7 +368,8 @@ private struct SaveView: View {
             Image(systemName: updated == nil ? "tray.and.arrow.down.fill" : "arrow.triangle.2.circlepath")
                 .font(.system(size: 50, weight: .semibold))
                 .foregroundStyle(Theme.ember)
-            Text(updated == nil ? "Enregistrer dans KeyForge ?" : "Mettre à jour dans KeyForge ?")
+                .accessibilityHidden(true)
+            Text(updated == nil ? "Enregistrer dans KeyForge\u{202F}?" : "Mettre à jour dans KeyForge\u{202F}?")
                 .font(.title3.bold())
             VStack(alignment: .leading, spacing: 12) {
                 if let name = place.name {
@@ -385,7 +386,7 @@ private struct SaveView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .forgeCard()
             if let updated {
-                Text("Le mot de passe de « \(updated.title) » sera remplacé par celui-ci. L'ancien reste dans l'historique de l'entrée.")
+                Text("Le mot de passe de «\u{A0}\(updated.title)\u{A0}» sera remplacé par celui-ci. L'ancien reste dans l'historique de l'entrée.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .multilineTextAlignment(.center)
@@ -504,6 +505,7 @@ private struct ConfiguredView: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 56, weight: .semibold))
                 .foregroundStyle(Theme.ember)
+                .accessibilityHidden(true)
             Text("KeyForge remplit vos mots de passe et vos passkeys")
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
@@ -568,6 +570,7 @@ private struct MessageView: View {
             Image(systemName: symbol)
                 .font(.system(size: 40))
                 .foregroundStyle(Color.textSecondary)
+                .accessibilityHidden(true)
             Text(title).font(.headline)
             Text(message)
                 .font(.subheadline)

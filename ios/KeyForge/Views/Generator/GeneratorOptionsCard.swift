@@ -65,14 +65,14 @@ struct GeneratorOptionsCard: View {
         }
         OptionToggle(title: "Capitaliser", detail: "Chaque mot commence par une majuscule", isOn: $model.passphrase.capitalize)
         OptionToggle(title: "Ajouter un chiffre", detail: "Un chiffre au hasard dans un mot", isOn: $model.passphrase.includeNumber)
-        note("Liste de \(Self.words) mots français : \(Int(log2(Double(Self.words)))) bits par mot.")
+        note("Liste de \(Self.words) mots français\u{A0}: \(Int(log2(Double(Self.words)))) bits par mot.")
     }
 
     @ViewBuilder
     private var pin: some View {
         @Bindable var model = model
         LengthSlider(title: "Nombre de chiffres", value: $model.pin.length, range: PinOptions.lengthRange, unit: "chiffres")
-        note("Un code PIN se protège surtout par le nombre d'essais autorisés : réservez-le aux cartes et aux appareils.")
+        note("Un code PIN se protège surtout par le nombre d'essais autorisés\u{A0}: réservez-le aux cartes et aux appareils.")
     }
 
     @ViewBuilder
@@ -80,8 +80,8 @@ struct GeneratorOptionsCard: View {
         @Bindable var model = model
         LengthSlider(title: "Longueur", value: $model.gibberish.length, range: GibberishOptions.lengthRange, unit: "caractères")
         line
-        OptionToggle(title: "Unicode", detail: "Accents, grec et symboles : é ø ß λ Ω € § ¶ …", isOn: $model.gibberish.unicode)
-        note("Environ \(bitsPerCharacter.formatted(.number.precision(.fractionLength(1)))) bits par caractère. Certains sites refusent l'Unicode : coupez-le pour s'en tenir à l'ASCII.")
+        OptionToggle(title: "Unicode", detail: "Accents, grec et symboles\u{A0}: é ø ß λ Ω € § ¶ …", isOn: $model.gibberish.unicode)
+        note("Environ \(bitsPerCharacter.formatted(.number.precision(.fractionLength(1)))) bits par caractère. Certains sites refusent l'Unicode\u{A0}: coupez-le pour s'en tenir à l'ASCII.")
     }
 
     // MARK: Les modes techniques
@@ -100,7 +100,7 @@ struct GeneratorOptionsCard: View {
         @Bindable var model = model
         choice("Écriture", $model.token.encoding)
         LengthSlider(title: "Octets aléatoires", value: $model.token.bytes, range: TokenOptions.bytesRange, unit: "octets")
-        note("Pour une session, un webhook, une clé de signature : 32 octets suffisent partout.")
+        note("Pour une session, un webhook, une clé de signature\u{A0}: 32 octets suffisent partout.")
     }
 
     @ViewBuilder
@@ -122,7 +122,7 @@ struct GeneratorOptionsCard: View {
         choice("Version", $model.uuid.version)
         note(model.uuid.version == .v4
             ? "Entièrement aléatoire. Un UUID sert à nommer sans doublon, plutôt qu'à protéger."
-            : "Commence par la date du tirage, que tout le monde peut lire : pratique pour trier, à éviter comme secret.")
+            : "Commence par la date du tirage, que tout le monde peut lire\u{A0}: pratique pour trier, à éviter comme secret.")
     }
 
     @ViewBuilder

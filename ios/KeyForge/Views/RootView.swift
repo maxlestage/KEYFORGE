@@ -87,15 +87,7 @@ struct RootView: View {
                 .zIndex(5)
             }
         }
-        .overlay(alignment: .top) {
-            if let toast = toasts.current {
-                ToastView(toast: toast)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .id(toast.id)
-                    .zIndex(20)
-            }
-        }
+        .showsToasts()
         .background {
             SceneGuard(isCovered: isCovered, appearance: settings.appearance) { vault.noteActivity() }
                 .accessibilityHidden(true)

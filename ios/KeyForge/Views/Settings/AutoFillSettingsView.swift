@@ -23,7 +23,13 @@ private struct AutoFillSection: View {
                     .foregroundStyle(Color.textPrimary)
             } else {
                 Button {
-                    Task { try? await ASSettingsHelper.openCredentialProviderAppSettings() }
+                    Task {
+                        do {
+                            try await ASSettingsHelper.openCredentialProviderAppSettings()
+                        } catch {
+                            toasts.show("Ouvrez Réglages → Général → Remplissage automatique", symbol: "gearshape.fill")
+                        }
+                    }
                 } label: {
                     Label("Activer le remplissage automatique", systemImage: "key.viewfinder")
                 }
@@ -33,7 +39,7 @@ private struct AutoFillSection: View {
             }
             if vault.unreadableDeposits > 0 {
                 RemarkLine(
-                    "\(counted(vault.unreadableDeposits, "identifiant enregistré", "identifiants enregistrés")) depuis Safari ou une app ne se lit pas. KeyForge le garde et réessaiera.",
+                    "\(vault.unreadableDeposits == 1 ? "Un identifiant enregistré depuis Safari ou une app ne se lit pas. KeyForge le garde" : "\(vault.unreadableDeposits) identifiants enregistrés depuis Safari ou une app ne se lisent pas. KeyForge les garde") et réessaiera.",
                     symbol: "tray.full.fill", color: .warning
                 )
             }
@@ -46,7 +52,7 @@ private struct AutoFillSection: View {
                 .disabled(isExporting)
             }
         } header: {
-            Text("iPhone et Mots de passe").formNote()
+            Text("Safari, vos apps et Mots de passe").formNote()
         } footer: {
             Text(footer).formNote()
         }
@@ -69,9 +75,9 @@ private struct AutoFillSection: View {
     }
 
     private var footer: String {
-        var text = "Avec le remplissage automatique, vos identifiants KeyForge sont proposés au-dessus du clavier dans Safari et vos apps, sans ouvrir KeyForge ; chaque mot de passe n'est rempli qu'après \(BiometricAuth.label). Dans Réglages → Général → Remplissage automatique et mots de passe, activez KeyForge."
+        var text = "Avec le remplissage automatique, vos identifiants KeyForge sont proposés au-dessus du clavier dans Safari et vos apps, sans ouvrir KeyForge\u{202F}; chaque mot de passe n'est rempli qu'après \(BiometricAuth.label). Dans Réglages → Général → Remplissage automatique et mots de passe, activez KeyForge."
         if PasswordsExport.isAvailable {
-            text += " Le transfert copie vos identifiants dans l'app Mots de passe d'Apple, qui les synchronise par le trousseau iCloud (chiffré de bout en bout) : ils restent disponibles même sans KeyForge. Seuls le titre, l'identifiant, le mot de passe et le site sont transférés."
+            text += " Le transfert copie vos identifiants dans l'app Mots de passe d'Apple, qui les synchronise par le trousseau iCloud (chiffré de bout en bout)\u{A0}: ils restent disponibles même sans KeyForge. Seuls le titre, l'identifiant, le mot de passe et le site sont transférés."
         }
         return text
     }

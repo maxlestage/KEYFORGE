@@ -17,6 +17,16 @@ enum ItemEditError: LocalizedError, Equatable {
     }
 }
 
+/// Dit à un travail qui s'achève si l'écran qui l'attend est encore là. Un `@State` ne le dirait pas :
+/// SwiftUI l'oublie avec la vue. À relier par `.tracksPresence(_:)`.
+@MainActor
+final class ScreenPresence {
+    private(set) var isGone = false
+
+    func came() { isGone = false }
+    func left() { isGone = true }
+}
+
 extension VaultStore {
     // MARK: Lister
 

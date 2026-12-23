@@ -330,6 +330,113 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(titles, ["Banque"])
     }
 
+    /// Repartir, revenir ou verrouiller pendant la réouverture : le coffre finit dans l'état demandé en
+    /// dernier, et ce qu'il dit de lui est vrai.
+    @MainActor
+    func testReopeningIsInterrupted() async throws {
+        let device = try FakeDevice(self)
+        let (store, settings) = await started(device)
+        try await store.add(title: "Banque", payload: login())
+        var policy = settings.policy
+        policy.backgroundLock = 60
+        try await store.setPolicy(policy)
+
+        // Verrouillé pendant qu'il se rouvre : il reste fermé, ici comme dans le cœur. L'ordre des deux
+        // dans la file n'est pas certain : plusieurs essais.
+        var returning = Task {}
+        for _ in 0..<10 {
+            store.enterBackground()
+            returning = Task { await store.enterForeground() }
+            await Task.yield()
+            XCTAssertEqual(store.phase, .suspended)
+            store.lock()
+            await returning.value
+            XCTAssertEqual(store.phase, .closed)
+            XCTAssertTrue(store.vaults.isEmpty)
+            await store.refresh()
+            XCTAssertNoThrow(try VaultKeeper(device.services()).runOnce(with: .owner))
+            let isOpen = await store.unlock()
+            XCTAssertTrue(isOpen)
+        }
+        store.lock()
+
+        // Déverrouillé aussitôt après : la fermeture tardive ne le referme pas.
+        _ = await store.unlock()
+        store.enterBackground()
+        returning = Task { await store.enterForeground() }
+        await Task.yield()
+        store.lock()
+        let isOpen = await store.unlock()
+        await returning.value
+        XCTAssertTrue(isOpen)
+        var titles = try await store.items(active).map(\.title)
+        XCTAssertEqual(titles, ["Banque"])
+
+        // Deux retours de suite.
+        store.enterBackground()
+        returning = Task { await store.enterForeground() }
+        await Task.yield()
+        store.enterBackground()
+        await store.enterForeground()
+        await returning.value
+        XCTAssertEqual(store.phase, .open)
+        titles = try await store.items(active).map(\.title)
+        XCTAssertEqual(titles, ["Banque"])
+    }
+
+    /// Un coffre choisi avant que tout ne se verrouille reçoit quand même l'entrée.
+    @MainActor
+    func testAddKeepsTheChosenVault() async throws {
+        let (store, _) = await started(try FakeDevice(self))
+        let work = try await store.createVault(VaultDetails(name: "Travail"))
+        let first = try XCTUnwrap(store.vaults.first { $0.id != work }?.id)
+        await locked(store)
+        let chosen = try await store.add(title: "Un", payload: login(), to: work)
+        let lost = try await store.add(title: "Deux", payload: login(), to: UUID())
+        _ = await store.unlock()
+        var home = try await store.item(chosen).vault
+        XCTAssertEqual(home, work)
+        home = try await store.item(lost).vault
+        XCTAssertEqual(home, first, "un coffre disparu laisse la place au premier")
+    }
+
+    /// Couper le verrouillage demande toujours le propriétaire, même si les clés sont encore dans le trousseau.
+    @MainActor
+    func testTurningTheLockOffAlwaysAsks() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        owner.canProtectKeys = false
+        let (store, settings) = await started(device, owner)
+        await store.refresh()
+        XCTAssertEqual(store.status?.protection, .keychain)
+        owner.accepts = false
+        var isDone = await store.setBiometricLock(false)
+        XCTAssertFalse(isDone)
+        XCTAssertTrue(settings.biometricLock)
+        owner.accepts = true
+        isDone = await store.setBiometricLock(false)
+        XCTAssertTrue(isDone && !settings.biometricLock)
+        XCTAssertEqual(store.status?.protection, .keychain)
+    }
+
+    /// La copie de la politique gardée ici a pu vieillir : changer un réglage n'en relâche pas un autre,
+    /// durci depuis un autre appareil.
+    @MainActor
+    func testChangingOneSettingKeepsTheOthers() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        let (store, settings) = await started(device, owner)
+        await eventually("prêt") { store.status?.protection == .secureEnclave }
+        let old = settings.policy
+        let strict = privacyLevels()[2].policy
+        try await store.change(.shared) { try $0.setPolicy(policy: strict) }
+        XCTAssertEqual(settings.policy, old, "pas encore reprise")
+        try await store.changePolicy { $0.revealTimeout = 5 }
+        var expected = strict
+        expected.revealTimeout = 5
+        let stored = try await store.read { try $0.policy() }
+        XCTAssertEqual(stored, expected)
+        XCTAssertEqual(settings.policy, expected)
+    }
+
     /// Quitter l'app pendant l'ouverture : le coffre ne reste pas ouvert derrière.
     @MainActor
     func testBackgroundWhileOpening() async throws {
@@ -406,6 +513,25 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(settings.reconcile([.pinOptions: #"{"futur":1,"length":8}"#]), [:])
     }
 
+    /// Tout de suite après le premier verrouillage, un coffre neuf n'est plus « à créer ».
+    @MainActor
+    func testRightAfterTheFirstLock() async throws {
+        for _ in 0..<10 {
+            let (store, _) = try FakeDevice(self).store()
+            await store.refresh()
+            let isOpen = await store.proceed(with: .start)
+            XCTAssertTrue(isOpen)
+            store.lock()
+            try await store.add(title: "Banque", payload: login())
+            store.lock()
+            let isOpenAgain = await store.unlock()
+            XCTAssertTrue(isOpenAgain)
+            let titles = try await store.items(active).map(\.title)
+            XCTAssertEqual(titles, ["Banque"])
+            store.lock()
+        }
+    }
+
     // MARK: Synchronisation
 
     @MainActor
@@ -429,7 +555,8 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertTrue(isOpen)
         await eventually("reçu") { (try? await second.items(self.active).map(\.id)) == [id] }
         await eventually("réglages") { tabletSettings.defaultMode == .gibberish }
-        XCTAssertNotNil(second.status?.sync.mergedAt)
+        // L'état affiché suit les entrées, il ne les précède pas.
+        await eventually("fusion datée") { second.status?.sync.mergedAt != nil }
 
         // Un changement part peu après ; l'autre le voit au retour dans l'app.
         try await second.trash([id])

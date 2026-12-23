@@ -40,7 +40,7 @@ enum KeychainItemsError: LocalizedError, Equatable {
         case .notReadBack:
             "Le trousseau n'a pas rendu ce qui vient d'y être rangé."
         case .status(let status):
-            "Erreur du trousseau : \(SecCopyErrorMessageString(status, nil) as String? ?? "code \(status)")"
+            "Erreur du trousseau\u{A0}: \(SecCopyErrorMessageString(status, nil) as String? ?? "code \(status)")"
         }
     }
 }

@@ -72,9 +72,9 @@ extension DotenvIssue {
         case .textAfterQuote: "texte après le guillemet fermant"
         case .invalidValue: "valeur trop longue ou illisible"
         case .duplicateKey(let key, let first):
-            "« \(key) » déjà défini ligne \(first) : la dernière valeur compte"
+            "«\u{A0}\(key)\u{A0}» déjà défini ligne \(first)\u{A0}: la dernière valeur compte"
         }
-        return "Ligne \(line) : \(problem)"
+        return "Ligne \(line)\u{A0}: \(problem)"
     }
 }
 
@@ -86,7 +86,7 @@ extension SkippedVariable {
         case .invalidValue: "valeur impossible pour une variable"
         case .superseded: "une entrée plus récente porte ce nom"
         }
-        return "\(name) : \(why)"
+        return "\(name)\u{A0}: \(why)"
     }
 }
 

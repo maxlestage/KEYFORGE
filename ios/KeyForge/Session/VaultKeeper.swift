@@ -89,7 +89,10 @@ final class VaultKeeper: @unchecked Sendable {
     }
 
     private let services: Services
-    private var session: KeyForgeSession?
+    private var session: KeyForgeSession? {
+        didSet { interruption.follow(session) }
+    }
+    private let interruption = Interruption()
     /// L'authentification qui a ouvert le coffre, oubliée à la fermeture.
     private var grant = OwnerGrant.none
     private var trouble: StartupError?
@@ -111,6 +114,21 @@ final class VaultKeeper: @unchecked Sendable {
         case promote(previousAutofill: [UInt8])
         /// La base a gardé les clés actuelles.
         case abandon
+    }
+
+    /// La session ouverte, pour l'arrêter sans passer par la file.
+    private final class Interruption: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current: KeyForgeSession?
+
+        func follow(_ session: KeyForgeSession?) {
+            lock.withLock { current = session }
+        }
+
+        /// Sous le verrou : la file, qui oublie la session, attend cet instant, et rien ne la retient ensuite.
+        func prepareToLock() {
+            lock.withLock { current?.prepareToLock() }
+        }
     }
 
     init(_ services: Services) {
@@ -202,20 +220,20 @@ final class VaultKeeper: @unchecked Sendable {
     func diagnosis() -> String {
         var lines = ["KeyForge, état du coffre"]
         if let trouble {
-            lines.append("Arrêt : \(trouble.trouble)")
-            lines.append("Message : \(trouble.message)")
+            lines.append("Arrêt\u{A0}: \(trouble.trouble)")
+            lines.append("Message\u{A0}: \(trouble.message)")
         }
         do {
             let facts = try self.facts()
-            lines.append("Base : \(facts.folder)")
-            lines.append("Clés : \(facts.keys)")
-            lines.append("Clés gardées par la Secure Enclave : \(try ring.needsAuthentication())")
-            lines.append("KeyForge 1 : \(facts.old.each.map(\.label))")
-            lines.append("Reprise vérifiée : \(facts.progress?.verifiedIn != nil)")
-            lines.append("iCloud : \(facts.cloud)")
-            lines.append("Coffres mis de côté : \(try services.folder().aside().count)")
+            lines.append("Base\u{A0}: \(facts.folder)")
+            lines.append("Clés\u{A0}: \(facts.keys)")
+            lines.append("Clés gardées par la Secure Enclave\u{A0}: \(try ring.needsAuthentication())")
+            lines.append("KeyForge 1\u{A0}: \(facts.old.each.map(\.label))")
+            lines.append("Reprise vérifiée\u{A0}: \(facts.progress?.verifiedIn != nil)")
+            lines.append("iCloud\u{A0}: \(facts.cloud)")
+            lines.append("Coffres mis de côté\u{A0}: \(try services.folder().aside().count)")
         } catch {
-            lines.append("Lecture impossible : \(error.localizedDescription)")
+            lines.append("Lecture impossible\u{A0}: \(error.localizedDescription)")
         }
         return lines.joined(separator: "\n")
     }
@@ -431,6 +449,14 @@ final class VaultKeeper: @unchecked Sendable {
     }
 
     // MARK: Fermer
+
+    /// Annonce une fermeture, **hors de la file**, et revient aussitôt : une sauvegarde, une vérification,
+    /// une restauration ou une relecture des documents en cours s'arrête sans rien laisser, au lieu de faire
+    /// attendre `close`. Toujours suivi de `close`, mis en file aussitôt : cette session ne fait plus aucune
+    /// opération longue.
+    func prepareToClose() {
+        interruption.prepareToLock()
+    }
 
     /// Verrouille : le cœur efface clés et secrets de la mémoire. L'instantané et la fusion en
     /// attente sont faits d'abord, au mieux ; sinon la prochaine ouverture s'en charge.
@@ -876,7 +902,7 @@ final class VaultKeeper: @unchecked Sendable {
                 let unread = try absorb(key).ignored.map(\.reason).filter { $0 != .tooLarge && $0 != .unfaithful }
                 guard unread.isEmpty else {
                     let reasons = Set(unread.map(\.label)).sorted().joined(separator: ", ")
-                    throw CloudSyncError.unread("Une partie de la copie d'iCloud ne se lit pas ici : \(reasons).")
+                    throw CloudSyncError.unread("Une partie de la copie d'iCloud ne se lit pas ici\u{A0}: \(reasons).")
                 }
             } else if try cloud.state() != .off {
                 throw CloudSyncError.unread("iCloud n'a pas encore apporté la clé de ce qu'il contient.")
@@ -912,7 +938,7 @@ final class VaultKeeper: @unchecked Sendable {
         do {
             let report = try use(.entries) { try $0.migrateKeyforge1(sources: sources) }
             guard report.verified, try old.cloud.sources() == copy else {
-                throw refuse("La copie d'iCloud n'a pas été relue en entier dans ce coffre : elle n'a pas été effacée.")
+                throw refuse("La copie d'iCloud n'a pas été relue en entier dans ce coffre\u{A0}: elle n'a pas été effacée.")
             }
         } catch let error as KeyForgeError where Startup.isUnreadable(error.code) {
             throw refuse(error.message)

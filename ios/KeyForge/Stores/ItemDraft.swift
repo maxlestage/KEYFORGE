@@ -68,19 +68,23 @@ struct ItemDraft: Equatable, Sendable {
     /// certificat ne se vérifie qu'à l'enregistrement.
     func problem(since original: ItemDraft?) -> String? {
         if fullTitle.isEmpty { return "Donnez un titre à cette entrée." }
-        if fields.contains(where: { $0.label.trimmed.isEmpty && !$0.value.isEmpty }) {
+        if fields != original?.fields, fields.contains(where: { $0.label.trimmed.isEmpty && !$0.value.isEmpty }) {
             return "Donnez un nom à chaque champ."
         }
         // Un contenu incomplet qui était déjà là n'empêche pas de changer le reste.
         if content == original?.content { return nil }
         guard case .login(let new) = content else {
             if case .otp(let otp) = content, content.missing == nil { return otp.problem(isNew: original == nil) }
-            return content.missing
+            // Ce qui manquait déjà, dans une entrée importée, n'empêche pas de compléter le reste.
+            return original?.content.missing == nil ? content.missing : nil
         }
         var login = complete(new)
         login.title = fullTitle
         var old = LoginDraft()
-        if let original, case .login(let content) = original.content { old = original.complete(content) }
+        if let original, case .login(let content) = original.content {
+            old = original.complete(content)
+            if old.password.isEmpty, !old.hasCode { return login.codeProblem(since: old) }
+        }
         if let problem = login.codeProblem(since: old) { return problem }
         return login.canBeSaved(since: old) ? nil : "Il faut un mot de passe ou un code de validation."
     }

@@ -32,11 +32,11 @@ struct CryptoView: View {
         .onChange(of: vault.showsContent) { _, isShown in
             if !isShown { care.forgetContent() }
         }
-        .confirmationDialog("Renouveler les clés ?", isPresented: $isRenewing, titleVisibility: .visible) {
+        .confirmationDialog("Renouveler les clés\u{202F}?", isPresented: $isRenewing, titleVisibility: .visible) {
             Button("Clés maîtresses seulement") { renew(resealing: false) }
             Button("Toutes les clés, et tout chiffrer de nouveau") { renew(resealing: true) }
         } message: {
-            Text("Les clés maîtresses suffisent si vous craignez pour le trousseau de cet appareil : c'est l'affaire d'un instant. Tout chiffrer de nouveau est plus long, et sert si vous pensez que le coffre lui-même a pu être copié. Vos entrées, vos sauvegardes et vos autres appareils ne changent pas.")
+            Text("Les clés maîtresses suffisent si vous craignez pour le trousseau de cet appareil\u{A0}: c'est l'affaire d'un instant. Tout chiffrer de nouveau est plus long, et sert si vous pensez que le coffre lui-même a pu être copié. Vos entrées, vos sauvegardes et vos autres appareils ne changent pas.")
         }
     }
 
@@ -91,7 +91,7 @@ struct CryptoView: View {
                 button: "Compacter"
             ) { await care.compact(vault) }
             ForgeSection(title: "Renouveler les clés", symbol: "arrow.triangle.2.circlepath") {
-                Text("Remplace les clés par des neuves, tirées au sort. Les nouvelles sont rangées et relues avant que les anciennes ne soient oubliées : coupé en plein milieu, KeyForge retrouve à l'ouverture suivante celles qui ouvrent le coffre.")
+                Text("Remplace les clés par des neuves, tirées au sort. Les nouvelles sont rangées et relues avant que les anciennes ne soient oubliées\u{A0}: coupé en plein milieu, KeyForge retrouve à l'ouverture suivante celles qui ouvrent le coffre.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                 Button { isRenewing = true } label: { Text("Choisir le renouvellement").wideLabel() }
@@ -101,7 +101,7 @@ struct CryptoView: View {
             .entrance(delay: 0.1)
         } else if isInterrupted {
             ForgeSection(title: "Renouvellement interrompu", symbol: "exclamationmark.triangle.fill") {
-                Text("Les clés étaient en train de changer quand KeyForge s'est arrêté. Rien n'est perdu : les deux séries sont encore là. Ouvrir le coffre reconnaît la bonne et termine.")
+                Text("Les clés étaient en train de changer quand KeyForge s'est arrêté. Rien n'est perdu\u{A0}: les deux séries sont encore là. Ouvrir le coffre reconnaît la bonne et termine.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                 UnlockButton(title: "Terminer") { Task { await care.resume(vault) } }
@@ -184,7 +184,7 @@ private struct ProtectionRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.gold)
-            .accessibilityLabel("Algorithmes : \(protection.title)")
+            .accessibilityLabel("Algorithmes\u{A0}: \(protection.title)")
             .accessibilityValue(isExpanded ? "Affichés" : "Masqués")
             if isExpanded {
                 Text(protection.algorithms)
@@ -220,7 +220,7 @@ private struct OutcomeCard: View {
             case .resumed:
                 line("Renouvellement terminé", "Le coffre s'est ouvert, et une seule série de clés reste en service.")
             case .failed(let work, let message, let isDamaged):
-                line("\(work.title) : échec", message, isGood: false)
+                line("\(work.title)\u{A0}: échec", message, isGood: false)
                 if work == .resealing {
                     note("Les clés maîtresses, elles, sont déjà renouvelées. Le coffre reste entier sous les anciennes clés de données.")
                 }

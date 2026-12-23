@@ -14,7 +14,7 @@ struct CreateIdentityView: View {
 
     var body: some View {
         ForgeSheet(title: "Nouvelle identité") {
-            ForgeSection(title: "Pour quoi faire ?", symbol: "sparkles") {
+            ForgeSection(title: "Pour quoi faire\u{202F}?", symbol: "sparkles") {
                 ForEach(NewIdentityKind.all, id: \.self) { choice in
                     Button {
                         Haptics.selection()
@@ -38,13 +38,13 @@ struct CreateIdentityView: View {
                     .accessibilityAddTraits(kind == choice ? .isSelected : [])
                 }
                 if kind == .brocolis, hasBrocolis {
-                    RemarkLine.warning("Vous avez déjà une identité Brocolis en service. Celle-ci aura son propre paquet et sa propre empreinte ; il faudra choisir laquelle envoie.")
+                    RemarkLine.warning("Vous avez déjà une identité Brocolis en service. Celle-ci aura son propre paquet et sa propre empreinte\u{202F}; il faudra choisir laquelle envoie.")
                 }
             }
             ForgeSection(title: "Son nom", symbol: "tag.fill") {
                 WellField(title: kind.suggestedName, text: $name)
                 ForgeNote(kind.type == .ssh
-                    ? "Il suit la clé publique, en commentaire : vos serveurs le verront."
+                    ? "Il suit la clé publique, en commentaire\u{A0}: vos serveurs le verront."
                     : "Il aide à la reconnaître, et figure dans le texte que vous partagez.")
                 WorkButton(title: "Créer", symbol: "hammer.fill") {
                     let kind = kind, typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,7 +79,7 @@ struct ImportSshKeyView: View {
     var body: some View {
         ForgeSheet(title: "Importer une clé SSH") {
             ForgeSection(title: "La clé privée", symbol: "terminal.fill") {
-                ForgeNote("Au format OpenSSH, Ed25519 ou ECDSA P-256 : le fichier id_ed25519 ou id_ecdsa, pas celui qui finit par .pub.")
+                ForgeNote("Au format OpenSSH, Ed25519 ou ECDSA P-256\u{A0}: le fichier id_ed25519 ou id_ecdsa, pas celui qui finit par .pub.")
                 AdaptiveRow {
                     Button { take { try Picked.pasted() } } label: {
                         Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
@@ -101,7 +101,7 @@ struct ImportSshKeyView: View {
                     WellField(title: "Son nom", text: $name)
                     if needsPhrase {
                         SecretInput(title: "Phrase de la clé", text: $phrase.value).inWell()
-                        ForgeNote("Elle sert une fois, à ouvrir la clé, et n'est pas gardée : le coffre la chiffre à sa façon.")
+                        ForgeNote("Elle sert une fois, à ouvrir la clé, et n'est pas gardée\u{A0}: le coffre la chiffre à sa façon.")
                     }
                     WorkButton(title: "Importer", symbol: "tray.and.arrow.down.fill", isEnabled: !needsPhrase || !phrase.isEmpty) {
                         try await importKey()
@@ -110,8 +110,10 @@ struct ImportSshKeyView: View {
             }
         }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            take { try await Picked.text(url) }
+            switch result {
+            case .success(let url): take { try await Picked.text(url) }
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
     }
 
@@ -198,10 +200,10 @@ struct ImportCertificateView: View {
             }
         }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
+            // L'échec se dit comme celui d'une lecture.
             switch picking {
-            case .certificate: read { try await Picked.data(url) }
-            case .privateKey: join { try await Picked.text(url) }
+            case .certificate: read { try await Picked.data(result.get()) }
+            case .privateKey: join { try await Picked.text(result.get()) }
             }
         }
     }
@@ -281,8 +283,8 @@ struct ReplaceIdentityView: View {
     @State private var chosen: UUID?
 
     var body: some View {
-        ForgeSheet(title: "Remplacer « \(identity.name) »") {
-            ForgeSection(title: "Par laquelle ?", symbol: "arrow.left.arrow.right") {
+        ForgeSheet(title: "Remplacer «\u{A0}\(identity.name)\u{A0}»") {
+            ForgeSection(title: "Par laquelle\u{202F}?", symbol: "arrow.left.arrow.right") {
                 ForEach(successors) { successor in
                     Button {
                         Haptics.selection()
@@ -299,13 +301,13 @@ struct ReplaceIdentityView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(chosen == successor.id ? .isSelected : [])
                 }
-                ForgeNote("« \(identity.name) » reste dans KeyForge, marquée comme remplacée. Elle ne pourra pas reprendre du service.")
+                ForgeNote("«\u{A0}\(identity.name)\u{A0}» reste dans KeyForge, marquée comme remplacée. Elle ne pourra pas reprendre du service.")
                 WorkButton(title: "Remplacer", symbol: "arrow.left.arrow.right", isEnabled: chosen != nil, isDestructive: true) {
-                    guard let chosen, await vault.authorize(.delete, reason: "Remplacez « \(identity.name) »") else { return }
+                    guard let chosen, await vault.authorize(.delete, reason: "Remplacez «\u{A0}\(identity.name)\u{A0}»") else { return }
                     let id = identity.id
                     try await vault.change(.none) { try $0.replaceIdentity(id: id, successor: chosen) }
                     Haptics.success()
-                    toasts.show("« \(identity.name) » est remplacée", symbol: "arrow.left.arrow.right")
+                    toasts.show("«\u{A0}\(identity.name)\u{A0}» est remplacée", symbol: "arrow.left.arrow.right")
                     dismiss()
                     onReplaced(chosen)
                 }
@@ -326,12 +328,12 @@ struct RevokeIdentityView: View {
     private var typed: String { reason.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ForgeSheet(title: "Révoquer « \(identity.name) »") {
+        ForgeSheet(title: "Révoquer «\u{A0}\(identity.name)\u{A0}»") {
             ForgeSection(title: "Ce que cela change", symbol: "nosign") {
                 RemarkLine.warning(consequence)
                 ForgeNote("Une révocation ne se lève pas. Pour changer de clé sans soupçon, remplacez plutôt l'identité par une neuve.")
             }
-            ForgeSection(title: "Pourquoi ?", symbol: "text.quote") {
+            ForgeSection(title: "Pourquoi\u{202F}?", symbol: "text.quote") {
                 ForEach(["Appareil perdu ou volé", "Quelqu'un a pu copier la clé", "Elle ne sert plus"], id: \.self) { usual in
                     Button {
                         Haptics.selection()
@@ -355,7 +357,7 @@ struct RevokeIdentityView: View {
                 .disabled(typed.isEmpty)
             }
         }
-        .confirmationDialog("Révoquer « \(identity.name) » ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .confirmationDialog("Révoquer «\u{A0}\(identity.name)\u{A0}»\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Révoquer pour toujours", role: .destructive) { revoke() }
         } message: {
             Text(consequence)
@@ -365,16 +367,16 @@ struct RevokeIdentityView: View {
     private var consequence: String {
         switch identity.identityType {
         case .brocolis: "Elle n'enverra plus et ne lira plus aucun message, même déjà envoyé. Prévenez vos contacts."
-        case .ssh: "KeyForge ne peut pas la retirer de vos serveurs : enlevez-y vous-même sa clé publique."
-        case .signing: "Elle ne signera plus. Prévenez ceux qui vérifient vos signatures : rien ne le leur dira."
-        case .certificate: "Cela ne vaut que dans KeyForge : demandez aussi sa révocation à l'autorité qui l'a émis."
+        case .ssh: "KeyForge ne peut pas la retirer de vos serveurs\u{A0}: enlevez-y vous-même sa clé publique."
+        case .signing: "Elle ne signera plus. Prévenez ceux qui vérifient vos signatures\u{A0}: rien ne le leur dira."
+        case .certificate: "Cela ne vaut que dans KeyForge\u{A0}: demandez aussi sa révocation à l'autorité qui l'a émis."
         }
     }
 
     private func revoke() {
         let id = identity.id, reason = typed
         Task {
-            guard await vault.authorize(.delete, reason: "Révoquez « \(identity.name) »") else { return }
+            guard await vault.authorize(.delete, reason: "Révoquez «\u{A0}\(identity.name)\u{A0}»") else { return }
             do {
                 try await vault.change(.none) { try $0.revokeIdentity(id: id, reason: reason) }
                 Haptics.warning()

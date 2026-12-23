@@ -35,9 +35,9 @@ private struct SyncSection: View {
 
         var title: String {
             switch self {
-            case .enable: "Synchroniser avec iCloud ?"
-            case .disable: "Couper la synchronisation ?"
-            case .eraseOldCopy: "Effacer l'ancienne copie ?"
+            case .enable: "Synchroniser avec iCloud\u{202F}?"
+            case .disable: "Couper la synchronisation\u{202F}?"
+            case .eraseOldCopy: "Effacer l'ancienne copie\u{202F}?"
             case .eraseUnread: "L'ancienne copie ne se lit pas"
             case .disableUnread: "Tout n'a pas pu être reçu"
             }
@@ -46,11 +46,11 @@ private struct SyncSection: View {
         var message: String {
             switch self {
             case .enable:
-                "Partent : coffres, entrées, codes, passkeys, corbeille, projets et réglages partagés, sur tous les appareils de votre compte Apple.\n\nRestent ici : fichiers joints, identités et clés privées, contacts, historique, journal et sauvegardes."
+                "Partent\u{A0}: coffres, entrées (clés SSH et certificats compris), codes, passkeys, corbeille, projets et réglages partagés, sur tous les appareils de votre compte Apple.\n\nRestent ici\u{A0}: fichiers joints, identités avec leurs clés privées, contacts, historique, journal et sauvegardes."
             case .disable:
                 "Ce qu'iCloud contient est d'abord reçu ici, puis effacé pour tous les appareils de votre compte. Chacun garde son coffre entier, et les changements ne circulent plus."
             case .eraseOldCopy:
-                "À faire quand tous vos appareils ont la nouvelle version de KeyForge : un appareil resté sur l'ancienne ne se synchronisera plus. Ce qu'elle contient est d'abord réuni avec ce coffre."
+                "À faire quand tous vos appareils ont la nouvelle version de KeyForge\u{A0}: un appareil resté sur l'ancienne ne se synchronisera plus. Ce qu'elle contient est d'abord réuni avec ce coffre."
             case .eraseUnread(let reason):
                 "\(reason)\n\nL'effacer sans la relire perd ce qu'elle seule contient."
             case .disableUnread(let reason, _):
@@ -105,7 +105,7 @@ private struct SyncSection: View {
         } header: {
             Text("Synchronisation").formNote()
         } footer: {
-            Text("Comme l'app Mots de passe d'Apple, le coffre passe par votre trousseau iCloud, chiffré de bout en bout, et chaque élément y est scellé par KeyForge. Activée ici, la synchronisation l'est sur tous vos appareils connectés au même compte, avec « Mots de passe et trousseau » activé dans iCloud. Les clés de ce coffre restent sur l'appareil. Votre identité Brocolis et vos fichiers joints ne partent pas.").formNote()
+            Text("Comme l'app Mots de passe d'Apple, le coffre passe par votre trousseau iCloud, chiffré de bout en bout, et chaque élément y est scellé par KeyForge. Activée ici, la synchronisation l'est sur tous vos appareils connectés au même compte, avec «\u{A0}Mots de passe et trousseau\u{A0}» activé dans iCloud. Les clés de ce coffre restent sur l'appareil. Votre identité Brocolis et vos fichiers joints ne partent pas.").formNote()
         }
         .disabled(isWorking)
         .listRowBackground(Color.surface)

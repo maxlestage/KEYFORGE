@@ -44,7 +44,7 @@ struct ItemActions {
     }
 
     func move(_ ids: [UUID], to home: VaultSummary) {
-        run("Dans le coffre « \(home.details.name) »", symbol: "tray.and.arrow.down.fill") {
+        run("Dans le coffre «\u{A0}\(home.details.name)\u{A0}»", symbol: "tray.and.arrow.down.fill") {
             try await vault.move(ids, to: home.id)
         }
     }
@@ -104,12 +104,12 @@ extension View {
     /// Demande de confirmer un effacement définitif. `ids` vide ou nul : rien à demander.
     func confirmsPurge(of ids: Binding<[UUID]?>, title: String? = nil, _ purge: @escaping ([UUID]) -> Void) -> some View {
         confirmationDialog(
-            "Effacer définitivement ?",
+            "Effacer définitivement\u{202F}?",
             isPresented: Binding(get: { ids.wrappedValue != nil }, set: { if !$0 { ids.wrappedValue = nil } }),
             titleVisibility: .visible, presenting: ids.wrappedValue
         ) { chosen in
             Button(
-                chosen.count > 1 ? "Effacer \(chosen.count) entrées" : title.map { "Effacer « \($0) »" } ?? "Effacer",
+                chosen.count > 1 ? "Effacer \(chosen.count) entrées" : title.map { "Effacer «\u{A0}\($0)\u{A0}»" } ?? "Effacer",
                 role: .destructive
             ) { purge(chosen) }
         } message: { chosen in

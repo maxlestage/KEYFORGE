@@ -242,9 +242,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
                     Text(header(items.count)).formNote()
                 } footer: {
                     if listing.kind == .document {
-                        Button("Vérifier les fichiers joints") { isCheckingFiles = true }
-                            .font(.footnote.weight(.semibold))
-                            .frame(minHeight: 44)
+                        Button { isCheckingFiles = true } label: { Text("Vérifier les fichiers joints").linkLabel() }
                     }
                 }
             }
@@ -272,10 +270,10 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
         ContentUnavailableView {
             Label("Aucun résultat", systemImage: "magnifyingglass")
         } description: {
-            Text(search.isEmpty ? "Aucune entrée pour ces filtres." : "Aucune entrée ne correspond à « \(search) ».").formNote()
+            Text(search.isEmpty ? "Aucune entrée pour ces filtres." : "Aucune entrée ne correspond à «\u{A0}\(search)\u{A0}».").formNote()
         } actions: {
             if listing.isFiltered {
-                Button("Tout afficher") { listing.showAll() }.buttonStyle(.bordered).tint(.ember)
+                Button { listing.showAll() } label: { Text("Tout afficher").barLabel() }.buttonStyle(.bordered).tint(.ember)
             }
         }
         .listRowBackground(Color.clear)
@@ -454,16 +452,17 @@ private struct RowActions: ViewModifier {
 
     private func copyCode() {
         actions.run {
-            switch try await vault.code(item.id) {
-            case .timed(let code, _, _):
-                await vault.copySecret(code, of: item.id, settings, toasts)
-            case .onDemand:
-                // Autorisé d'abord : un code à compteur demandé sans être copié serait perdu.
-                guard await vault.authorize(.copy, reason: "Copiez le code suivant") else { return }
-                Clipboard.copy(try await vault.nextCode(item.id), policy: settings.policy)
-                Haptics.success()
-                toasts.show("Code copié", symbol: "doc.on.doc.fill")
+            // Autorisé d'abord : le temps de s'authentifier, un code aurait expiré, et un code à compteur
+            // demandé sans être copié serait perdu.
+            guard await vault.authorize(.copy, reason: "Copiez le code de validation") else { return }
+            let code = switch try await vault.code(item.id) {
+            case .timed(let code, _, _): code
+            case .onDemand: try await vault.nextCode(item.id)
             }
+            Clipboard.copy(code, policy: settings.policy)
+            Haptics.success()
+            toasts.show("Code copié", symbol: "doc.on.doc.fill")
+            await vault.noteSecretAccess(item.id)
         }
     }
 }
@@ -569,7 +568,7 @@ private struct OrganizeSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
+                    AdaptiveRow {
                         TextField("Nouvelle étiquette", text: $newTag, prompt: .hint("Nouvelle étiquette"))
                             .onSubmit(addTag)
                         Button("Ajouter", action: addTag).disabled(newTag.trimmed.isEmpty)
@@ -581,7 +580,7 @@ private struct OrganizeSheet: View {
                     Text("Une étiquette cochée est sur toutes les entrées choisies.").formNote()
                 }
                 Section {
-                    HStack {
+                    AdaptiveRow {
                         TextField("Nouveau dossier", text: $newFolder, prompt: .hint("Nouveau dossier (Travail/Clients)"))
                             .onSubmit(useFolder)
                         Button("Ranger", action: useFolder).disabled(newFolder.trimmed.isEmpty)
@@ -607,6 +606,7 @@ private struct OrganizeSheet: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
         .task(id: vault.revision) { await load() }
     }
 
@@ -668,7 +668,11 @@ private struct OrganizeSheet: View {
     }
 
     private func move(to folder: String) {
-        actions.run(folder.isEmpty ? "Sorties de leur dossier" : "Rangé dans « \(folder) »", symbol: "folder.fill") {
+        let isOne = ids.count == 1
+        let done = folder.isEmpty
+            ? (isOne ? "Sortie de son dossier" : "Sorties de leur dossier")
+            : "\(isOne ? "Rangée" : "Rangées") dans «\u{A0}\(folder)\u{A0}»"
+        actions.run(done, symbol: "folder.fill") {
             try await vault.setFolder(folder, of: ids)
         }
     }

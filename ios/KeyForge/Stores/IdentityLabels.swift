@@ -78,7 +78,7 @@ extension SelfSigned {
         switch self {
         case .no: "Non"
         case .yes: "Oui, signature vérifiée"
-        case .unverified: "Oui, d'après lui : signature non vérifiable ici"
+        case .unverified: "Oui, d'après lui\u{A0}: signature non vérifiable ici"
         case .invalid: "Il le prétend, mais sa signature est fausse"
         }
     }

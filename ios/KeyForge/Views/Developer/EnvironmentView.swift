@@ -105,7 +105,7 @@ private struct EnvironmentSheet: View {
         } message: {
             Text("Ses secrets le suivent.")
         }
-        .confirmationDialog("Retirer « \(name) » ?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+        .confirmationDialog("Retirer «\u{A0}\(name)\u{A0}»\u{202F}?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
             Button("Retirer", role: .destructive) { remove() }
         } message: {
             Text("Cet environnement est vide.")
@@ -164,7 +164,7 @@ private struct AddSecretView: View {
             } header: {
                 Text("Nom de la variable").formNote()
             } footer: {
-                Text("Lettres, chiffres et « _ », sans chiffre au début.").formNote()
+                Text("Lettres, chiffres et «\u{A0}_\u{A0}», sans chiffre au début.").formNote()
             }
             Section {
                 SecretInput(title: "Valeur", text: $value.value, allowsLines: true, isShown: draws > 0).id(draws)
@@ -176,7 +176,7 @@ private struct AddSecretView: View {
                 TextField("Service", text: $service, prompt: .hint("Service (facultatif)"))
                 VaultPicker(selection: $home)
             } footer: {
-                Text("Qui a émis cette clé. Le secret est rangé dans « \(environment) ».").formNote()
+                Text("Qui a émis cette clé. Le secret est rangé dans «\u{A0}\(environment)\u{A0}».").formNote()
             }
         }
     }
@@ -245,7 +245,10 @@ private struct ImportDotenvView: View {
         .animation(.snappy, value: done)
         .interactiveDismissDisabled(isWorking)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
-            guard case .success(let url) = result else { return }
+            guard case .success(let url) = result else {
+                if case .failure(let error) = result { problem = error.localizedDescription }
+                return
+            }
             let file = PickedFile(url: url)
             read(after: file.waitForDownload) { try file.access { try Dotenv.read(file: $0) } }
         }
@@ -257,7 +260,7 @@ private struct ImportDotenvView: View {
     private var choose: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Le fichier .env", systemImage: "doc.plaintext.fill").font(.headline)
-            Text("Ses variables entrent dans « \(environment) ». Vous verrez d'abord ce qui changerait.")
+            Text("Ses variables entrent dans «\u{A0}\(environment)\u{A0}». Vous verrez d'abord ce qui changerait.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
             if let problem { ErrorLine(message: problem) }
@@ -287,14 +290,14 @@ private struct ImportDotenvView: View {
                 symbol: "exclamationmark.triangle.fill", tint: .warning
             )
             if !reading.changes.created.isEmpty {
-                VaultPicker(title: "Coffre des nouveaux", selection: $home).pickerStyle(.menu)
+                VaultPicker(title: "Coffre des nouvelles", isInCard: true, selection: $home)
             }
             if !reading.changes.updated.isEmpty {
                 RemarkLine("L'ancienne valeur d'un secret renouvelé reste dans son historique.")
             }
             if let problem { ErrorLine(message: problem) }
             Button(action: run) {
-                Label("Importer dans « \(environment) »", systemImage: "square.and.arrow.down.fill")
+                Label("Importer dans «\u{A0}\(environment)\u{A0}»", systemImage: "square.and.arrow.down.fill")
             }
             .buttonStyle(EmberButtonStyle())
             .disabled(reading.changes.isEmpty || isWorking)
@@ -371,11 +374,11 @@ private struct DotenvChangesList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            NameList(title: "Ajoutés", names: changes.created, symbol: "plus.circle.fill", tint: .success)
-            NameList(title: "Renouvelés", names: changes.updated, symbol: "arrow.triangle.2.circlepath", tint: .gold)
+            NameList(title: "Ajoutées", names: changes.created, symbol: "plus.circle.fill", tint: .success)
+            NameList(title: "Renouvelées", names: changes.updated, symbol: "arrow.triangle.2.circlepath", tint: .gold)
             if changes.unchanged > 0 {
                 RemarkLine(
-                    counted(changes.unchanged, "secret a déjà cette valeur", "secrets ont déjà cette valeur"),
+                    counted(changes.unchanged, "variable a déjà cette valeur", "variables ont déjà cette valeur"),
                     symbol: "checkmark.circle.fill", color: .success
                 )
             }
@@ -392,6 +395,7 @@ private struct ExportDotenvView: View {
     let count: Int
     @Environment(VaultStore.self) private var vault
     @State private var export: DotenvExport?
+    @State private var presence = ScreenPresence()
     @State private var isWorking = false
     @State private var problem: String?
 
@@ -400,14 +404,14 @@ private struct ExportDotenvView: View {
             if let export {
                 PlaintextFileCard(
                     file: export.path, contents: counted(export.count, "secret", "secrets"),
-                    remarks: export.skipped.map { "Laissée de côté : " + $0.label }
+                    remarks: export.skipped.map { "Laissée de côté\u{A0}: " + $0.label }
                 ) { self.export = nil }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     Label("Un fichier sans protection", systemImage: "exclamationmark.triangle.fill")
                         .font(.headline)
                         .foregroundStyle(Color.danger)
-                    Text("\(counted(count, "secret sera écrit", "secrets seront écrits")) en clair, depuis « \(environment) ». Quiconque lit ce fichier peut s'en servir : ne le mettez ni dans un dépôt, ni dans une messagerie.")
+                    Text("\(counted(count, "secret sera écrit", "secrets seront écrits")) en clair, depuis «\u{A0}\(environment)\u{A0}». Quiconque lit ce fichier peut s'en servir\u{A0}: ne le mettez ni dans un dépôt, ni dans une messagerie.")
                         .font(.subheadline)
                     if let problem { ErrorLine(message: problem) }
                     Button(action: run) {
@@ -421,18 +425,20 @@ private struct ExportDotenvView: View {
                 .forgeCard()
             }
         }
+        .tracksPresence(presence)
         .toolSheet("Exporter en .env")
     }
 
     private func run() {
         let (project, environment) = (project, environment)
-        problem = nil
+        (problem, isWorking) = (nil, true)
         Task {
-            guard await vault.authorize(.export, reason: "Exportez ces secrets en clair") else { return }
-            isWorking = true
             defer { isWorking = false }
+            guard await vault.authorize(.export, reason: "Exportez ces secrets en clair") else { return }
             do {
-                export = try await vault.change(.none) { try $0.exportDotenv(project: project, environment: environment) }
+                export = try await vault.writeCopy(for: presence) {
+                    try $0.exportDotenv(project: project, environment: environment)
+                }
             } catch {
                 Haptics.warning()
                 problem = error.localizedDescription

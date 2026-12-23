@@ -45,10 +45,15 @@ final class VaultStore {
     private(set) var autofillProblem: String?
     /// Pourquoi les clés ne sont pas dans la Secure Enclave, alors que le verrouillage est actif.
     private(set) var protectionProblem: String?
+    /// Compte les choix faits sur le verrouillage biométrique : le compte rendu d'une ouverture commencée
+    /// avant le dernier ne parle plus du réglage en cours.
+    @ObservationIgnored private var protectionChoices = 0
     /// Les enregistrements de l'extension que le coffre n'a pas su lire. Ils sont gardés.
     private(set) var unreadableDeposits = 0
 
     var isOpen: Bool { phase == .open }
+    /// Vrai tant que ce qui vient du coffre reste à l'écran : ouvert, ou un instant en arrière-plan.
+    var showsContent: Bool { phase == .open || phase == .suspended }
 
     private let settings: AppSettings
     private let owner: any OwnerAuthentication
@@ -111,7 +116,9 @@ final class VaultStore {
     @discardableResult
     func unlock() async -> Bool {
         if phase == .open { return true }
-        if status == nil { await refresh() }
+        // Relu à chaque fois : juste après un verrouillage, l'état affiché est encore celui d'avant l'ouverture.
+        await refresh()
+        if phase == .open { return true }
         if case .fresh = status?.state { return false }
         return await open(.unlock)
     }
@@ -120,7 +127,7 @@ final class VaultStore {
     /// d'abord. Vrai si le coffre est ouvert : après `restoreBackup`, montrer la restauration.
     @discardableResult
     func proceed(with choice: StartupChoice) async -> Bool {
-        if status == nil { await refresh() }
+        await refresh()
         var isFresh = false
         if case .fresh = status?.state { isFresh = true }
         switch choice {
@@ -163,22 +170,25 @@ final class VaultStore {
     /// `status` nul : une réouverture au retour d'arrière-plan. La phase reste `suspended`.
     private func open(_ request: OpeningRequest, with grant: OwnerGrant, _ status: VaultStatus?) async -> Bool {
         if let status { phase = .working(Self.isUpgrade(status) ? .upgrading : .opening) }
-        let keeper = keeper, refusals = refusals
+        let keeper = keeper, refusals = refusals, isReopening = status == nil
         do {
             let (opening, vaults) = try await queue.runToTheEnd {
                 let opening = try keeper.open(request, with: grant)
                 if refusals > 0 { try? keeper.use(.none) { try $0.logUnlockFailures(count: refusals) } }
                 return (opening, try keeper.use(.none) { try $0.vaults() })
             }
+            // Verrouillé pendant qu'il se rouvrait : il ne se montre pas. `lock` a mis sa fermeture en file
+            // après l'ouverture ; une ouverture demandée depuis, elle, passe après la fermeture.
+            guard !isReopening || showsContent else { return false }
             if let report = opening.upgrade { upgradeReport = report }
             self.vaults = vaults
             self.grant = grant
             self.refusals = 0
         } catch {
+            guard !isReopening || showsContent else { return false }
             phase = .closed
             // Au retour d'arrière-plan, l'authentification gardée a pu expirer : le coffre est verrouillé,
             // pas en panne. S'il l'est, le déverrouiller le dira.
-            let isReopening = status == nil
             queue.submit {
                 keeper.close()
                 if isReopening { keeper.forgetTrouble() }
@@ -210,18 +220,18 @@ final class VaultStore {
 
     // MARK: Fermer
 
-    /// Verrouille tout de suite. Ce qui était demandé avant s'achève, puis le cœur efface clés et
-    /// secrets de la mémoire.
+    /// Verrouille tout de suite. Une opération longue s'arrête sans rien laisser ; ce qui était demandé
+    /// d'autre s'achève, puis le cœur efface clés et secrets de la mémoire.
     func lock() {
         guard phase == .open || phase == .suspended else { return }
-        let wasOpen = phase == .open
         leave()
         phase = .closed
         vaults = []
         grant = .none
         times = nil
         lastAuthenticatedAt = nil
-        if wasOpen { closeKeeper() }
+        // En arrière-plan aussi : le coffre était peut-être en train de se rouvrir.
+        closeKeeper()
         Task { await refresh() }
     }
 
@@ -234,8 +244,10 @@ final class VaultStore {
         lockTask = nil
     }
 
+    /// À la suite de ce qui est en file. L'opération longue qui la tient s'arrête, au lieu de faire attendre.
     private func closeKeeper() {
         let keeper = keeper
+        keeper.prepareToClose()
         queue.submit { keeper.close() }
     }
 
@@ -243,6 +255,8 @@ final class VaultStore {
     /// accorde un délai, revenir à temps rouvre le coffre sans rien redemander.
     func enterBackground() {
         isInBackground = true
+        // Repartie avant la fin de la réouverture : le délai court depuis ce départ-ci.
+        if phase == .suspended, times?.backgroundSince == nil { times?.backgroundSince = Date() }
         guard phase == .open else { return }
         guard settings.policy.backgroundLock > 0 else { return lock() }
         times?.backgroundSince = Date()
@@ -258,7 +272,7 @@ final class VaultStore {
         guard mustLock(policy: settings.policy, times: times) == nil else { return lock() }
         self.times?.backgroundSince = nil
         let grant = grant
-        if await !open(.unlock, with: grant, nil), !isInBackground {
+        if await !open(.unlock, with: grant, nil), phase == .closed {
             vaults = []
             self.grant = .none
             self.times = nil
@@ -319,6 +333,22 @@ final class VaultStore {
         return value
     }
 
+    /// Écrit une copie en clair (un document, un `.env`, un export) pour cet écran, et la rend. `nil` :
+    /// l'écran s'est fermé pendant le travail, et la copie vient d'être effacée. Verrouillé entre-temps,
+    /// le cœur l'a effacée lui-même.
+    func writeCopy<T: Sendable>(
+        for screen: ScreenPresence, _ body: @escaping @Sendable (KeyForgeSession) throws -> T
+    ) async throws -> T? {
+        let copy = try await keepingOpen { try await read(body) }
+        guard !screen.isGone else {
+            try? await read { try $0.clearExports() }
+            return nil
+        }
+        // Le journal a une ligne de plus.
+        Task { await contentChanged() }
+        return copy
+    }
+
     private func perform<T: Sendable>(
         _ effect: VaultKeeper.Effect, _ body: @escaping @Sendable (KeyForgeSession) throws -> T
     ) async throws -> T {
@@ -362,10 +392,10 @@ final class VaultStore {
     }
 
     private func settle() async {
-        let keeper = keeper
+        let keeper = keeper, choices = protectionChoices
         let changes = await queue.value { keeper.settle() }
         guard phase == .open else { return }
-        protectionProblem = changes.protectionProblem
+        if choices == protectionChoices { protectionProblem = changes.protectionProblem }
         await apply(changes)
         // Après la fusion : ce que le compte a déjà l'emporte sur ce qu'un appareil neuf y verserait.
         await adoptSettings()
@@ -430,6 +460,17 @@ final class VaultStore {
         settings.adopt(policy)
     }
 
+    /// Change la politique que le coffre contient, relue à l'instant : la copie d'ici a pu vieillir, et
+    /// l'enregistrer entière relâcherait ce qu'un autre appareil a durci.
+    func changePolicy(_ change: (inout PrivacyPolicy) -> Void) async throws {
+        let stored = try await read { try $0.policy() }
+        settings.adopt(stored)
+        var policy = stored
+        change(&policy)
+        guard policy != stored else { return }
+        try await setPolicy(policy)
+    }
+
     /// Vrai si ce geste est permis, après une authentification quand la politique l'exige. À appeler
     /// avant de montrer, copier, exporter, envoyer ou effacer définitivement.
     func authorize(_ action: PrivacyAction, reason: String) async -> Bool {
@@ -459,7 +500,11 @@ final class VaultStore {
         if status == nil { await refresh() }
         guard isOn != settings.biometricLock, let status else { return true }
         protectionProblem = nil
-        if isOn ? owner.canProtectKeys && status.protection == .keychain : status.needsAuthentication {
+        protectionChoices += 1
+        // Couper le verrouillage affaiblit toujours, même si les clés n'ont pas encore rejoint l'enclave.
+        if !isOn || owner.canProtectKeys && status.protection == .keychain {
+            // Les clés déjà dans le trousseau y restent : seul le réglage change.
+            let movesKeys = isOn || status.needsAuthentication
             let reason = isOn
                 ? "Confiez les clés de votre coffre à la Secure Enclave"
                 : "Autorisez l'ouverture du coffre sans authentification"
@@ -467,7 +512,7 @@ final class VaultStore {
             let grant = OwnerGrant(protector: protector, wrapsKeys: isOn)
             do {
                 let keeper = keeper
-                try await queue.run { try keeper.setProtection(isOn, with: grant) }
+                if movesKeys { try await queue.run { try keeper.setProtection(isOn, with: grant) } }
                 if phase == .open { self.grant = grant }
             } catch {
                 protectionProblem = error.localizedDescription
@@ -579,7 +624,7 @@ final class VaultStore {
     private func whileClosed<T: Sendable>(
         reason: String, asks: Bool, _ body: @escaping @Sendable () throws -> T
     ) async throws -> T {
-        if status == nil { await refresh() }
+        await refresh()
         guard phase == .closed, let status else { throw VaultStoreError.busy }
         var request = OpeningRequest.unlock
         // Des clés neuves, à confier à la Secure Enclave si le verrouillage est actif.
@@ -616,7 +661,7 @@ final class VaultStore {
     }
 
     /// Ajoute une entrée, coffre ouvert ou fermé (depuis le générateur) ; rend son identifiant.
-    /// `vault` nul : le premier coffre.
+    /// `vault` nul, ou disparu depuis : le premier coffre.
     @discardableResult
     func add(
         title: String, payload: Payload, notes: SecretString = "", isFavorite: Bool = false, to vault: UUID? = nil
@@ -636,8 +681,9 @@ final class VaultStore {
     @discardableResult
     func add(to vault: UUID? = nil, _ make: @escaping @Sendable (UUID) throws -> [Item]) async throws -> [UUID] {
         let body: @Sendable (KeyForgeSession) throws -> [UUID] = { session in
-            guard let home = try vault ?? session.vaults().first?.id else { throw KeyForgeError.locked }
-            let items = try make(home)
+            let vaults = try session.vaults()
+            guard let home = vaults.first(where: { $0.id == vault }) ?? vaults.first else { throw KeyForgeError.locked }
+            let items = try make(home.id)
             for item in items { _ = try session.saveItem(item: item) }
             return items.map(\.id)
         }
@@ -793,6 +839,7 @@ final class VaultStore {
         lastAuthenticatedAt = nil
         upgradeReport = nil
         let keeper = keeper
+        keeper.prepareToClose()
         defer { phase = .closed }
         do {
             try await queue.runToTheEnd { try keeper.eraseEverything(includingCloud: includingCloud) }

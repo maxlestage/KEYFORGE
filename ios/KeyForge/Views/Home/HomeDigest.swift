@@ -69,11 +69,11 @@ struct BackupStanding: Equatable, Sendable {
     var explanation: String {
         switch need {
         case .missing:
-            "Ce coffre n'est que sur cet appareil. Perdu ou cassé, il emporterait tout : une sauvegarde chiffrée se garde où vous voulez."
+            "Ce coffre n'est que sur cet appareil. Perdu ou cassé, il emporterait tout\u{A0}: une sauvegarde chiffrée se garde où vous voulez."
         case .stale:
             "Elle a plus de trente jours. Refaites-en une pour garder ce qui a changé."
         case .outdated(let count):
-            "\(counted(count, "élément a changé", "éléments ont changé")) depuis : cette sauvegarde ne les contient pas."
+            "\(counted(count, "élément a changé", "éléments ont changé")) depuis\u{A0}: cette sauvegarde ne les contient pas."
         case .unverified:
             "Elle n'a jamais été relue. La vérifier prouve que le fichier et votre phrase rendraient bien le coffre."
         case .none:

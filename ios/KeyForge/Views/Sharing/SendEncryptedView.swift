@@ -20,7 +20,7 @@ struct SendEncryptedView: View {
 
     var body: some View {
         SendPane(start: start, subject: subject)
-            .toolSheet(subject.map { "Envoyer « \($0) »" } ?? "Envoyer avec Brocolis 🥦")
+            .toolSheet(subject.map { "Envoyer «\u{A0}\($0)\u{A0}»" } ?? "Envoyer avec Brocolis 🥦")
     }
 }
 
@@ -131,10 +131,9 @@ private struct SendPane: View {
         recipient.entrance(delay: 0.08)
         ForgeSection(title: "Le message", symbol: "envelope.badge.shield.half.filled") {
             if senders.count > 1 {
-                Picker("Envoyer avec", selection: $sender) {
+                CardPicker(title: "Envoyer avec", selection: $sender) {
                     ForEach(senders) { Text($0.name).tag(Optional($0.id)) }
                 }
-                .tint(.ember)
             }
             Toggle(isOn: Binding(
                 get: { delivery == .conversation }, set: { delivery = $0 ? .conversation : .standalone }
@@ -144,9 +143,9 @@ private struct SendPane: View {
             .tint(.ember)
             ForgeNote(delivery == .conversation
                 ? "Une clé neuve à chaque message. Le destinataire doit avoir KeyForge 2 ou une app Brocolis."
-                : "Message autonome : KeyForge 1, le site et les apps Brocolis l'ouvrent aussi.")
+                : "Message autonome\u{A0}: KeyForge 1, le site et les apps Brocolis l'ouvrent aussi.")
             WorkButton(title: "Chiffrer en post-quantique", symbol: "lock.shield.fill", isEnabled: isReady) { try await encrypt() }
-            ForgeNote("X25519 + ML-KEM-768, puis AES-256-GCM. Votre identité reste cachée dans le message : seul le destinataire la découvre.")
+            ForgeNote("X25519 + ML-KEM-768, puis AES-256-GCM. Votre identité reste cachée dans le message\u{A0}: seul le destinataire la découvre.")
         }
         .entrance(delay: 0.12)
     }
@@ -158,13 +157,12 @@ private struct SendPane: View {
             case .text:
                 if isHidden {
                     AdaptiveRow {
-                        Label(subject.map { "Le secret de « \($0) »" } ?? "Le secret choisi", systemImage: "lock.fill")
+                        Label(subject.map { "Le secret de «\u{A0}\($0)\u{A0}»" } ?? "Le secret choisi", systemImage: "lock.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("Voir ou modifier") { reveal() }
+                        Button { reveal() } label: { Text("Voir ou modifier").barLabel() }
                             .buttonStyle(.bordered)
                             .tint(.ember)
-                            .frame(minHeight: 44)
                     }
                 } else {
                     TokenEditor(text: $text.value, placeholder: "Un mot de passe, un code, une note…", minHeight: 80)
@@ -183,7 +181,7 @@ private struct SendPane: View {
                     : "Une copie de tout son contenu, notes et champs compris. Ni ses étiquettes, ni son dossier, ni son historique.")
             case .file:
                 FilePickButton(file: $file)
-                ForgeNote("Vous enverrez deux choses : le fichier chiffré, et le message qui l'ouvre. Il faut KeyForge 2 pour le lire.")
+                ForgeNote("Vous enverrez deux choses\u{A0}: le fichier chiffré, et le message qui l'ouvre. Il faut KeyForge 2 pour le lire.")
             }
         }
     }
@@ -191,18 +189,17 @@ private struct SendPane: View {
     private var recipient: some View {
         ForgeSection(title: "Le destinataire", symbol: "person.badge.key.fill") {
             if !contacts.isEmpty {
-                Picker("Contact", selection: $chosen) {
+                CardPicker(title: "Contact", selection: $chosen) {
                     Text("Un nouveau paquet").tag(UUID?.none)
                     ForEach(contacts) { contact in
                         Label(contact.name, systemImage: contact.status.symbol).tag(Optional(contact.id))
                     }
                 }
-                .tint(.ember)
             }
             if let contact {
                 FactRow(title: "Empreinte", value: contact.fingerprint, symbol: "touchid", isCode: true)
                 if contact.status == .unverified {
-                    RemarkLine.warning("Vous n'avez jamais comparé cette empreinte : rien ne prouve que ce paquet vient de \(contact.name).")
+                    RemarkLine.warning("Vous n'avez jamais comparé cette empreinte\u{A0}: rien ne prouve que ce paquet vient de \(contact.name).")
                     Button { sheet = .compare(contact) } label: {
                         Label("Comparer l'empreinte", systemImage: "person.2.fill").wideLabel()
                     }
@@ -215,9 +212,9 @@ private struct SendPane: View {
                 )
                 if let info {
                     if let known = contacts.first(where: { $0.id == info.contact }) {
-                        RemarkLine("Déjà dans vos contacts : \(known.name)", symbol: "person.crop.circle.badge.checkmark", color: .success)
+                        RemarkLine("Déjà dans vos contacts\u{A0}: \(known.name)", symbol: "person.crop.circle.badge.checkmark", color: .success)
                     } else if info.identity != nil {
-                        RemarkLine("C'est votre propre paquet : vous seul ouvrirez ce message.", symbol: "person.fill", color: .gold)
+                        RemarkLine("C'est votre propre paquet\u{A0}: vous seul ouvrirez ce message.", symbol: "person.fill", color: .gold)
                     } else {
                         WellField(title: "Son nom, pour vos contacts", text: $name, capitalization: .words)
                         ForgeNote("Il rejoindra vos contacts. Comparez ensuite son empreinte de vive voix.")
@@ -292,7 +289,7 @@ private struct SealedCard: View {
                 .accessibilityAddTraits(.isHeader)
             FactRow(title: "Empreinte", value: result.contact.fingerprint, symbol: "touchid", isCode: true)
             if result.isUnverified {
-                RemarkLine.warning("Comparez cette empreinte de vive voix avec \(result.contact.name) : sans cela, le message a pu être chiffré pour quelqu'un d'autre.")
+                RemarkLine.warning("Comparez cette empreinte de vive voix avec \(result.contact.name)\u{A0}: sans cela, le message a pu être chiffré pour quelqu'un d'autre.")
             }
             if result.isBundleOld {
                 RemarkLine.warning("Ce paquet de clés est ancien. Si le message ne s'ouvre pas, demandez-en un neuf.", symbol: "clock.badge.exclamationmark.fill")
@@ -307,7 +304,7 @@ private struct SealedCard: View {
                     ForgeNote("2. Le message qui l'ouvre.")
                 }
             } else {
-                ForgeNote("Envoyez-le par n'importe quel canal : seul son appareil pourra l'ouvrir, une seule fois.")
+                ForgeNote("Envoyez-le par n'importe quel canal\u{A0}: seul son appareil pourra l'ouvrir, une seule fois.")
             }
             PublicTextBlock(text: result.token, name: "Message chiffré")
             ShareLink(item: result.token) {
@@ -364,7 +361,7 @@ private struct ItemPicker: View {
             .scrollContentBackground(.hidden)
             .background(Color.ink)
             .searchable(text: $search, prompt: "Rechercher une entrée")
-            .navigationTitle("Quelle entrée ?")
+            .navigationTitle("Quelle entrée\u{202F}?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

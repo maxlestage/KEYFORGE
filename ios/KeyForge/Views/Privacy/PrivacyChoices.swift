@@ -147,9 +147,9 @@ extension PrivacyPolicy {
     func difference(from other: PrivacyPolicy, _ info: PrivacySettingInfo) -> String {
         switch info.setting.value {
         case .seconds(let path):
-            "\(info.name) : \(info.setting.label(self[keyPath: path])) au lieu de \(info.setting.label(other[keyPath: path]))"
+            "\(info.name)\u{A0}: \(info.setting.label(self[keyPath: path])) au lieu de \(info.setting.label(other[keyPath: path]))"
         case .flag(let path):
-            "\(info.name) : \(self[keyPath: path] ? "activé" : "coupé")"
+            "\(info.name)\u{A0}: \(self[keyPath: path] ? "activé" : "coupé")"
         }
     }
 }

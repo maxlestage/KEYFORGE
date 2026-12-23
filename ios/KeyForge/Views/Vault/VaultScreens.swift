@@ -147,15 +147,15 @@ struct ShelfView: View {
         .confirmationDialog(title, isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Effacer définitivement", role: .destructive) { empty() }
         } message: {
-            Text("\(counted(count, "entrée sera effacée", "entrées seront effacées")) avec son historique, sans retour possible.")
+            Text("\(counted(count, "entrée sera effacée avec son", "entrées seront effacées avec leur")) historique, sans retour possible.")
         }
     }
 
     private var title: String {
         guard let home, vault.vaults.count > 1, let name = vault.vaults.first(where: { $0.id == home })?.details.name else {
-            return "Vider la corbeille ?"
+            return "Vider la corbeille\u{202F}?"
         }
-        return "Vider la corbeille du coffre « \(name) » ?"
+        return "Vider la corbeille du coffre «\u{A0}\(name)\u{A0}»\u{202F}?"
     }
 
     private func empty() {
@@ -193,7 +193,7 @@ struct EmptyVaultView: View {
             Text("Votre coffre est vide")
                 .font(.title2.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
-            Text("Mots de passe, cartes, notes, clés, documents : ce que vous y rangez reste chiffré sur cet appareil.")
+            Text("Mots de passe, cartes, notes, clés, documents\u{A0}: ce que vous y rangez reste chiffré sur cet appareil.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)

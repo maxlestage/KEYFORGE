@@ -38,6 +38,7 @@ struct BackupView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
     }
 }
 
@@ -69,6 +70,7 @@ private struct RestorePane: View {
     @State private var strategy = RestoreStrategy.merge
     @State private var changes: RestoreChanges?
     @State private var isConfirming = false
+    @State private var presence = ScreenPresence()
 
     var body: some View {
         Group {
@@ -82,7 +84,7 @@ private struct RestorePane: View {
             case .preview:
                 if let backup { preview(backup).transition(.opacity) }
             case .restoring:
-                WorkingView(title: "Restauration en cours", message: "Tout, ou rien : gardez KeyForge ouvert.")
+                WorkingView(title: "Restauration en cours", message: "Tout, ou rien\u{A0}: gardez KeyForge ouvert.")
                     .forgeCard()
                     .transition(.opacity)
             case .done(let report):
@@ -91,8 +93,10 @@ private struct RestorePane: View {
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
-            guard case .success(let url) = result else { return }
-            take(url.lastPathComponent) { try WorkFolder.copy(url) }
+            switch result {
+            case .success(let url): take(url.lastPathComponent) { try WorkFolder.copy(url) }
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
         .onChange(of: vault.isOpen) { _, isOpen in
             // Le coffre s'est fermé, la sauvegarde avec lui : la rouvrir.
@@ -101,6 +105,7 @@ private struct RestorePane: View {
                 problem = "La sauvegarde s'est refermée avec le coffre. Rouvrez-la."
             }
         }
+        .tracksPresence(presence)
         .onDisappear {
             backup?.close()
             WorkFolder.remove(file)
@@ -154,7 +159,7 @@ private struct RestorePane: View {
 
             if let problem { ErrorLine(message: problem) }
             if isHeavy {
-                Button("Ouvrir quand même") { open(acceptingCost: true) }
+                Button { open(acceptingCost: true) } label: { Text("Ouvrir quand même").barLabel() }
                     .buttonStyle(.bordered)
                     .tint(.ember)
             }
@@ -210,6 +215,8 @@ private struct RestorePane: View {
                         return (opened, try session.previewRestore(backup: opened, strategy: strategy))
                     }
                 }
+                // L'écran s'est fermé pendant l'ouverture : la sauvegarde ne reste pas en mémoire.
+                guard !presence.isGone else { return opened.close() }
                 (backup, self.changes, phase) = (opened, changes, .preview)
                 Haptics.success()
             } catch {
@@ -281,7 +288,7 @@ private struct RestorePane: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
         .onChange(of: strategy) { _, strategy in weigh(backup, strategy) }
-        .confirmationDialog("Remplacer le contenu du coffre ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .confirmationDialog("Remplacer le contenu du coffre\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Remplacer", role: .destructive) { restore(backup) }
         } message: {
             // L'effacement voyage comme les autres.
@@ -294,7 +301,7 @@ private struct RestorePane: View {
         switch strategy {
         case .merge: "La version la plus récente de chaque entrée gagne, l'autre va dans son historique. Rien n'est effacé."
         case .copies: "Tout est ajouté à côté de ce que vous avez déjà, même en double."
-        case .replace: "Le coffre revient à l'état de la sauvegarde ; ce qu'elle ne contient pas est effacé."
+        case .replace: "Le coffre revient à l'état de la sauvegarde\u{202F}; ce qu'elle ne contient pas est effacé."
         }
     }
 
@@ -377,6 +384,7 @@ struct PhraseField: View {
         HStack(spacing: 10) {
             Image(systemName: "key.fill")
                 .foregroundStyle(Color.ember)
+                .accessibilityHidden(true)
             Group {
                 if reveals {
                     TextField(placeholder, text: $phrase.value, prompt: .hint(placeholder))

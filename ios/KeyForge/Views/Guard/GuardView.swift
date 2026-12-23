@@ -246,18 +246,18 @@ private struct FindingCard: View {
     }
 
     private var expand: some View {
-        Button(showsAll ? "Réduire" : "Tout afficher (\(group.count))") {
+        Button {
             withAnimation(.snappy) { showsAll.toggle() }
+        } label: {
+            Text(showsAll ? "Réduire" : "Tout afficher (\(group.count))").linkLabel()
         }
-        .font(.subheadline.weight(.semibold))
-        .frame(minHeight: 44)
     }
 
     /// Ce que la dernière sauvegarde ne contient pas : à lire, sans rien à y corriger.
     private var changes: some View {
         let known = group.clusters.joined().compactMap { names[$0.id]?.name }
         let more = known.count > Self.few ? " et \(counted(known.count - Self.few, "autre", "autres"))" : ""
-        return Text(known.prefix(Self.few).map { "« \($0) »" }.joined(separator: ", ") + more)
+        return Text(known.prefix(Self.few).map { "«\u{A0}\($0)\u{A0}»" }.joined(separator: ", ") + more)
             .font(.footnote)
             .foregroundStyle(Color.textSecondary)
     }
@@ -331,7 +331,7 @@ private struct BlindSpotsCard: View {
                 }
                 .font(.footnote)
             }
-            Text("KeyForge ne se connecte à rien : un score de 100 veut dire qu'aucun défaut visible d'ici n'a été trouvé.")
+            Text("KeyForge ne se connecte à rien\u{A0}: un score de 100 veut dire qu'aucun défaut visible d'ici n'a été trouvé.")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.textPrimary)
         }

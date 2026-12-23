@@ -38,6 +38,7 @@ struct ItemHistoryView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
         .task(id: vault.revision) {
             do {
                 revisions = try await vault.revisions(of: id)
@@ -94,11 +95,13 @@ private struct RevisionView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(ToastCenter.self) private var toasts
     @State private var past: Item?
+    @State private var problem: String?
     @State private var changes: [FieldChange] = []
     @State private var tab = Tab.changes
     @State private var isConfirming = false
     @State private var isRestoring = false
     @State private var copy: URL?
+    @State private var presence = ScreenPresence()
 
     var body: some View {
         ScrollView {
@@ -128,6 +131,8 @@ private struct RevisionView: View {
                     }
                     .buttonStyle(EmberButtonStyle())
                     .disabled(isRestoring || changes.isEmpty)
+                } else if let problem {
+                    ErrorLine(message: problem).forgeCard()
                 } else {
                     ProgressView()
                 }
@@ -139,22 +144,24 @@ private struct RevisionView: View {
         .navigationTitle("Version passée")
         .navigationBarTitleDisplayMode(.inline)
         .previewsWorkingCopy($copy)
+        .tracksPresence(presence)
         .task(id: vault.revision) { await load() }
-        .confirmationDialog("Revenir à cette version ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .confirmationDialog("Revenir à cette version\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Revenir à cette version") { restore() }
         } message: {
-            Text("Le contenu d'aujourd'hui rejoindra l'historique : rien ne se perd. Le coffre et le favori ne changent pas.")
+            Text("Le contenu d'aujourd'hui rejoindra l'historique\u{A0}: rien ne se perd. Le coffre et le favori ne changent pas.")
         }
     }
 
     private func load() async {
+        problem = nil
         do {
             let revision = revision, item = item
             let (past, now) = try await vault.read { (try $0.revision(id: revision), try $0.item(id: item)) }
             guard !Task.isCancelled else { return }
             (self.past, changes) = (past, past.changes(to: now))
         } catch {
-            if vault.isOpen, !Task.isCancelled { toasts.show(error) }
+            if vault.isOpen, !Task.isCancelled { problem = error.localizedDescription }
         }
     }
 
@@ -195,7 +202,7 @@ private struct RevisionView: View {
         ForEach(past.displayFields()) { field in
             Divider().overlay(Color.line)
             if field.kind == .code, let text = past.otpText {
-                OneTimeCodeCard(source: .link(text))
+                OneTimeCodeCard(source: .past(item, text))
             } else {
                 SecretField(item: item, field: field)
             }
@@ -206,7 +213,7 @@ private struct RevisionView: View {
         let revision = revision
         ItemActions(vault, toasts).run {
             guard await vault.authorizePreview(settings.policy) else { return }
-            copy = try await vault.keepingOpen { try await vault.read { try $0.exportDocumentVersion(revision: revision) } }
+            copy = try await vault.writeCopy(for: presence) { try $0.exportDocumentVersion(revision: revision) }
         }
     }
 

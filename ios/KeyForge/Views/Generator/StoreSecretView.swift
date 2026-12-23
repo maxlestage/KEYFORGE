@@ -39,7 +39,7 @@ struct StoreSecretView: View {
     private func save() async throws {
         try await vault.add(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            payload: secret.payload(name: name, service: service), to: vault.isOpen ? home : nil
+            payload: secret.payload(name: name, service: service), to: home
         )
         onSaved()
     }

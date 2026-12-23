@@ -64,7 +64,7 @@ struct ControlPage<Main: View, Side: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Assez large pour deux colonnes lisibles.
-    private var isWide: Bool { width >= 820 && !typeSize.isAccessibilitySize }
+    private var isWide: Bool { width >= 820 && !typeSize.isAccessibilitySize && Side.self != EmptyView.self }
 
     var body: some View {
         let layout = isWide

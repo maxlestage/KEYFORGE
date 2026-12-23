@@ -2,31 +2,41 @@ import Foundation
 
 /// La file où le cœur est appelé : un appel à la fois, jamais sur le fil principal ni sur ceux de
 /// la concurrence de Swift, que ses calculs bloqueraient.
+///
+/// L'ordre de la file est celui des appels : chaque fonction met `body` en file avant de rendre la main à
+/// l'appelant. `isolation` y veille ; sans lui, une fonction `async` changerait d'abord de fil, et une
+/// fermeture demandée après une ouverture pourrait passer devant elle, puis laisser le coffre ouvert.
 final class SessionQueue: Sendable {
     private let queue = DispatchQueue(label: "com.maxlestage.KeyForge.session", qos: .userInitiated)
 
     /// Exécute `body` à son tour. Une fois en file, il a lieu, même si l'appelant est annulé.
-    func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
+    func run<T: Sendable>(
+        isolation: isolated (any Actor)? = #isolation, _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await withCheckedThrowingContinuation(isolation: isolation) { continuation in
             queue.async { continuation.resume(with: Result(catching: body)) }
         }
     }
 
     /// Le même, pour ce qui ne peut pas échouer.
-    func value<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { continuation in
+    func value<T: Sendable>(
+        isolation: isolated (any Actor)? = #isolation, _ body: @escaping @Sendable () -> T
+    ) async -> T {
+        await withCheckedContinuation(isolation: isolation) { continuation in
             queue.async { continuation.resume(returning: body()) }
         }
     }
 
     /// `run`, en demandant à iOS de ne pas suspendre l'app avant la fin.
-    func runToTheEnd<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+    func runToTheEnd<T: Sendable>(
+        isolation: isolated (any Actor)? = #isolation, _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
         let isDone = Self.stayAwake()
         defer { isDone() }
         return try await run(body)
     }
 
-    /// Met `body` en file tout de suite : ce qui sera demandé ensuite passera après.
+    /// Met `body` en file sans l'attendre.
     func submit(_ body: @escaping @Sendable () -> Void) {
         let isDone = Self.stayAwake()
         queue.async {

@@ -328,6 +328,14 @@ extension View {
         frame(maxWidth: .infinity, minHeight: 30)
     }
 
+    /// Le même, à la largeur de ses mots.
+    func barLabel() -> some View { frame(minHeight: 30) }
+
+    /// Le libellé d'un bouton sans cadre, dans une carte : 44 points de haut, tous sensibles.
+    func linkLabel() -> some View {
+        font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+    }
+
     /// Un écran centré qui défile seulement quand le texte agrandi ne tient plus.
     func scrollsWhenTooTall() -> some View {
         ViewThatFits(in: .vertical) {
@@ -355,15 +363,18 @@ private struct FormNote: ViewModifier {
     }
 }
 
-private struct Entrance: ViewModifier {
+struct Entrance: ViewModifier {
+    /// Tout est là d'emblée. Pour les captures des tests, qui saisiraient sinon un écran à moitié apparu.
+    @MainActor static var isImmediate = false
+
     let delay: Double
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 18)
+            .opacity(shown || Self.isImmediate ? 1 : 0)
+            .offset(y: shown || reduceMotion || Self.isImmediate ? 0 : 18)
             .onAppear {
                 withAnimation(.spring(response: 0.6, dampingFraction: 0.82).delay(delay)) {
                     shown = true

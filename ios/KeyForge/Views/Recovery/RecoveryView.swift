@@ -115,7 +115,7 @@ private struct BackupHistory: View {
             }
         } else {
             ToolScroll {
-                RemarkLine("KeyForge note ce qu'il a écrit, pas où vous avez rangé le fichier : seul le relire dit qu'il est encore bon.")
+                RemarkLine("KeyForge note ce qu'il a écrit, pas où vous avez rangé le fichier\u{A0}: seul le relire dit qu'il est encore bon.")
                 CardGrid { ForEach(records) { BackupRecordCard(record: $0) } }
                 Button { isVerifying = true } label: { Label("Vérifier un fichier", systemImage: "checkmark.seal.fill").wideLabel() }
                     .buttonStyle(.bordered)
@@ -205,7 +205,7 @@ private struct DamagedFiles: View {
             .forgeCard()
         } else {
             RemarkLine(
-                "Restaurez une sauvegarde qui contient ces fichiers : « Réunir » les remet en place. Sinon, ajoutez-les de nouveau, ou supprimez l'entrée.",
+                "Restaurez une sauvegarde qui contient ces fichiers\u{A0}: «\u{A0}Réunir\u{A0}» les remet en place. Sinon, ajoutez-les de nouveau, ou supprimez l'entrée.",
                 symbol: "lifepreserver.fill"
             )
             CardGrid { ForEach(damaged) { DamagedCard(entry: $0) } }

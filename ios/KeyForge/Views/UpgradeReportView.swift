@@ -17,10 +17,10 @@ struct UpgradeReportView: View {
             lines.append(("clock.arrow.circlepath", counted(report.history, "version plus ancienne gardée", "versions plus anciennes gardées") + " dans l'historique."))
         }
         if report.trashed > 0 {
-            lines.append(("trash.fill", counted(report.trashed, "entrée supprimée", "entrées supprimées") + " dans KeyForge 1, mise à la corbeille."))
+            lines.append(("trash.fill", counted(report.trashed, "entrée supprimée dans KeyForge 1, mise", "entrées supprimées dans KeyForge 1, mises") + " à la corbeille."))
         }
         if report.deleted > 0 {
-            lines.append(("minus.circle.fill", counted(report.deleted, "entrée supprimée", "entrées supprimées") + " dans KeyForge 1, non reprise."))
+            lines.append(("minus.circle.fill", counted(report.deleted, "entrée supprimée dans KeyForge 1, non reprise.", "entrées supprimées dans KeyForge 1, non reprises.")))
         }
         return lines
     }
@@ -74,7 +74,8 @@ struct UpgradeReportView: View {
         .background(ForgeBackground(intensity: 0.8))
         .task(id: vault.isOpen) {
             let ids = report.notices.map(\.item)
-            guard !ids.isEmpty, vault.isOpen else { return }
+            // Ce compte rendu reste au-dessus du coffre verrouillé : il n'en dit alors plus rien.
+            guard !ids.isEmpty, vault.isOpen else { return titles = [:] }
             titles = (try? await vault.read { session in
                 ids.reduce(into: [:]) { $0[$1] = try? session.itemSummary(id: $1).title }
             }) ?? [:]

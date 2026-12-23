@@ -36,11 +36,11 @@ enum AutofillTrouble: LocalizedError, Equatable {
         case .neverOpened:
             "Le remplissage automatique n'est pas encore prêt. Ouvrez l'app KeyForge et déverrouillez votre coffre une fois, puis revenez ici."
         case .upgradePending:
-            "KeyForge a été mis à jour. Ouvrez l'app une fois pour terminer, puis recommencez : rien ne peut être enregistré d'ici là."
+            "KeyForge a été mis à jour. Ouvrez l'app une fois pour terminer, puis recommencez\u{A0}: rien ne peut être enregistré d'ici là."
         case .keyMissing:
-            "Il manque la clé du remplissage automatique sur cet appareil. Votre coffre n'est pas en cause : ouvrez l'app KeyForge et déverrouillez-le, elle en refera une."
+            "Il manque la clé du remplissage automatique sur cet appareil. Votre coffre n'est pas en cause\u{A0}: ouvrez l'app KeyForge et déverrouillez-le, elle en refera une."
         case .snapshotUnreadable:
-            "La copie de vos identifiants réservée au remplissage automatique est illisible. Votre coffre n'est pas en cause : ouvrez l'app KeyForge et déverrouillez-le, elle la refera."
+            "La copie de vos identifiants réservée au remplissage automatique est illisible. Votre coffre n'est pas en cause\u{A0}: ouvrez l'app KeyForge et déverrouillez-le, elle la refera."
         case .newerVersion:
             "Vos identifiants ont été préparés par une version plus récente de KeyForge. Mettez l'app à jour."
         case .closed:

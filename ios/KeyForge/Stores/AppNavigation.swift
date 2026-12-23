@@ -126,7 +126,7 @@ final class AppNavigation {
         case .verifyBackup: sheet = .verifyBackup
         case .restore: sheet = .restore
         case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .item, .identity, .contact:
-            assertionFailure("Une page s'ouvre dans la pile qui la demande : ControlStack")
+            assertionFailure("Une page s'ouvre dans la pile qui la demande\u{A0}: ControlStack")
         }
     }
 

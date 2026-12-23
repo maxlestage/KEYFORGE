@@ -1,8 +1,9 @@
 import Foundation
 
-// Un message reçu ne s'ouvre qu'une fois : le cœur le marque lu en même temps qu'il en rend le contenu.
-// Ce contenu entre donc aussitôt dans le coffre, dans le même travail de la file : ni un verrouillage, ni
-// une app fermée ne le perd. Il attend parmi les archives, dans un dossier à part, hors du remplissage
+// Un message reçu ne s'ouvre qu'une fois : le cœur le marque lu, et en garde le contenu à part jusqu'à ce
+// qu'on lui dise qu'il est rangé (`settleMessage`). Ce contenu entre aussitôt dans le coffre, dans le même
+// travail de la file ; une app tuée entre les deux le retrouve à l'ouverture suivante de l'écran
+// (`takeWaitingMessages`). Il attend parmi les archives, dans un dossier à part, hors du remplissage
 // automatique : un inconnu ne doit pas pouvoir y glisser un identifiant pour votre banque. L'utilisateur
 // le range ensuite, ou le supprime.
 
@@ -49,6 +50,15 @@ struct InboxOrigin: Codable, Equatable, Sendable {
     var file: File?
 }
 
+private extension UUID {
+    /// Un autre identifiant, toujours le même pour celui-ci : la base n'en veut pas deux pareils.
+    var neighbor: UUID {
+        var bytes = uuid
+        bytes.15 ^= 0xFF
+        return UUID(uuid: bytes)
+    }
+}
+
 /// Ce que l'on sait de l'expéditeur, au moment où on le demande.
 enum InboxSender: Equatable, Sendable {
     case myself
@@ -78,7 +88,7 @@ enum InboxSender: Equatable, Sendable {
 
 /// Ce qu'a donné un texte collé.
 struct Reception: Equatable, Sendable {
-    /// Un message ouvert que le coffre a refusé. Il ne vit plus que dans la mémoire de l'écran.
+    /// Un message ouvert que le coffre a refusé. Le cœur le garde encore à part, quatre-vingt-dix jours au moins.
     struct Loose: Equatable, Identifiable, Sendable {
         var item: Item
         var problem: String
@@ -150,23 +160,49 @@ extension KeyForgeSession {
         var reception = Reception()
         for result in try receive(text: text) {
             switch result {
-            case .refused(let failure):
-                reception.refused.append(failure.message)
-            case .opened(let message):
-                var contact: ContactSummary?
-                switch message.sender.trust {
-                case .verified(let id), .unverified(let id): contact = known[id]
-                case .unknown, .myself: break
-                }
-                let item = Item(message, from: contact, vault: home, at: date)
-                do {
-                    reception.kept.append(try hold(item, message))
-                } catch {
-                    reception.loose.append(Reception.Loose(item: item, problem: error.localizedDescription))
-                }
+            case .refused(let failure): reception.refused.append(failure.message)
+            case .opened(let message): take(message, known, home, date, into: &reception)
             }
         }
         return reception
+    }
+
+    /// Range les messages que le cœur garde encore à part : l'app a été tuée avant de les ranger, ou le
+    /// coffre n'en a pas voulu. À appeler dans `VaultStore.change(.entries)`.
+    func takeWaitingMessages() throws -> Reception {
+        let waiting = try waitingMessages()
+        var reception = Reception()
+        guard !waiting.isEmpty else { return reception }
+        let home = try firstVault()
+        let known = Dictionary(uniqueKeysWithValues: try contacts().map { ($0.id, $0) })
+        for summary in waiting {
+            take(try waitingMessage(id: summary.id), known, home, summary.receivedAt, into: &reception)
+        }
+        return reception
+    }
+
+    /// Range un message ouvert, puis dit au cœur de l'oublier.
+    private func take(
+        _ message: ReceivedMessage, _ known: [UUID: ContactSummary], _ home: UUID, _ date: Date,
+        into reception: inout Reception
+    ) {
+        var contact: ContactSummary?
+        switch message.sender.trust {
+        case .verified(let id), .unverified(let id): contact = known[id]
+        case .unknown, .myself: break
+        }
+        var item = Item(message, from: contact, vault: home, at: date)
+        // Un identifiant qui suit celui du message : rangé puis coupé avant d'être oublié, il ne se range pas
+        // deux fois.
+        if let waiting = message.waiting { item.id = waiting.neighbor }
+        do {
+            let isKept = (try? itemSummary(id: item.id)) != nil
+            let id = isKept ? item.id : try hold(item, message)
+            if let waiting = message.waiting { try settleMessage(id: waiting) }
+            reception.kept.append(id)
+        } catch {
+            reception.loose.append(Reception.Loose(item: item, problem: error.localizedDescription))
+        }
     }
 
     private func hold(_ item: Item, _ message: ReceivedMessage) throws -> UUID {
@@ -181,6 +217,11 @@ extension KeyForgeSession {
             let id = try acceptItem(item: shared, vault: item.vault)
             _ = try setArchived(ids: [id], archived: true)
             _ = try setFolder(ids: [id], folder: Inbox.folder)
+            // Le code illisible est maintenant celui de l'entrée : `saveItem` le laisse, et l'expéditeur se
+            // note. Une entrée trop pleine n'a pas la place ; l'écran le dit.
+            var held = try self.item(id: id)
+            held.setOrigin(item.origin)
+            _ = try? saveItem(item: held)
             return id
         }
     }

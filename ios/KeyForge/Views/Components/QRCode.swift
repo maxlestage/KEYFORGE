@@ -19,7 +19,7 @@ struct QRCodeImage: View {
                     .scaledToFit()
                     .accessibilityLabel(label)
             } else if isTooLong {
-                Text("Trop long pour un QR code : partagez le texte.")
+                Text("Trop long pour un QR code\u{A0}: partagez le texte.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             } else {
@@ -57,7 +57,7 @@ struct QRCodeCard: View {
         Button {
             isEnlarged = true
         } label: {
-            QRCodeImage(text: text, label: "QR code : \(title)")
+            QRCodeImage(text: text, label: "QR code\u{A0}: \(title)")
                 .frame(maxWidth: 260)
                 .padding(12)
                 .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
@@ -77,7 +77,7 @@ private struct QRCodeSheet: View {
 
     var body: some View {
         NavigationStack {
-            QRCodeImage(text: text, label: "QR code : \(title)")
+            QRCodeImage(text: text, label: "QR code\u{A0}: \(title)")
                 .padding(12)
                 .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
                 .padding(16)

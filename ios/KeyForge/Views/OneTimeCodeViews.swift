@@ -10,6 +10,8 @@ struct OneTimeCodeCard: View {
     enum Source: Equatable {
         /// Une entrée du coffre.
         case item(UUID)
+        /// Celui d'une version passée de cette entrée.
+        case past(UUID, SecretString)
         /// Un lien ou une clé secrète, pas encore rangé.
         case link(SecretString)
     }
@@ -41,6 +43,10 @@ struct OneTimeCodeCard: View {
     @State private var revealedAt: Date?
     /// Le dernier code à compteur rendu.
     @State private var drawn: SecretString?
+
+    private var isPast: Bool {
+        if case .past = source { true } else { false }
+    }
 
     /// Un code pas encore rangé vient d'être saisi : il n'y a rien à protéger.
     private var isShown: Bool {
@@ -85,11 +91,11 @@ struct OneTimeCodeCard: View {
         case .onDemand:
             if let drawn { digits(drawn) }
             if case .item(let id) = source {
-                Button("Code suivant") { draw(id) }
+                Button { draw(id) } label: { Text("Code suivant").barLabel() }
                     .buttonStyle(.bordered)
                     .tint(.ember)
             } else {
-                Text("Code à compteur : enregistrez-le pour en obtenir un.")
+                Text(isPast ? "Code à compteur\u{A0}: revenez à cette version pour en obtenir un." : "Code à compteur\u{A0}: enregistrez-le pour en obtenir un.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             }
@@ -98,7 +104,7 @@ struct OneTimeCodeCard: View {
         case nil:
             digits("••••••").accessibilityHidden(true)
             if !isShown, !isCompact {
-                Button("Afficher le code", action: reveal).buttonStyle(.bordered).tint(.ember)
+                Button(action: reveal) { Text("Afficher le code").barLabel() }.buttonStyle(.bordered).tint(.ember)
             }
         }
     }
@@ -135,26 +141,34 @@ struct OneTimeCodeCard: View {
             }
             .frame(width: 38, height: 38)
             .accessibilityElement()
-            .accessibilityLabel("Encore \(remaining) secondes")
+            .accessibilityLabel("Encore \(counted(remaining, "seconde", "secondes"))")
         }
     }
 
     private func copyButton(_ code: SecretString) -> some View {
         Button {
-            Task {
-                if case .item(let id) = source {
-                    await vault.copySecret(code, of: id, settings, toasts)
-                } else {
-                    Clipboard.copy(code, policy: settings.policy)
-                    Haptics.success()
-                    toasts.show("Code copié", symbol: "doc.on.doc.fill")
-                }
-            }
+            Task { await copy(code) }
         } label: {
             Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Copier le code de validation")
+    }
+
+    private func copy(_ shown: SecretString) async {
+        var code = shown, owner: UUID?
+        switch source {
+        case .item(let id), .past(let id, _):
+            guard await vault.authorize(.copy, reason: "Copiez ce code") else { return }
+            // Le temps de s'authentifier, le suivant a pu prendre sa place.
+            if case .code(let now, _, _) = reading { code = now }
+            owner = id
+        case .link: break
+        }
+        Clipboard.copy(code, policy: settings.policy)
+        Haptics.success()
+        toasts.show("Code copié", symbol: "doc.on.doc.fill")
+        if let owner { await vault.noteSecretAccess(owner) }
     }
 
     /// Demande le code, puis le suivant à chaque échéance.
@@ -182,7 +196,7 @@ struct OneTimeCodeCard: View {
     private func current() async throws -> ValidationCode {
         switch source {
         case .item(let id): try await vault.code(id)
-        case .link(let text): try otpCode(text: text)
+        case .past(_, let text), .link(let text): try otpCode(text: text)
         }
     }
 
@@ -253,7 +267,7 @@ struct QRScannerView: UIViewControllerRepresentable {
 /// La feuille du scanner : le premier QR code lu est rendu, puis elle se ferme.
 struct QRScannerSheet: View {
     var hint = "Visez le QR code affiché par le site. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge."
-    var unavailable = "Cet appareil ne peut pas scanner de QR code : collez la clé secrète affichée par le site."
+    var unavailable = "Cet appareil ne peut pas scanner de QR code\u{A0}: collez la clé secrète affichée par le site."
     let onCode: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -325,6 +339,7 @@ struct OneTimeCodeSetupView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
     }
 }
 
@@ -371,7 +386,7 @@ private struct OneTimeCodePicker: View {
                     Label("Nouvelle entrée", systemImage: "plus.circle.fill")
                 }
                 if let problem {
-                    Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.failure)
+                    ErrorLine(message: problem)
                 }
             }
             .listRowBackground(Color.surface)
@@ -384,7 +399,7 @@ private struct OneTimeCodePicker: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title).foregroundStyle(Color.textPrimary)
-                                Text(item.hasOtp ? "A déjà un code : il sera remplacé" : item.subtitle.isEmpty ? item.site ?? "" : item.subtitle)
+                                Text(item.hasOtp ? "A déjà un code\u{A0}: il sera remplacé" : item.subtitle.isEmpty ? item.site ?? "" : item.subtitle)
                                     .font(.caption)
                                     .foregroundStyle(item.hasOtp ? Color.gold : Color.textSecondary)
                             }
@@ -400,10 +415,10 @@ private struct OneTimeCodePicker: View {
         .searchable(text: $search, prompt: "Rechercher dans le coffre")
         .task(id: Query(text: search, revision: vault.revision, isOpen: vault.isOpen)) { await load() }
         .confirmationDialog(
-            "Remplacer le code ?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
+            "Remplacer le code\u{202F}?", isPresented: Binding(get: { replacing != nil }, set: { if !$0 { replacing = nil } }),
             titleVisibility: .visible, presenting: replacing
         ) { item in
-            Button("Remplacer le code de « \(item.title) »", role: .destructive) { attach(to: item.id) }
+            Button("Remplacer le code de «\u{A0}\(item.title)\u{A0}»", role: .destructive) { attach(to: item.id) }
         } message: { _ in
             Text("L'ancien restera dans l'historique de l'entrée.")
         }
@@ -435,7 +450,7 @@ private struct OneTimeCodePicker: View {
             do {
                 try await vault.change { session in
                     var item = try session.item(id: id)
-                    guard case .login(var login) = item.payload else { return }
+                    guard case .login(var login) = item.payload else { throw ItemEditError.kindChanged }
                     login.otp = uri
                     item.payload = .login(login)
                     _ = try session.saveItem(item: item)

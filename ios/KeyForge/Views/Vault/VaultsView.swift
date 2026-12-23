@@ -33,7 +33,7 @@ struct VaultsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { editing in VaultEditorView(edited: editing.vault) }
         .confirmationDialog(
-            deleting.map { "Supprimer le coffre « \($0.details.name) » ?" } ?? "",
+            deleting.map { "Supprimer le coffre «\u{A0}\($0.details.name)\u{A0}»\u{202F}?" } ?? "",
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible, presenting: deleting
         ) { home in
@@ -81,7 +81,7 @@ struct VaultsView: View {
 
     private func delete(_ home: VaultSummary) {
         Task {
-            guard await vault.authorize(.delete, reason: "Supprimez le coffre « \(home.details.name) »") else { return }
+            guard await vault.authorize(.delete, reason: "Supprimez le coffre «\u{A0}\(home.details.name)\u{A0}»") else { return }
             ItemActions(vault, toasts).run("Coffre supprimé", symbol: "trash.fill") {
                 try await vault.deleteVault(home.id)
                 Haptics.warning()
@@ -106,6 +106,10 @@ private extension VaultSummary {
 /// Le nom, le symbole et la couleur d'un coffre.
 struct VaultEditorView: View {
     private let edited: UUID?
+    /// L'aspect tel qu'il est rangé. Une icône ou une couleur que cette version ne connaît pas se montre
+    /// autrement ; tant qu'on n'y touche pas, elle reste.
+    private let original: VaultDetails?
+    private let shownColor: VaultColor
     @State private var name: String
     @State private var symbol: String
     @State private var color: VaultColor
@@ -117,10 +121,11 @@ struct VaultEditorView: View {
 
     /// `nil` : un coffre neuf.
     init(edited: VaultSummary?) {
-        self.edited = edited?.id
+        let color = edited.flatMap { VaultColor(rawValue: $0.details.color) } ?? .ember
+        (self.edited, original, shownColor) = (edited?.id, edited?.details, color)
         _name = State(initialValue: edited?.details.name ?? "")
         _symbol = State(initialValue: edited?.details.symbol ?? VaultDetails.defaultSymbol)
-        _color = State(initialValue: edited.flatMap { VaultColor(rawValue: $0.details.color) } ?? .ember)
+        _color = State(initialValue: color)
     }
 
     private var details: VaultDetails { VaultDetails(name: name.trimmed, icon: symbol, color: color.rawValue) }
@@ -137,7 +142,7 @@ struct VaultEditorView: View {
                     }
                     .padding(.vertical, 8)
                     if let problem {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.failure)
+                        ErrorLine(message: problem)
                     }
                 }
                 Section {
@@ -210,11 +215,16 @@ struct VaultEditorView: View {
     private func save() {
         isSaving = true
         problem = nil
-        let details = details
+        var details = details
+        if let original {
+            if symbol == original.symbol { details.icon = original.icon }
+            if color == shownColor { details.color = original.color }
+        }
+        let saved = details
         Task {
             defer { isSaving = false }
             do {
-                if let edited { try await vault.updateVault(edited, details) } else { try await vault.createVault(details) }
+                if let edited { try await vault.updateVault(edited, saved) } else { try await vault.createVault(saved) }
                 Haptics.success()
                 dismiss()
             } catch {

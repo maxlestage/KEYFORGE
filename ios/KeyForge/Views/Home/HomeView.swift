@@ -205,11 +205,11 @@ private struct DeadlinesCard: View {
                 ) { open(route(deadline.subject)) }
             }
             if deadlines.count > Self.few {
-                Button(showsAll ? "Réduire" : "Voir les \(deadlines.count) échéances") {
+                Button {
                     withAnimation(.snappy) { showsAll.toggle() }
+                } label: {
+                    Text(showsAll ? "Réduire" : "Voir les \(deadlines.count) échéances").linkLabel()
                 }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44)
             }
         }
         .entrance(delay: 0.08)
@@ -239,10 +239,11 @@ private struct NoticesCard: View {
             notices.append(("rectangle.and.pencil.and.ellipsis", "Remplissage automatique en retard", problem, .autofill))
         }
         if vault.unreadableDeposits > 0 {
+            let isOne = vault.unreadableDeposits == 1
             notices.append((
                 "tray.full.fill",
-                "\(counted(vault.unreadableDeposits, "enregistrement illisible", "enregistrements illisibles")) venu de Safari ou d'une app",
-                "KeyForge le garde et réessaiera.", .autofill
+                counted(vault.unreadableDeposits, "enregistrement illisible venu", "enregistrements illisibles venus") + " de Safari ou d'une app",
+                "KeyForge \(isOne ? "le" : "les") garde et réessaiera.", .autofill
             ))
         }
         return notices
@@ -285,7 +286,7 @@ private struct ContentCard: View {
 
     private var kinds: String {
         let kinds = digest.overview.items.sorted { $0.count > $1.count }
-            .map { "\($0.kind.label) : \($0.count.formatted())" }
+            .map { "\($0.kind.label)\u{A0}: \($0.count.formatted())" }
         let vaults = digest.overview.vaults > 1 ? ["\(digest.overview.vaults) coffres"] : []
         return (kinds + vaults).joined(separator: " · ")
     }
@@ -363,7 +364,7 @@ struct QuickAccess: View {
 
     var body: some View {
         ForgeSection(title: "Accès rapides", symbol: "bolt.fill") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: side), spacing: 10)], spacing: 10) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: min(side, 240)), spacing: 10)], spacing: 10) {
                 ForEach(routes, id: \.self) { route in
                     if case .newItem = route {
                         Menu { NewItemButtons { open(.newItem($0)) } } label: { tile(route) }

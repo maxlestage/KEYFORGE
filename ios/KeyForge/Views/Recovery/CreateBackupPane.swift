@@ -63,7 +63,7 @@ struct CreateBackupPane: View {
 
     private var contents: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Que sauvegarder ?", systemImage: "shippingbox.fill").font(.headline)
+            Label("Que sauvegarder\u{202F}?", systemImage: "shippingbox.fill").font(.headline)
             ForEach(BackupPlan.Extent.allCases) { extent in
                 let isSelected = plan.extent == extent
                 Button {
@@ -105,7 +105,7 @@ struct CreateBackupPane: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Une phrase pour tout protéger", systemImage: "key.horizontal.fill")
                 .font(.headline)
-            Text("Sans la phrase, la sauvegarde est illisible, et personne ne peut la retrouver : notez-la en lieu sûr.")
+            Text("Sans la phrase, la sauvegarde est illisible, et personne ne peut la retrouver\u{A0}: notez-la en lieu sûr.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
 
@@ -182,7 +182,7 @@ struct CreateBackupPane: View {
             Text("\(counted(Int(clamping: report.record.items), "entrée sauvegardée", "entrées sauvegardées")) et relue\(report.record.items > 1 ? "s" : "")")
                 .font(.title3.weight(.bold))
                 .multilineTextAlignment(.center)
-            Text("Gardez ce fichier où vous voulez (Fichiers, un autre appareil, une clé USB) : il ne s'ouvre qu'avec votre phrase.")
+            Text("Gardez ce fichier où vous voulez (Fichiers, un autre appareil, une clé USB)\u{A0}: il ne s'ouvre qu'avec votre phrase.")
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.textSecondary)
@@ -190,7 +190,7 @@ struct CreateBackupPane: View {
                 ErrorLine(message: "\(counted(report.omitted.count, "fichier endommagé n'y est pas", "fichiers endommagés n'y sont pas")).")
             }
             if !report.recorded {
-                ErrorLine(message: "La sauvegarde est bonne, mais KeyForge n'a pas pu en garder la date : la place manque sur l'appareil.")
+                ErrorLine(message: "La sauvegarde est bonne, mais KeyForge n'a pas pu en garder la date\u{A0}: la place manque sur l'appareil.")
             }
             if let file {
                 ShareLink(item: file, preview: SharePreview("Sauvegarde KeyForge", image: Image(systemName: "lock.doc.fill"))) {
@@ -209,7 +209,8 @@ struct CreateBackupPane: View {
     private func backUp(withoutDamagedFiles: Bool) {
         problem = nil
         Task {
-            guard await vault.authorize(.export, reason: "Sauvegardez votre coffre") else { return }
+            // Deux appuis de suite ne font qu'une sauvegarde.
+            guard await vault.authorize(.export, reason: "Sauvegardez votre coffre"), phase == .form else { return }
             phase = .working
             let phrase = phrase, request = plan.request(withoutDamagedFiles: withoutDamagedFiles)
             do {

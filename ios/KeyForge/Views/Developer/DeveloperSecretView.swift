@@ -73,15 +73,12 @@ private struct DeveloperSecretSheet: View {
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             }
-            AdaptiveRow {
-                Text("Rythme").font(.subheadline.weight(.medium))
-                Picker("Rythme", selection: Binding(get: { secret.secret.rotateEveryDays }, set: setRotation)) {
-                    ForEach(RotationPeriod.choices(current: secret.secret.rotateEveryDays), id: \.self) {
-                        Text(RotationPeriod.label($0)).tag($0)
-                    }
+            CardPicker(
+                title: "Rythme", selection: Binding(get: { secret.secret.rotateEveryDays }, set: setRotation)
+            ) {
+                ForEach(RotationPeriod.choices(current: secret.secret.rotateEveryDays), id: \.self) {
+                    Text(RotationPeriod.label($0)).tag($0)
                 }
-                .pickerStyle(.menu)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
             }
             Button { isRenewing = true } label: {
                 Label("Renouveler", systemImage: "arrow.triangle.2.circlepath")

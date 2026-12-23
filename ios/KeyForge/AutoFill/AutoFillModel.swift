@@ -134,14 +134,14 @@ final class AutoFillModel {
 
     /// Pourquoi une entrée d'un autre site ne part pas sans confirmation.
     func warning(for entry: AutofillEntry) -> String {
-        let title = entry.title.isEmpty ? "Cette entrée" : "« \(entry.title) »"
+        let title = entry.title.isEmpty ? "Cette entrée" : "«\u{A0}\(entry.title)\u{A0}»"
         guard let asked = place.name else {
             return "iOS n'a pas dit quel site ou quelle app le demande. Vérifiez que \(title) est bien destiné à ce que vous avez sous les yeux."
         }
         guard let site = entry.site else {
             return "\(title) n'a pas de site dans KeyForge. Ne continuez que si \(asked) est bien le bon endroit."
         }
-        return "\(title) est enregistré pour \(site), pas pour \(asked). Un site qui en imite un autre s'y prend ainsi : vérifiez l'adresse avant de continuer."
+        return "\(title) est enregistré pour \(site), pas pour \(asked). Un site qui en imite un autre s'y prend ainsi\u{A0}: vérifiez l'adresse avant de continuer."
     }
 
     // MARK: Demandes

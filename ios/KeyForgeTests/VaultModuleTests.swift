@@ -130,6 +130,48 @@ final class VaultModuleTests: XCTestCase {
         XCTAssertNil(draft.problem(since: original))
         draft.title = "  "
         XCTAssertNotNil(draft.problem(since: original))
+
+        // Le reste de son contenu se complète aussi ; ce qui était là ne se vide pas pour autant.
+        draft = original
+        var card = PaymentDraft(Payment(holder: "Ada"))
+        card.holder = "Ada Lovelace"
+        draft.content = .payment(card)
+        XCTAssertNil(draft.problem(since: original))
+        let login = ItemDraft(newItem(vault: UUID(), title: "Forum", payload: .login(Login(username: "ada"))))
+        var edited = login
+        var content = try XCTUnwrap(LoginDraft(newItem(vault: UUID(), title: "Forum", payload: .login(Login(username: "ada")))))
+        content.username = "ada.l"
+        edited.content = .login(content)
+        XCTAssertNil(edited.problem(since: login))
+        content.password = "p"
+        edited.content = .login(content)
+        content.password = ""
+        var emptied = edited
+        emptied.content = .login(content)
+        XCTAssertNotNil(emptied.problem(since: edited))
+    }
+
+    /// Une copie en clair écrite pour un écran déjà fermé s'efface aussitôt.
+    @MainActor
+    func testCopiesDoNotOutliveTheirScreen() async throws {
+        let store = try await openStore()
+        try await store.add(title: "Banque", payload: .login(Login(password: "p")))
+        let screen = ScreenPresence()
+        let filter = ItemFilter(state: .active)
+        let copy = try await store.writeCopy(for: screen) { try $0.exportPlaintext(format: .csv, filter: filter) }
+        let file = try XCTUnwrap(copy).path
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let folder = file.deletingLastPathComponent().deletingLastPathComponent()
+        try await store.read { try $0.clearExports() }
+
+        screen.left()
+        let late = try await store.writeCopy(for: screen) { try $0.exportPlaintext(format: .csv, filter: filter) }
+        XCTAssertNil(late)
+        let left = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("export") }
+        XCTAssertEqual(left, [])
+        screen.came()
+        let again = try await store.writeCopy(for: screen) { try $0.exportPlaintext(format: .csv, filter: filter) }
+        XCTAssertNotNil(again)
     }
 
     /// Une passkey ou un document : ce qui l'entoure se modifie, jamais son contenu.

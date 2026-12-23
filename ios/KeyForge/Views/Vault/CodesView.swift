@@ -77,7 +77,7 @@ struct CodesView: View {
         ContentUnavailableView {
             Label("Aucun code de validation", systemImage: "clock.badge.checkmark")
         } description: {
-            Text("Sur un site, activez la validation en deux étapes et choisissez « application d'authentification » : KeyForge scanne son QR code, puis calcule les codes ici, sans réseau.").formNote()
+            Text("Sur un site, activez la validation en deux étapes et choisissez «\u{A0}application d'authentification\u{A0}»\u{A0}: KeyForge scanne son QR code, puis calcule les codes ici, sans réseau.").formNote()
         } actions: {
             Button(action: create) { Label("Ajouter un code", systemImage: "qrcode.viewfinder") }
                 .buttonStyle(EmberButtonStyle(compact: true))
@@ -103,7 +103,7 @@ struct CodesView: View {
                 ContentUnavailableView {
                     Label("Aucun résultat", systemImage: "magnifyingglass")
                 } description: {
-                    Text("Aucun code ne correspond à « \(search) ».").formNote()
+                    Text("Aucun code ne correspond à «\u{A0}\(search)\u{A0}».").formNote()
                 }
                 .listRowBackground(Color.clear)
             }

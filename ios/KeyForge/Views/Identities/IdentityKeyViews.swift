@@ -13,6 +13,7 @@ struct ExportPrivateKeyView: View {
     @State private var again: SecretString = ""
     /// Le fichier exporté. La clé n'est que là, et part avec cet écran.
     @State private var file: URL?
+    @State private var presence = ScreenPresence()
 
     private var isSsh: Bool { identity.identityType == .ssh }
     private var usesPhrase: Bool { isSsh && isProtected }
@@ -21,11 +22,12 @@ struct ExportPrivateKeyView: View {
         ForgeSheet(title: "Clé privée", close: "Fermer") {
             if let file { exported(file) } else { form }
         }
+        .tracksPresence(presence)
         .onDisappear { WorkFolder.remove(file) }
     }
 
     private var form: some View {
-        ForgeSection(title: "« \(identity.name) » hors de KeyForge", symbol: "key.fill") {
+        ForgeSection(title: "«\u{A0}\(identity.name)\u{A0}» hors de KeyForge", symbol: "key.fill") {
             RemarkLine.warning(risk)
             if isSsh {
                 Toggle(isOn: $isProtected.animation(.snappy)) {
@@ -48,7 +50,7 @@ struct ExportPrivateKeyView: View {
                     : "La clé telle que vous l'avez importée, en clair.")
             }
             WorkButton(
-                title: "Exporter la clé privée de « \(identity.name) »", symbol: "square.and.arrow.up",
+                title: "Exporter la clé privée de «\u{A0}\(identity.name)\u{A0}»", symbol: "square.and.arrow.up",
                 isEnabled: !usesPhrase || !phrase.isEmpty && phrase == again
             ) { try await export() }
         }
@@ -59,10 +61,7 @@ struct ExportPrivateKeyView: View {
             Text(file.lastPathComponent)
                 .font(.system(.footnote, design: .monospaced))
                 .foregroundStyle(Color.textSecondary)
-            ShareLink(item: file) {
-                Label("Enregistrer ou partager", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(EmberButtonStyle())
+            ShareFileButton(file: file)
             Button {
                 copy(file)
             } label: {
@@ -84,7 +83,7 @@ struct ExportPrivateKeyView: View {
     }
 
     private func export() async throws {
-        guard await vault.authorize(.export, reason: "Exportez la clé privée de « \(identity.name) »") else { return }
+        guard await vault.authorize(.export, reason: "Exportez la clé privée de «\u{A0}\(identity.name)\u{A0}»") else { return }
         let id = identity.id, name = identity.privateKeyFileName, phrase = usesPhrase ? phrase : nil
         let written = try await vault.change(.none) { session in
             let key = try session.exportIdentityPrivateKey(id: id, passphrase: phrase)
@@ -96,6 +95,11 @@ struct ExportPrivateKeyView: View {
                 throw error
             }
             return file
+        }
+        // Fermé ou verrouillé pendant l'écriture : plus personne n'effacerait ce fichier.
+        guard !presence.isGone, vault.isOpen else {
+            WorkFolder.remove(written)
+            throw KeyForgeError.locked
         }
         (self.phrase, again) = ("", "")
         Haptics.success()
@@ -150,8 +154,10 @@ struct FilePickButton: View {
             .disabled(isWaiting)
         }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            take(PickedFile(url: url))
+            switch result {
+            case .success(let url): take(PickedFile(url: url))
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
     }
 
@@ -189,7 +195,7 @@ struct SignView: View {
     @State private var signature: String?
 
     var body: some View {
-        ForgeSheet(title: "Signer avec « \(identity.name) »", close: "Fermer") {
+        ForgeSheet(title: "Signer avec «\u{A0}\(identity.name)\u{A0}»", close: "Fermer") {
             ForgeSection(title: "À signer", symbol: "signature") {
                 KindPicker(title: "À signer", choices: Signed.choices, selection: $subject)
                 switch subject {
@@ -213,7 +219,7 @@ struct SignView: View {
                         .tint(.ember)
                         CopyPublicButton(text: signature, done: "Signature copiée")
                     }
-                    ForgeNote("Joignez-la \(subject == .text ? "au texte, sans rien y changer, pas même une espace" : "au fichier"). Pour la vérifier, il faut votre empreinte : \(identity.fingerprint).")
+                    ForgeNote("Joignez-la \(subject == .text ? "au texte, sans rien y changer, pas même une espace" : "au fichier"). Pour la vérifier, il faut votre empreinte\u{A0}: \(identity.fingerprint).")
                 }
                 .transition(.opacity)
             }
@@ -296,7 +302,7 @@ struct VerifySignatureView: View {
             }
             switch verdict.isExpected {
             case true?: RemarkLine("C'est bien la clé attendue.", symbol: "checkmark.circle.fill", color: .success)
-            case false?: RemarkLine.warning("Ce n'est pas la clé attendue : ne vous y fiez pas.")
+            case false?: RemarkLine.warning("Ce n'est pas la clé attendue\u{A0}: ne vous y fiez pas.")
             case nil:
                 if signer == nil {
                     RemarkLine.warning("KeyForge ne connaît pas cette clé. Comparez l'empreinte à celle que le signataire vous a donnée par un autre moyen.")

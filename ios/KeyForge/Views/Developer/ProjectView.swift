@@ -82,9 +82,9 @@ private struct ProjectSheet: View {
             Button("Annuler", role: .cancel) {}
             Button("Ajouter") { addEnvironment() }
         } message: {
-            Text("Par exemple : recette, préproduction.")
+            Text("Par exemple\u{A0}: recette, préproduction.")
         }
-        .confirmationDialog("Supprimer « \(project.name) » ?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
+        .confirmationDialog("Supprimer «\u{A0}\(project.name)\u{A0}»\u{202F}?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
             Button("Supprimer le projet", role: .destructive) { delete() }
         } message: {
             Text(project.secretCount == 0
@@ -183,11 +183,11 @@ private struct ComparisonResult: View {
                             .padding(.bottom, 6)
                     }
                     NameList(
-                        title: "Manquent dans « \(right) »", names: comparison.missingRight,
+                        title: "Manquent dans «\u{A0}\(right)\u{A0}»", names: comparison.missingRight,
                         symbol: "minus.circle.fill", tint: .danger
                     )
                     NameList(
-                        title: "Manquent dans « \(left) »", names: comparison.missingLeft,
+                        title: "Manquent dans «\u{A0}\(left)\u{A0}»", names: comparison.missingLeft,
                         symbol: "minus.circle.fill", tint: .danger
                     )
                     NameList(
@@ -210,15 +210,14 @@ private struct ComparisonResult: View {
     /// Des secrets de test pour ce qui manque : aucune valeur n'est copiée.
     private var fill: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Compléter « \(right) »", systemImage: "testtube.2").font(.headline)
-            Text("KeyForge y crée un secret de test, neuf et reconnaissable (test_only_…), pour chaque variable manquante. Rien n'est copié depuis « \(left) ».")
+            Label("Compléter «\u{A0}\(right)\u{A0}»", systemImage: "testtube.2").font(.headline)
+            Text("KeyForge y crée un secret de test, neuf et reconnaissable (test_only_…), pour chaque variable manquante. Rien n'est copié depuis «\u{A0}\(left)\u{A0}».")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
-            Picker("Genre", selection: $kind) {
+            CardPicker(title: "Genre", selection: $kind) {
                 ForEach(TestSecretKind.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .frame(minHeight: 44)
-            VaultPicker(selection: $home)
+            VaultPicker(isInCard: true, selection: $home)
             Button { isConfirming = true } label: {
                 Label("Créer \(counted(comparison.missingRight.count, "secret de test", "secrets de test"))", systemImage: "plus").wideLabel()
             }
@@ -226,13 +225,12 @@ private struct ComparisonResult: View {
             .tint(.ember)
             .disabled(home == nil)
         }
-        .pickerStyle(.menu)
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
-        .confirmationDialog("Créer des secrets de test ?", isPresented: $isConfirming, titleVisibility: .visible) {
-            Button("Créer dans « \(right) »") { create() }
+        .confirmationDialog("Créer des secrets de test\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
+            Button("Créer dans «\u{A0}\(right)\u{A0}»") { create() }
         } message: {
-            Text("Aucun service ne les acceptera : ils servent aux essais, pas à la production.")
+            Text("Aucun service ne les acceptera\u{A0}: ils servent aux essais, pas à la production.")
         }
     }
 

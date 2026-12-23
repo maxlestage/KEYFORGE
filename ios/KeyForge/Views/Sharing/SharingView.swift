@@ -94,6 +94,9 @@ private struct SharingList: View {
                 .buttonStyle(EmberButtonStyle())
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
+                .listRowSeparator(.hidden)
+            }
+            Section {
                 RouteRow(to: SharingRoute.receive, route: $route) {
                     ForgeRowLabel(
                         title: "Recevoir",
@@ -122,7 +125,7 @@ private struct SharingList: View {
                 }
                 if content.contacts.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForgeNote("Aucun contact. Demandez à quelqu'un son paquet de clés : KeyForge pourra lui envoyer des secrets que lui seul ouvrira.")
+                        ForgeNote("Aucun contact. Demandez à quelqu'un son paquet de clés\u{A0}: KeyForge pourra lui envoyer des secrets que lui seul ouvrira.")
                         Button {
                             sheet = .addContact
                         } label: {
@@ -157,7 +160,7 @@ private struct SharingList: View {
             let found = try await vault.read { session in
                 Content(
                     contacts: try session.contacts(), sessions: try session.shareSessions().count,
-                    waiting: try session.inbox().count, fingerprint: try session.currentIdentity()?.fingerprint
+                    waiting: try session.inbox().count + session.waitingMessages().count, fingerprint: try session.currentIdentity()?.fingerprint
                 )
             }
             guard !Task.isCancelled else { return }
@@ -244,7 +247,7 @@ struct SessionsView: View {
                     }
                 }
                 .forgeCard()
-                ForgeNote("Terminez une conversation si votre correspondant a changé d'appareil, ou s'il ne lit plus vos messages : la prochaine repartira à neuf.")
+                ForgeNote("Terminez une conversation si votre correspondant a changé d'appareil, ou s'il ne lit plus vos messages\u{A0}: la prochaine repartira à neuf.")
             } else {
                 ProgressView()
             }
@@ -283,14 +286,13 @@ struct SessionRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            Button("Terminer", role: .destructive) { isConfirming = true }
+            Button(role: .destructive) { isConfirming = true } label: { Text("Terminer").barLabel() }
                 .buttonStyle(.bordered)
                 .tint(.danger)
-                .frame(minHeight: 44)
                 .accessibilityLabel("Terminer la conversation avec \(name)")
         }
         .confirmationDialog(
-            "Terminer la conversation avec \(name) ?", isPresented: $isConfirming, titleVisibility: .visible
+            "Terminer la conversation avec \(name)\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible
         ) {
             Button("Terminer et effacer ses clés", role: .destructive) { end() }
         } message: {

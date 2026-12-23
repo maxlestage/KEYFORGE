@@ -37,7 +37,7 @@ struct LicencesView: View {
                 Text("KeyForge s'appuie sur ces logiciels libres. Touchez-en un pour lire sa licence.")
                     .foregroundStyle(Color.textPrimary)
             } footer: {
-                Text("Les fichiers sous licence MPL-2.0 (UniFFI, Public Suffix List) sont employés sans modification ; leur source est à l'adresse donnée avec leur licence. Le protocole Brocolis 🥦 est du même auteur que KeyForge.").formNote()
+                Text("Les fichiers sous licence MPL-2.0 (UniFFI, Public Suffix List) sont employés sans modification\u{202F}; leur source est à l'adresse donnée avec leur licence. Le protocole Brocolis 🥦 est du même auteur que KeyForge.").formNote()
             }
             .listRowBackground(Color.surface)
             Section {

@@ -21,13 +21,15 @@ enum BiometricAuth {
         }
     }
 
+    /// À la suite d'un verbe ou d'une préposition : « Déverrouiller avec Face ID », « avec le code de
+    /// l'appareil ».
     static var label: String {
         switch kind {
         case .faceID: "Face ID"
         case .touchID: "Touch ID"
         case .opticID: "Optic ID"
-        case .passcode: "Code de l'appareil"
-        case .none: "Aucun verrouillage disponible"
+        case .passcode: "le code de l'appareil"
+        case .none: "votre accord"
         }
     }
 

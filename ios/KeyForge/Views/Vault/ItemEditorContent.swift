@@ -131,7 +131,7 @@ private struct LoginSections: View {
         } header: {
             Text("Code de validation (2FA)").formNote()
         } footer: {
-            Text("Sur le site, activez la validation en deux étapes avec une « application d'authentification », puis scannez son QR code ou collez la clé qu'il affiche. KeyForge calcule alors le code sur cet appareil et le propose au-dessus du clavier.").formNote()
+            Text("Sur le site, activez la validation en deux étapes avec une «\u{A0}application d'authentification\u{A0}», puis scannez son QR code ou collez la clé qu'il affiche. KeyForge calcule alors le code sur cet appareil et le propose au-dessus du clavier.").formNote()
         }
         .onAppear { if original == nil { original = isNew ? LoginDraft() : draft } }
         .sheet(isPresented: $isScanning) {
@@ -217,7 +217,7 @@ private struct ApiSection: View {
             Text("Clé d'API").formNote()
         } footer: {
             if secret.isInProject {
-                Text("Cette clé appartient à un projet : son environnement se choisit dans l'outil Développeur.").formNote()
+                Text("Cette clé appartient à un projet\u{A0}: son environnement se choisit dans l'outil Développeur.").formNote()
             }
         }
     }
@@ -256,7 +256,7 @@ private struct PemField: View {
                 }
             }
         if let problem {
-            Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Color.failure)
+            ErrorLine(message: problem)
         }
     }
 
@@ -275,7 +275,7 @@ private struct KeptKey: View {
         AdaptiveRow {
             Label(title, systemImage: "key.fill")
             Spacer(minLength: 0)
-            Button("Remplacer", action: replace).buttonStyle(.bordered).tint(.ember)
+            Button(action: replace) { Text("Remplacer").barLabel() }.buttonStyle(.bordered).tint(.ember)
         }
     }
 }
@@ -423,12 +423,12 @@ private struct OtpSection: View {
             }
             if let export = otp.export {
                 ForEach(export.skipped.indices, id: \.self) { index in
-                    Label("\(export.skipped[index].issuer) : \(export.skipped[index].reason)", systemImage: "exclamationmark.triangle.fill")
+                    Label("\(export.skipped[index].issuer)\u{A0}: \(export.skipped[index].reason)", systemImage: "exclamationmark.triangle.fill")
                         .font(.footnote)
                         .foregroundStyle(Color.warning)
                 }
                 if export.total > 1 {
-                    Text("QR code \(export.index + 1) sur \(export.total) de cet export : enregistrez celui-ci, puis scannez les autres.")
+                    Text("QR code \(export.index + 1) sur \(export.total) de cet export\u{A0}: enregistrez celui-ci, puis scannez les autres.")
                         .font(.footnote)
                         .foregroundStyle(Color.textSecondary)
                 }
@@ -436,7 +436,7 @@ private struct OtpSection: View {
         } header: {
             Text("Code de validation").formNote()
         } footer: {
-            Text("Le QR code d'un site, un lien, une clé secrète, ou l'export de Google Authenticator : chaque code de l'export devient alors une entrée.").formNote()
+            Text("Le QR code d'un site, un lien, une clé secrète, ou l'export de Google Authenticator\u{A0}: chaque code de l'export devient alors une entrée.").formNote()
         }
         .sheet(isPresented: $isScanning) {
             QRScannerSheet { text in otp.text = SecretString(text) }

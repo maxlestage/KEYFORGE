@@ -13,6 +13,7 @@ struct VaultDetailView: View {
     /// L'identité à laquelle l'entrée renvoie.
     @State private var identity: IdentitySummary?
     @State private var isMissing = false
+    @State private var problem: String?
     @State private var sheet: DetailSheet?
     @State private var purging: [UUID]?
 
@@ -53,6 +54,8 @@ struct VaultDetailView: View {
                 } description: {
                     Text("Elle a été effacée, ici ou sur un autre appareil.").formNote()
                 }
+            } else if let problem {
+                ContentUnavailableView("Entrée illisible", systemImage: "exclamationmark.triangle.fill", description: Text(problem))
             } else {
                 ProgressView()
             }
@@ -96,11 +99,12 @@ struct VaultDetailView: View {
                 identity = try? await vault.read { try $0.identity(id: reference.identity) }
             }
             guard !Task.isCancelled else { return }
-            (item, self.identity, isMissing) = (found, identity, false)
+            (item, self.identity, isMissing, problem) = (found, identity, false, nil)
         } catch let error as KeyForgeError where error.code == .notFound {
             (item, isMissing) = (nil, true)
         } catch {
-            if vault.isOpen, !Task.isCancelled { toasts.show(error) }
+            // Une entrée déjà montrée n'est plus celle du coffre : ne pas la laisser croire à jour.
+            if vault.isOpen, !Task.isCancelled { (item, problem) = (nil, error.localizedDescription) }
         }
     }
 
@@ -179,7 +183,7 @@ struct VaultDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label("Cette entrée est à la corbeille. Elle s'effacera trente jours après y être entrée.", systemImage: "trash")
                 .font(.subheadline)
-            Button("Remettre en place") { actions.putBack([id]) }.buttonStyle(.bordered).tint(.ember)
+            Button { actions.putBack([id]) } label: { Text("Remettre en place").barLabel() }.buttonStyle(.bordered).tint(.ember)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
@@ -215,7 +219,7 @@ struct VaultDetailView: View {
     private func footer(_ item: Item) -> some View {
         VStack(spacing: 4) {
             if vault.vaults.count > 1, let home = vault.vaults.first(where: { $0.id == item.vault }) {
-                Label("Coffre « \(home.details.name) »", systemImage: home.details.symbol)
+                Label("Coffre «\u{A0}\(home.details.name)\u{A0}»", systemImage: home.details.symbol)
             }
             Text("Créée le \(item.createdAt.formatted(date: .long, time: .omitted))")
             Text("Modifiée le \(item.updatedAt.formatted(date: .long, time: .shortened))")
@@ -230,7 +234,7 @@ struct VaultDetailView: View {
     @ViewBuilder
     private func buttons(_ item: Item) -> some View {
         if item.trashedAt == nil {
-            Button("Modifier") { edit() }
+            Button { edit() } label: { Text("Modifier").tapTarget() }
         }
         Menu { menu(item) } label: { Image(systemName: "ellipsis.circle").tapTarget() }
             .accessibilityLabel("Plus d'actions")
@@ -341,7 +345,7 @@ struct RecoveryCodesCard: View {
                     .foregroundStyle(left == 0 ? Color.danger : left <= 2 ? Color.warning : Color.textSecondary)
             }
             if left == 0, !codes.codes.isEmpty {
-                Text("Demandez une nouvelle liste au service, puis remplacez celle-ci avec « Modifier ».")
+                Text("Demandez une nouvelle liste au service, puis remplacez celle-ci avec «\u{A0}Modifier\u{A0}».")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             }
@@ -391,7 +395,6 @@ struct RecoveryCodesCard: View {
                 Text(isShown ? code.code.value : String(repeating: "•", count: min(code.code.value.count, 12)))
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                     .foregroundStyle(isUsed ? Color.textSecondary : Color.textPrimary)
-                    .textSelection(.enabled)
                     .accessibilityLabel(isShown ? code.code.value : "Masqué")
                 if let usedAt = code.usedAt {
                     Text("Utilisé le \(usedAt.formatted(date: .abbreviated, time: .omitted))")

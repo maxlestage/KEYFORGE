@@ -19,7 +19,7 @@ struct PrivacyView: View {
             if !vault.isOpen {
                 Section {
                     RemarkLine(
-                        "Le coffre est fermé. Ces réglages y sont rangés : en changer un demandera de l'ouvrir.",
+                        "Le coffre est fermé. Ces réglages y sont rangés\u{A0}: en changer un demandera de l'ouvrir.",
                         symbol: "lock.fill", color: .gold
                     )
                 }
@@ -34,7 +34,7 @@ struct PrivacyView: View {
                     Text(family.label).formNote()
                 } footer: {
                     if family == .authentication {
-                        Text("Affaiblir un réglage demande toujours de s'authentifier. Le durcir ne le demande que si « S'authentifier pour changer ces réglages » est activé.").formNote()
+                        Text("Affaiblir un réglage demande toujours de s'authentifier. Le durcir ne le demande que si «\u{A0}S'authentifier pour changer ces réglages\u{A0}» est activé.").formNote()
                     }
                 }
                 .listRowBackground(Color.surface)
@@ -46,16 +46,16 @@ struct PrivacyView: View {
         .navigationTitle("Confidentialité")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog(
-            asking.map { "Passer au niveau \($0.name) ?" } ?? "",
+            asking.map { "Passer au niveau \($0.name)\u{202F}?" } ?? "",
             isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
             titleVisibility: .visible, presenting: asking
         ) { level in
             if policy.hardened(to: level.policy) != policy {
-                Button("Garder mes réglages plus stricts") { apply(policy.hardened(to: level.policy)) }
+                Button("Garder mes réglages plus stricts") { apply { $0 = $0.hardened(to: level.policy) } }
             }
-            Button("Appliquer exactement ce niveau", role: .destructive) { apply(level.policy) }
+            Button("Appliquer exactement ce niveau", role: .destructive) { apply { $0 = level.policy } }
         } message: { level in
-            Text("Ce niveau relâcherait : \(relaxed(policy, level).joined(separator: " ; ")).")
+            Text("Ce niveau relâcherait\u{A0}: \(relaxed(policy, level).joined(separator: "\u{202F}; ")).")
         }
     }
 
@@ -97,22 +97,23 @@ struct PrivacyView: View {
     private func choose(_ level: PrivacyLevelInfo, _ policy: PrivacyPolicy) {
         Haptics.selection()
         guard level.policy != policy else { return }
-        if level.policy.weaker(than: policy).isEmpty { apply(level.policy) } else { asking = level }
+        if level.policy.weaker(than: policy).isEmpty { apply { $0 = level.policy } } else { asking = level }
     }
 
     // MARK: Verrouillage biométrique
 
     private var lockSection: some View {
-        Section {
-            Toggle(isOn: Binding(get: { settings.biometricLock }, set: setLock)) {
+        let isLockOn = settings.biometricLock
+        return Section {
+            Toggle(isOn: Binding(get: { isLockOn }, set: { setLock($0) })) {
                 SettingLabel(
                     name: "Verrouillage biométrique", symbol: BiometricAuth.symbol,
                     explanation: "Ouvrir le coffre demande \(BiometricAuth.label), et ses clés sont gardées par la Secure Enclave."
                 )
             }
-            if !settings.biometricLock {
+            if !isLockOn {
                 RemarkLine(
-                    "Coupé : qui tient cet appareil déverrouillé ouvre le coffre, quel que soit le niveau choisi.",
+                    "Coupé\u{A0}: qui tient cet appareil déverrouillé ouvre le coffre, quel que soit le niveau choisi.",
                     symbol: "exclamationmark.triangle.fill", color: .warning
                 )
             } else if let problem = vault.protectionProblem {
@@ -155,14 +156,12 @@ struct PrivacyView: View {
     }
 
     private func set<Value: Equatable>(_ value: Value, _ path: WritableKeyPath<PrivacyPolicy, Value>) {
-        var policy = settings.policy
-        guard policy[keyPath: path] != value else { return }
-        policy[keyPath: path] = value
-        apply(policy)
+        guard settings.policy[keyPath: path] != value else { return }
+        apply { $0[keyPath: path] = value }
     }
 
     /// La politique est rangée dans le coffre, et le magasin demande l'authentification qu'il faut.
-    private func apply(_ policy: PrivacyPolicy) {
+    private func apply(_ change: @escaping (inout PrivacyPolicy) -> Void) {
         isChanging = true
         Task {
             defer { isChanging = false }
@@ -172,7 +171,7 @@ struct PrivacyView: View {
                 }
             }
             do {
-                try await vault.setPolicy(policy)
+                try await vault.changePolicy(change)
                 Haptics.success()
             } catch {
                 toasts.show(error)

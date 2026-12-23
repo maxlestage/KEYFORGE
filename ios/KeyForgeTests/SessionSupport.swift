@@ -262,14 +262,16 @@ enum Vectors {
     }
 }
 
-/// Attend qu'une condition devienne vraie, trois secondes au plus.
+/// Attend qu'une condition devienne vraie, trente secondes au plus.
 @MainActor
 func eventually(
     _ what: String, file: StaticString = #filePath, line: UInt = #line, _ condition: @MainActor () async -> Bool
 ) async {
-    for _ in 0..<300 {
+    // Large : un simulateur qui démarre peut mettre dix secondes à faire ce qui en prend une.
+    let limit = ContinuousClock.now + .seconds(30)
+    repeat {
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
-    }
+    } while ContinuousClock.now < limit
     XCTFail("Jamais arrivé : \(what)", file: file, line: line)
 }

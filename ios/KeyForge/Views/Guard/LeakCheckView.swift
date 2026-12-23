@@ -18,6 +18,7 @@ struct LeakCheckView: View {
 private struct LeakCheckPane: View {
     let open: (ControlRoute) -> Void
     @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
     @State private var check = LeakCheck()
     @State private var isChoosing = false
 
@@ -40,7 +41,10 @@ private struct LeakCheckPane: View {
         }
         .animation(.snappy, value: check.isRunning)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.plainText, .text, .data]) { choice in
-            if case .success(let list) = choice { compare(list) }
+            switch choice {
+            case .success(let list): compare(list)
+            case .failure(let error): toasts.show(error)
+            }
         }
         // Une liste de plusieurs gigaoctets se lit plus longtemps que l'écran ne reste allumé.
         .onChange(of: check.isRunning) { _, isRunning in UIApplication.shared.isIdleTimerDisabled = isRunning }
@@ -79,8 +83,8 @@ private struct LeakCheckPane: View {
     private var explanation: some View {
         VStack(alignment: .leading, spacing: 18) {
             ForgeSection(title: "Quelle liste", symbol: "list.bullet.rectangle.fill") {
-                note("Un fichier texte d'empreintes SHA-1, une par ligne, au format « empreinte:nombre » du site Have I Been Pwned.")
-                note("La liste complète pèse environ 40 Go : téléchargez-la plutôt sur un ordinateur, puis ouvrez-la d'ici, par exemple sur un disque externe.")
+                note("Un fichier texte d'empreintes SHA-1, une par ligne, au format «\u{A0}empreinte:nombre\u{A0}» du site Have I Been Pwned.")
+                note("La liste complète pèse environ 40\u{A0}Go\u{A0}: téléchargez-la plutôt sur un ordinateur, puis ouvrez-la d'ici, par exemple sur un disque externe.")
                 if let source = Self.source {
                     Link(destination: source) {
                         Label("Ouvrir le site dans Safari", systemImage: "safari.fill").wideLabel()
@@ -90,7 +94,7 @@ private struct LeakCheckPane: View {
                 }
             }
             ForgeSection(title: "Ce que cela prouve", symbol: "questionmark.circle.fill") {
-                note("Un mot de passe trouvé dans la liste a déjà circulé : changez-le partout où il sert.")
+                note("Un mot de passe trouvé dans la liste a déjà circulé\u{A0}: changez-le partout où il sert.")
                 note("Un mot de passe absent n'est pas prouvé sûr. La liste peut être ancienne ou partielle, et une fuite récente n'y est pas.")
             }
         }
@@ -122,7 +126,7 @@ private struct LeakCheckPane: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
-            note("Restez sur cet écran : le coffre est occupé, et quitter KeyForge arrête la comparaison.")
+            note("Restez sur cet écran\u{A0}: le coffre est occupé, et quitter KeyForge arrête la comparaison.")
             Button {
                 Haptics.warning()
                 check.cancel()

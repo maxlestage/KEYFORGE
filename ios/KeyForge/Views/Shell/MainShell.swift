@@ -113,7 +113,8 @@ struct SidebarShell: View {
     }
 
     private var sidebar: some View {
-        AppSidebar(close: isOver ? close : nil).frame(width: min(scaledWidth, 420))
+        // Dans une fenêtre étroite, il reste de quoi toucher l'écran pour refermer la barre.
+        AppSidebar(close: close).frame(width: min(scaledWidth, 420, max(width - 56, 240)))
     }
 
     private var drawer: some View {
@@ -142,8 +143,8 @@ struct SidebarShell: View {
 
 /// Toutes les destinations, les outils dépliés.
 private struct AppSidebar: View {
-    /// Pour une barre posée par-dessus l'écran.
-    let close: (() -> Void)?
+    /// Referme une barre posée par-dessus l'écran.
+    let close: () -> Void
     @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
@@ -177,7 +178,7 @@ private struct AppSidebar: View {
         ForEach(destinations) { destination in
             SidebarRow(destination: destination, isChosen: navigation.destination == destination) {
                 // Toucher la ligne déjà choisie referme la barre.
-                if navigation.destination == destination { close?() }
+                if navigation.destination == destination { close() }
                 navigation.destination = destination
             }
         }
@@ -276,7 +277,8 @@ private struct SidebarButton: ViewModifier {
     @Environment(\.toggleSidebar) private var toggle
 
     func body(content: Content) -> some View {
-        content.toolbar {
+        // À côté de la barre latérale, un titre compact partout : elle dit déjà où l'on est.
+        content.navigationBarTitleDisplayMode(toggle == nil ? .automatic : .inline).toolbar {
             if let toggle {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: toggle) { Image(systemName: "sidebar.leading") }

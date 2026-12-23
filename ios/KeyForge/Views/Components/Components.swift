@@ -101,16 +101,19 @@ struct EmberButtonStyle: ButtonStyle {
         @State private var shine = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        /// Une capsule tant que le libellé tient sur une ligne ; au-delà, ses coins ne le rognent pas.
+        private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
         var body: some View {
             configuration.label
                 .font(.headline)
                 .foregroundStyle(Color.onAccent)
+                .multilineTextAlignment(.center)
                 .padding(.vertical, compact ? 10 : 16)
                 .padding(.horizontal, compact ? 16 : 22)
-                .frame(maxWidth: compact ? nil : .infinity)
+                .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)
                 .background {
-                    Capsule()
+                    shape
                         .fill(Theme.ember)
                         .overlay {
                             GeometryReader { proxy in
@@ -122,7 +125,7 @@ struct EmberButtonStyle: ButtonStyle {
                                 .frame(width: proxy.size.width * 0.35)
                                 .offset(x: shine ? proxy.size.width * 1.2 : -proxy.size.width * 0.5)
                             }
-                            .clipShape(Capsule())
+                            .clipShape(shape)
                         }
                 }
                 .shadow(color: .ember.opacity(configuration.isPressed ? 0.2 : 0.45), radius: configuration.isPressed ? 6 : 16, y: 6)
@@ -241,6 +244,8 @@ struct StrengthLabel: View {
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
             }
+            // Le niveau prend toute la largeur : sans cela, ce nombre rétrécirait pour lui laisser la place.
+            .fixedSize()
         }
         // Un mot rétrécit un peu avant de se couper.
         .lineLimit(1)
@@ -281,7 +286,7 @@ struct SecretText: View {
         .multilineTextAlignment(.center)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+        // Pas de sélection : copié par le menu d'iOS, il échapperait à la politique du presse-papiers.
         .accessibilityLabel(Text(isMasked ? "Masqué" : value))
         .onAppear { shown = Array(value) }
         .onChange(of: value) { _, newValue in scramble(to: newValue) }
@@ -322,6 +327,9 @@ final class ToastCenter {
     }
 
     private(set) var current: Toast?
+    /// La fenêtre et les feuilles ouvertes par-dessus, dans l'ordre : la dernière montre le message, que
+    /// les autres cacheraient.
+    private(set) var stages: [UUID] = []
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
 
     /// Un échec, dit tel que le cœur le dit. Un refus de s'authentifier ne s'affiche pas.
@@ -336,11 +344,54 @@ final class ToastCenter {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) {
             current = Toast(message: message, symbol: symbol)
         }
+        VoiceOver.say(message)
+        // Un message long reste le temps de le lire.
+        let time = min(max(2.2, Double(message.count) / 14), 8)
         dismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
+            try? await Task.sleep(for: .seconds(time))
             guard !Task.isCancelled else { return }
             withAnimation(.easeInOut(duration: 0.3)) { self?.current = nil }
         }
+    }
+
+    fileprivate func enter(_ stage: UUID) {
+        if !stages.contains(stage) { stages.append(stage) }
+    }
+
+    fileprivate func leave(_ stage: UUID) { stages.removeAll { $0 == stage } }
+}
+
+/// Ce que VoiceOver dit sans qu'on ait à le chercher : un message qui passe, un échec qui apparaît.
+@MainActor
+enum VoiceOver {
+    static func say(_ text: String) { UIAccessibility.post(notification: .announcement, argument: text) }
+}
+
+extension View {
+    /// Montre les messages de `ToastCenter` en haut de cette fenêtre ou de cette feuille.
+    func showsToasts() -> some View { modifier(ToastStage()) }
+}
+
+private struct ToastStage: ViewModifier {
+    @Environment(ToastCenter.self) private var toasts
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let toast = toasts.current, toasts.stages.last == id {
+                    ToastView(toast: toast)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .id(toast.id)
+                        .zIndex(20)
+                        // Il passe devant la barre de navigation : ses boutons répondent encore.
+                        .allowsHitTesting(false)
+                }
+            }
+            .onAppear { toasts.enter(id) }
+            .onDisappear { toasts.leave(id) }
     }
 }
 
@@ -358,8 +409,9 @@ struct ToastView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.ember, lineWidth: 1))
+        // Une capsule rognerait les coins d'un message de plusieurs lignes.
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.ember, lineWidth: 1))
         .shadow(color: .ember.opacity(0.35), radius: 14, y: 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isStaticText)
@@ -418,6 +470,9 @@ struct SectionTitle: View {
                 .foregroundStyle(Color.textSecondary)
             Spacer()
         }
+        // Le titre tel qu'il s'écrit : en capitales, VoiceOver peut l'épeler.
+        .accessibilityElement()
+        .accessibilityLabel(title)
         .accessibilityAddTraits(.isHeader)
     }
 }

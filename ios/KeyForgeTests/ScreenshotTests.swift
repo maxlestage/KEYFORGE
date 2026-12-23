@@ -52,6 +52,10 @@ final class ScreenshotTests: XCTestCase {
         )
     }
 
+    // Rien ne bouge : une capture prise en cours d'apparition ne montrerait pas l'écran.
+    override func setUp() async throws { Entrance.isImmediate = true }
+    override func tearDown() async throws { Entrance.isImmediate = false }
+
     // MARK: Le coffre d'exemple
 
     private func openStage() async throws -> Stage {
@@ -323,6 +327,7 @@ final class ScreenshotTests: XCTestCase {
                 .environment(stage.generator)
                 .environment(ToastCenter())
                 .tint(.ember)
+                .transaction { $0.animation = nil }
         )
         // Le simulateur est un iPhone : un écran d'iPad se croit large.
         if shot.size.width >= 700 { host.traitOverrides.horizontalSizeClass = .regular }

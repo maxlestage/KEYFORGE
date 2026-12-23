@@ -17,6 +17,7 @@ private struct PlaintextExporter: View {
     @State private var isConfirming = false
     @State private var isWorking = false
     @State private var export: PlaintextExport?
+    @State private var presence = ScreenPresence()
     @State private var problem: String?
 
     var body: some View {
@@ -31,7 +32,8 @@ private struct PlaintextExporter: View {
             }
         }
         .interactiveDismissDisabled(isWorking)
-        .confirmationDialog("Écrire vos secrets en clair ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .tracksPresence(presence)
+        .confirmationDialog("Écrire vos secrets en clair\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Exporter sans protection", role: .destructive, action: run)
         } message: {
             Text("Quiconque obtient ce fichier lit tous vos mots de passe, sans phrase ni code.")
@@ -45,7 +47,7 @@ private struct PlaintextExporter: View {
                 .foregroundStyle(Color.danger)
             Text("Mots de passe, codes et notes y sont écrits en toutes lettres. Ne l'envoyez pas, ne le laissez pas dans un dossier partagé, et supprimez-le dès qu'il a servi.")
                 .font(.subheadline)
-            RemarkLine("Pour garder une copie de votre coffre, faites plutôt une sauvegarde : elle est chiffrée, et plus complète.", symbol: "lock.doc.fill", color: .success)
+            RemarkLine("Pour garder une copie de votre coffre, faites plutôt une sauvegarde\u{A0}: elle est chiffrée, et plus complète.", symbol: "lock.doc.fill", color: .success)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
@@ -87,15 +89,12 @@ private struct PlaintextExporter: View {
 
     private func run() {
         let format = format, filter = ItemFilter(state: includesAll ? .all : .active, vault: home)
-        problem = nil
+        (problem, isWorking) = (nil, true)
         Task {
-            guard await vault.authorize(.export, reason: "Exportez votre coffre en clair") else { return }
-            isWorking = true
             defer { isWorking = false }
+            guard await vault.authorize(.export, reason: "Exportez votre coffre en clair") else { return }
             do {
-                export = try await vault.keepingOpen {
-                    try await vault.change(.none) { try $0.exportPlaintext(format: format, filter: filter) }
-                }
+                export = try await vault.writeCopy(for: presence) { try $0.exportPlaintext(format: format, filter: filter) }
                 Haptics.warning()
             } catch {
                 Haptics.warning()

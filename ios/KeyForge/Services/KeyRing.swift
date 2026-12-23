@@ -44,19 +44,19 @@ enum KeyRingError: LocalizedError, Equatable {
         case .incomplete:
             "Il manque une des clés du coffre dans le trousseau de cet appareil."
         case .alreadyPresent:
-            "Cet appareil a déjà les clés d'un coffre : elles n'ont pas été remplacées."
+            "Cet appareil a déjà les clés d'un coffre\u{A0}: elles n'ont pas été remplacées."
         case .damaged:
             "Une clé du coffre est abîmée ou vient d'une version plus récente de KeyForge."
         case .invalid:
-            "Les clés du coffre doivent être trois clés distinctes de 256 bits."
+            "Les clés du coffre doivent être trois clés distinctes de 256\u{A0}bits."
         case .authenticationRequired:
-            "Les clés du coffre sont gardées par la Secure Enclave : authentifiez-vous avec Face ID, Touch ID ou le code de l'iPhone."
+            "Les clés du coffre sont gardées par la Secure Enclave\u{A0}: authentifiez-vous avec Face ID, Touch ID ou le code de l'iPhone."
         case .renewalPending:
-            "Un renouvellement des clés n'est pas terminé : ouvrez d'abord le coffre."
+            "Un renouvellement des clés n'est pas terminé\u{A0}: ouvrez d'abord le coffre."
         case .noRenewal:
             "Aucun renouvellement des clés n'est en cours."
         case .verification:
-            "La clé rangée n'a pas été relue à l'identique : l'ancienne a été gardée."
+            "La clé rangée n'a pas été relue à l'identique\u{A0}: l'ancienne a été gardée."
         }
     }
 }

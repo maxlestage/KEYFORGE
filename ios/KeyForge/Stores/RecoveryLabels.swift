@@ -207,7 +207,7 @@ extension PlaintextFormat {
     var detail: String {
         switch self {
         case .csv: "Le format de l'app Mots de passe d'Apple, que tous les gestionnaires lisent. Ce qui n'y a pas de colonne va dans les notes."
-        case .json: "Le format de KeyForge : tout le contenu des entrées, sauf les fichiers joints."
+        case .json: "Le format de KeyForge\u{A0}: tout le contenu des entrées, sauf les fichiers joints."
         }
     }
 }
@@ -223,7 +223,7 @@ extension PlaintextExport {
             lines.append("\(counted(documents.count, "document y figure sans son fichier", "documents y figurent sans leur fichier")).")
         }
         if !formulaLike.isEmpty {
-            lines.append("\(counted(formulaLike.count, "entrée commence", "entrées commencent")) comme une formule : n'ouvrez pas ce fichier dans un tableur.")
+            lines.append("\(counted(formulaLike.count, "entrée commence", "entrées commencent")) comme une formule\u{A0}: n'ouvrez pas ce fichier dans un tableur.")
         }
         return lines
     }

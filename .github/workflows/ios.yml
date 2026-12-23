@@ -84,7 +84,7 @@ jobs:
         id: sim
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           data = json.load(sys.stdin)["devices"]
           phones = []
           for runtime, devices in data.items():
@@ -93,12 +93,14 @@ jobs:
               version = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit())
               for d in devices:
                   if d.get("isAvailable") and d["name"].startswith("iPhone"):
-                      phones.append((version, d["name"], d["udid"]))
+                      # Un iPhone ordinaire : les captures en ont la taille, pas celle d’un modèle pliant.
+                      plain = re.fullmatch(r"iPhone (\d+)( Pro)?", d["name"])
+                      phones.append(((bool(plain), version, int(plain[1]) if plain else 0), d["name"], d["udid"]))
           phones.sort()
           if not phones:
               sys.exit("no iPhone simulator available")
           print(phones[-1][2])
-          name, version = phones[-1][1], ".".join(map(str, phones[-1][0]))
+          name, version = phones[-1][1], ".".join(map(str, phones[-1][0][1]))
           print(f"{name} (iOS {version})", file=sys.stderr)
           ')
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
@@ -119,6 +121,30 @@ jobs:
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
           exit $status
 
+      # Marges, barre latérale et colonnes ne sont justes que sur un iPad.
+      - name: Draw the iPad screens on an iPad simulator
+        timeout-minutes: 12
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          pads = [(tuple(int(x) for x in r.rsplit("iOS-", 1)[-1].split("-") if x.isdigit()), d["name"], d["udid"])
+                  for r, devices in data.items() if "iOS" in r
+                  for d in devices if d.get("isAvailable") and d["name"].startswith("iPad")]
+          print(max(pads)[2] if pads else "")
+          ')
+          [ -n "$udid" ] || { echo "::warning::Aucun simulateur d’iPad sur cette machine."; exit 0; }
+          set +e
+          xcodebuild -project KeyForge.xcodeproj -scheme KeyForge -destination "id=$udid" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/iPad.xcresult" \
+            -only-testing:KeyForgeTests/ScreenshotTests/testPad \
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO test-without-building > "$RUNNER_TEMP/ipad.log" 2>&1
+          status=$?
+          grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|TEST .*(SUCCEEDED|FAILED)" "$RUNNER_TEMP/ipad.log"
+          [ "$status" -eq 0 ] || tail -n 60 "$RUNNER_TEMP/ipad.log"
+          exit $status
+
       - name: Show the end of an unfinished test log
         if: failure() || cancelled()
         run: |
@@ -131,6 +157,8 @@ jobs:
         run: |
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/KeyForge.xcresult" \
             --output-path "$RUNNER_TEMP/captures" || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/iPad.xcresult" \
+            --output-path "$RUNNER_TEMP/captures/ipad" || true
 
       - name: Upload the screenshots
         if: always()
@@ -195,7 +223,7 @@ jobs:
         id: sim
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
+          import json, re, sys
           data = json.load(sys.stdin)["devices"]
           phones = []
           for runtime, devices in data.items():
@@ -204,12 +232,14 @@ jobs:
               version = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit())
               for d in devices:
                   if d.get("isAvailable") and d["name"].startswith("iPhone"):
-                      phones.append((version, d["name"], d["udid"]))
+                      # Un iPhone ordinaire : les captures en ont la taille, pas celle d’un modèle pliant.
+                      plain = re.fullmatch(r"iPhone (\d+)( Pro)?", d["name"])
+                      phones.append(((bool(plain), version, int(plain[1]) if plain else 0), d["name"], d["udid"]))
           phones.sort()
           if not phones:
               sys.exit("no iPhone simulator available")
           print(phones[-1][2])
-          name, version = phones[-1][1], ".".join(map(str, phones[-1][0]))
+          name, version = phones[-1][1], ".".join(map(str, phones[-1][0][1]))
           print(f"{name} (iOS {version})", file=sys.stderr)
           ')
           echo "udid=$udid" >> "$GITHUB_OUTPUT"

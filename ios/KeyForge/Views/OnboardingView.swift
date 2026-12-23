@@ -20,12 +20,12 @@ struct OnboardingView: View {
         ),
         PageInfo(
             id: 1, symbol: "lock.shield.fill", title: "Protégez",
-            text: "Rangez vos clés dans un coffre ouvert par Face ID, partagez-les chiffrées en post-quantique (Brocolis 🥦, X25519 + ML-KEM-768), et sauvegardez-le : il vit sur cet appareil.",
+            text: "Rangez vos clés dans un coffre ouvert par Face ID, partagez-les chiffrées en post-quantique (Brocolis 🥦, X25519 + ML-KEM-768), et sauvegardez-le\u{A0}: il vit sur cet appareil.",
             colors: [.ember, .forgePink]
         ),
         PageInfo(
             id: 2, symbol: "gauge.with.needle.fill", title: "Vérifiez",
-            text: "Testez la robustesse d'un mot de passe, sans réseau : entropie, temps de craquage et conseils.",
+            text: "Testez la robustesse d'un mot de passe, sans réseau\u{A0}: entropie, temps de craquage et conseils.",
             colors: [.forgePink, .violet]
         ),
     ]

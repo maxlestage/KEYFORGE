@@ -21,6 +21,8 @@ struct ItemField: Equatable, Identifiable {
     var kind = Kind.text
     /// Vide pour `code`.
     var value: SecretString
+    /// Un texte libre, montré sans attendre mais peut-être confidentiel : il se copie comme un secret.
+    var isPersonal = false
 }
 
 extension Item {
@@ -103,10 +105,12 @@ extension Item {
         }
 
         // D'où vient une entrée reçue : l'écran Recevoir le dit autrement.
+        let count = fields.count
         for field in self.fields where field.label != Inbox.label {
             add(field.label, "text.alignleft", field.value, field.hidden ? .secret : .text)
         }
         add("Notes", "note.text", notes)
+        for index in count..<fields.count { fields[index].isPersonal = true }
         add("Étiquettes", "tag.fill", tags.joined(separator: ", "))
         add("Dossier", "folder.fill", folder)
         add("Échéance", expiresAt)
@@ -115,6 +119,16 @@ extension Item {
 }
 
 extension ItemKind {
+    /// Pour la barre de titre d'un éditeur, entre ses deux boutons.
+    var shortLabel: String {
+        switch self {
+        case .otp: "Code 2FA"
+        case .recovery: "Secours"
+        case .payment: "Carte"
+        default: label
+        }
+    }
+
     var label: String {
         switch self {
         case .login: "Identifiant"

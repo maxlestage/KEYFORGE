@@ -36,13 +36,14 @@ struct SecretField: View {
                 .padding(.trailing, 14)
             }
             Button {
+                if field.isPersonal { return copy() }
                 Clipboard.copyPublic(field.value.value)
                 Haptics.success()
                 toasts.show("Copié", symbol: "doc.on.doc.fill")
             } label: {
                 Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
             }
-            .accessibilityLabel("Copier : \(field.label)")
+            .accessibilityLabel("Copier\u{A0}: \(field.label)")
         }
     }
 
@@ -61,7 +62,6 @@ struct SecretField: View {
                 if isShown, isLong {
                     Text(field.value.value)
                         .font(.system(.footnote, design: .monospaced))
-                        .textSelection(.enabled)
                 } else {
                     SecretText(
                         value: isShown ? field.value.value : String(repeating: "•", count: min(field.value.value.count, 24)),
@@ -71,18 +71,20 @@ struct SecretField: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if field.kind == .password { StrengthBar(strength: .of(field.value), height: 6) }
-            HStack {
+            AdaptiveRow {
                 if settings.policy.maskSecrets {
                     Button(action: toggle) {
                         Label(isShown ? "Masquer" : "Afficher", systemImage: isShown ? "eye.slash" : "eye")
                             .contentTransition(.symbolEffect(.replace))
                             .tapTarget()
                     }
+                    .accessibilityLabel(isShown ? "Masquer\u{A0}: \(field.label)" : "Afficher\u{A0}: \(field.label)")
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 Button(action: copy) {
                     Label("Copier", systemImage: "doc.on.doc").tapTarget()
                 }
+                .accessibilityLabel("Copier\u{A0}: \(field.label)")
             }
             .font(.subheadline.weight(.semibold))
         }

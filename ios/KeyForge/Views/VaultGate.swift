@@ -120,11 +120,11 @@ struct VaultStatusView: View {
         case .none:
             ["Mots de passe, codes de validation et notes, chiffrés sur cet appareil."]
         case .ready, .keyForge1:
-            ["Votre compte iCloud a déjà un coffre KeyForge. Reprenez-le ici : il restera le même sur tous vos appareils."]
+            ["Votre compte iCloud a déjà un coffre KeyForge. Reprenez-le ici\u{A0}: il restera le même sur tous vos appareils."]
         case .keyPending:
             [
-                "Votre compte iCloud a un coffre KeyForge, mais sa clé n'est pas encore arrivée sur cet appareil. Vérifiez que « Mots de passe et trousseau » est activé dans vos réglages iCloud.",
-                "Vous pouvez commencer sans attendre : ce coffre rejoindra l'autre à l'arrivée de la clé.",
+                "Votre compte iCloud a un coffre KeyForge, mais sa clé n'est pas encore arrivée sur cet appareil. Vérifiez que «\u{A0}Mots de passe et trousseau\u{A0}» est activé dans vos réglages iCloud.",
+                "Vous pouvez commencer sans attendre\u{A0}: ce coffre rejoindra l'autre à l'arrivée de la clé.",
             ]
         }
     }
@@ -306,7 +306,7 @@ struct LockedVaultView: View {
             VStack(spacing: 8) {
                 Text("Coffre verrouillé")
                     .font(.title2.weight(.bold))
-                Text("Vos clés sont chiffrées sur cet appareil : sans vous, ce n'est que du charabia.")
+                Text("Vos clés sont chiffrées sur cet appareil\u{A0}: sans vous, ce n'est que du charabia.")
                     .font(.subheadline)
                     .foregroundStyle(Color.textSecondary)
                 if let note {

@@ -163,7 +163,4 @@ struct VaultVersion: Equatable {
 
 extension VaultStore {
     var version: VaultVersion { VaultVersion(revision: revision, isOpen: isOpen) }
-
-    /// Vrai tant que ce qui vient du coffre reste à l'écran : ouvert, ou un instant en arrière-plan.
-    var showsContent: Bool { phase == .open || phase == .suspended }
 }

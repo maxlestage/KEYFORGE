@@ -20,7 +20,7 @@ struct ReceivePane: View {
                 ErrorLine(message: message).forgeCard()
             }
             ForEach(loose) { message in
-                LooseCard(message: message) { loose.removeAll { $0.id == message.id } }
+                LooseCard(message: message, retry: takeWaiting)
             }
             if let problem { ErrorLine(message: problem).forgeCard() }
             if let waiting, !waiting.isEmpty {
@@ -32,11 +32,12 @@ struct ReceivePane: View {
                         folded(summary)
                     }
                 }
-                ForgeNote("Ces messages sont déjà dans votre coffre, parmi les archives : ils y restent si vous quittez cet écran.")
+                ForgeNote("Ces messages sont déjà dans votre coffre, parmi les archives\u{A0}: ils y restent si vous quittez cet écran.")
             }
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.82), value: waiting)
         .task(id: vault.version) { await load() }
+        .task { await takeWaiting() }
     }
 
     private var form: some View {
@@ -44,7 +45,7 @@ struct ReceivePane: View {
             TokenEditor(text: $token, placeholder: "[[BROCOLIS:v4:…]]")
             WorkButton(title: "Coller", symbol: "doc.on.clipboard", isQuiet: true) { token = try Picked.pasted() }
             WorkButton(title: "Ouvrir avec mon identité", symbol: "lock.open.fill", isEnabled: !token.isEmpty) { try await open() }
-            ForgeNote("Un message ne s'ouvre qu'une fois : KeyForge met aussitôt son contenu à l'abri dans le coffre. Vous choisissez ensuite de le ranger ou de le supprimer.")
+            ForgeNote("Un message ne s'ouvre qu'une fois\u{A0}: KeyForge met aussitôt son contenu à l'abri dans le coffre. Vous choisissez ensuite de le ranger ou de le supprimer.")
         }
     }
 
@@ -77,6 +78,21 @@ struct ReceivePane: View {
         withAnimation(.spring) { refused = reception.refused }
         if reception.kept.isEmpty, reception.loose.isEmpty { Haptics.warning() } else { Haptics.success() }
         await load()
+    }
+
+    /// Les messages que le coffre n'a pas encore pris : l'app a été fermée trop tôt, ou la place manquait.
+    private func takeWaiting() async {
+        guard vault.isOpen, let waits = try? await vault.read({ try !$0.waitingMessages().isEmpty }) else { return }
+        // Sans rien à ranger, le coffre n'a pas à changer.
+        guard waits else { return loose = [] }
+        do {
+            let reception = try await vault.change(.entries) { try $0.takeWaitingMessages() }
+            unfolded.formUnion(reception.kept)
+            loose = reception.loose
+            if !reception.kept.isEmpty { Haptics.success() }
+        } catch {
+            if vault.isOpen { problem = error.localizedDescription }
+        }
     }
 
     private func load() async {
@@ -142,7 +158,12 @@ private struct ReceivedCard: View {
         Label(item.title, systemImage: content.origin?.file == nil ? item.payload.kind.symbol : "doc.fill")
             .font(.headline)
             .accessibilityAddTraits(.isHeader)
-        if let sender = content.sender { from(sender, content.origin) }
+        if let sender = content.sender {
+            from(sender, content.origin)
+        } else {
+            // Une entrée trop pleine pour que KeyForge y note son expéditeur : le dire, plutôt que de se taire.
+            RemarkLine.warning("KeyForge n'a pas pu noter qui a envoyé cette entrée. Ne vous fiez pas à son titre\u{A0}: traitez-la comme venant d'un inconnu.")
+        }
         if let file = content.origin?.file {
             fileActions(file)
         } else {
@@ -176,7 +197,7 @@ private struct ReceivedCard: View {
             FactRow(title: "Clé d'échange", value: origin.sender, symbol: "key.horizontal.fill", isCode: true)
             switch sender {
             case .unknown:
-                RemarkLine.warning("N'importe qui a pu écrire ce message. Avant de vous y fier, demandez son paquet de clés à celui que vous croyez reconnaître : KeyForge dira si c'est bien sa clé.")
+                RemarkLine.warning("N'importe qui a pu écrire ce message. Avant de vous y fier, demandez son paquet de clés à celui que vous croyez reconnaître\u{A0}: KeyForge dira si c'est bien sa clé.")
                 Button { sheet = .addSender(origin.sender) } label: {
                     Label("Ajouter l'expéditeur aux contacts", systemImage: "person.badge.plus").wideLabel()
                 }
@@ -209,8 +230,10 @@ private struct ReceivedCard: View {
         .buttonStyle(EmberButtonStyle())
         .disabled(isKeeping)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
-            guard case .success(let url) = result else { return }
-            keep(url)
+            switch result {
+            case .success(let url): keep(url)
+            case .failure(let error): problem = error.localizedDescription
+            }
         }
     }
 
@@ -284,21 +307,19 @@ private struct ReceivedFields: View {
     }
 }
 
-/// Un message ouvert que le coffre a refusé : il ne tient qu'à cet écran.
+/// Un message ouvert que le coffre a refusé : le cœur le garde à part.
 private struct LooseCard: View {
     let message: Reception.Loose
-    let onKept: () -> Void
-    @Environment(VaultStore.self) private var vault
+    /// Essaie de nouveau de ranger tout ce qui attend.
+    let retry: @MainActor () async -> Void
 
     var body: some View {
         ForgeSection(title: message.item.title, symbol: "exclamationmark.triangle.fill") {
             ErrorLine(message: message.problem)
-            RemarkLine.warning("Ce message n'a pas pu entrer dans le coffre, et ne se rouvrira pas. Copiez-le, ou réessayez, avant de quitter cet écran ou de verrouiller KeyForge.")
+            RemarkLine.warning("Ce message n'a pas pu entrer dans le coffre. KeyForge le garde à part trente jours et réessaiera chaque fois que vous ouvrirez cet écran\u{202F}; passé ce délai, il s'efface.")
             ReceivedFields(item: message.item)
             WorkButton(title: "Réessayer", symbol: "arrow.clockwise") {
-                try await vault.save(message.item)
-                Haptics.success()
-                onKept()
+                await retry()
             }
         }
     }
@@ -323,10 +344,9 @@ private struct KeepReceivedView: View {
                     KindPicker(title: "Ce texte est", choices: [(true, "Un mot de passe"), (false, "Une note")], selection: $asPassword)
                 }
                 if vault.vaults.count > 1 {
-                    Picker("Coffre", selection: $home) {
+                    CardPicker(title: "Coffre", selection: $home) {
                         ForEach(vault.vaults) { Text($0.details.name).tag(Optional($0.id)) }
                     }
-                    .tint(.ember)
                 }
                 if case .login(let login) = item.payload, !login.urls.isEmpty {
                     ForgeNote("Rangé, il sera proposé par le remplissage automatique sur \(login.urls.joined(separator: ", ")).")

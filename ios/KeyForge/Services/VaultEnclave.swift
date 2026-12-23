@@ -29,9 +29,9 @@ enum VaultEnclaveError: LocalizedError, Equatable {
         case .format:
             "La clé protégée du coffre est abîmée."
         case .refused:
-            "La Secure Enclave n'a pas libéré la clé du coffre : authentifiez-vous avec Face ID, Touch ID ou le code de l'iPhone (un code doit être défini sur l'appareil)."
+            "La Secure Enclave n'a pas libéré la clé du coffre\u{A0}: authentifiez-vous avec Face ID, Touch ID ou le code de l'iPhone (un code doit être défini sur l'appareil)."
         case .verification:
-            "La Secure Enclave n'a pas rendu la bonne clé : la protection n'a pas été activée."
+            "La Secure Enclave n'a pas rendu la bonne clé\u{A0}: la protection n'a pas été activée."
         }
     }
 }

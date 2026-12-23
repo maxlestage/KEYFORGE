@@ -10,7 +10,10 @@ enum WorkFolder {
     /// Un dossier neuf.
     static func make() throws -> URL {
         let folder = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Illisible appareil verrouillé, sauf pour une app qui l'a déjà ouvert.
+        try FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen]
+        )
         return folder
     }
 

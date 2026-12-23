@@ -45,7 +45,7 @@ vérifiés octet pour octet contre ses vecteurs.
 ## Le site
 
 Une application Paquets : le serveur rend chaque page en HTML fini (SEO, Open Graph, JSON-LD,
-Content-Security-Policy stricte), et les parties interactives sont des îlots Rust compilés en
+Content-Security-Policy stricte quand il le sert lui-même), et les parties interactives sont des îlots Rust compilés en
 WebAssembly. Aucune ligne de JavaScript n'est écrite à la main.
 
 - **Pages** : accueil, sécurité, guide des mots de passe, centre d'aide, nouveautés, kit presse,

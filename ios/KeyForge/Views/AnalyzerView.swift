@@ -26,7 +26,7 @@ struct AnalyzerView: View {
                 gauge.entrance(delay: 0.06)
                 criteria.entrance(delay: 0.12)
                 tips.entrance(delay: 0.18)
-                Label("Analyse 100 % locale : rien n'est enregistré ni envoyé.", systemImage: "wifi.slash")
+                Label("Analyse 100\u{A0}% locale\u{A0}: rien n'est enregistré ni envoyé.", systemImage: "wifi.slash")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .entrance(delay: 0.24)
@@ -48,6 +48,7 @@ struct AnalyzerView: View {
         HStack(spacing: 12) {
             Image(systemName: "key.fill")
                 .foregroundStyle(Theme.ember)
+                .accessibilityHidden(true)
             Group {
                 if visible {
                     TextField("Tapez un mot de passe", text: $password, prompt: .hint("Tapez un mot de passe"))
@@ -125,7 +126,7 @@ struct AnalyzerView: View {
             .padding(.top, 8)
 
             if password.isEmpty {
-                Text("Votre mot de passe tient-il le choc ?")
+                Text("Votre mot de passe tient-il le choc\u{202F}?")
                     .font(.headline)
                     .foregroundStyle(Color.textSecondary)
             } else {
@@ -180,7 +181,7 @@ struct AnalyzerView: View {
                 SectionTitle(title: "Conseils", symbol: "lightbulb.fill")
                 ForEach(review.suggestions, id: \.self) { tip in
                     HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "sparkle").foregroundStyle(Color.gold)
+                        Image(systemName: "sparkle").foregroundStyle(Color.gold).accessibilityHidden(true)
                         Text(tip).font(.subheadline)
                     }
                     .transition(.move(edge: .leading).combined(with: .opacity))

@@ -17,7 +17,7 @@ enum AutoFillExchangeError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .depositExists: "Un autre enregistrement porte déjà ce nom : il n'a pas été remplacé."
+        case .depositExists: "Un autre enregistrement porte déjà ce nom\u{A0}: il n'a pas été remplacé."
         }
     }
 }

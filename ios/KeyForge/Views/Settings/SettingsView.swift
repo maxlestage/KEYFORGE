@@ -86,7 +86,7 @@ private struct SettingsForm: View {
         } header: {
             Text("Préférences").formNote()
         } footer: {
-            Text("« Système » suit le réglage clair ou sombre de l'appareil, et ne vaut que pour lui. Les deux autres choix suivent iCloud.").formNote()
+            Text("«\u{A0}Système\u{A0}» suit le réglage clair ou sombre de l'appareil, et ne vaut que pour lui. Les deux autres choix suivent iCloud.").formNote()
         }
         .listRowBackground(Color.surface)
     }
@@ -104,7 +104,7 @@ private struct VaultSection: View {
         Section {
             if let left = vault.status?.leftBehind, !left.isEmpty {
                 RemarkLine(
-                    "KeyForge 1 a encore, sans l'avoir donné à ce coffre : \(left.label).",
+                    "KeyForge 1 a encore, sans l'avoir donné à ce coffre\u{A0}: \(left.label).",
                     symbol: "clock.arrow.circlepath", color: .gold
                 )
                 Button {
@@ -123,7 +123,7 @@ private struct VaultSection: View {
                     Label("Effacer le coffre illisible mis de côté", systemImage: "archivebox.fill")
                         .foregroundStyle(Color.danger)
                 }
-                .confirmationDialog("Effacer le coffre mis de côté ?", isPresented: $isConfirmingAside, titleVisibility: .visible) {
+                .confirmationDialog("Effacer le coffre mis de côté\u{202F}?", isPresented: $isConfirmingAside, titleVisibility: .visible) {
                     Button("Effacer", role: .destructive) {
                         erase("Coffre mis de côté effacé") { try await vault.eraseAside() }
                     }
@@ -135,7 +135,7 @@ private struct VaultSection: View {
                 Label("Effacer le coffre", systemImage: "trash.fill")
                     .foregroundStyle(Color.danger)
             }
-            .confirmationDialog("Effacer tout le coffre ?", isPresented: $isConfirmingErase, titleVisibility: .visible) {
+            .confirmationDialog("Effacer tout le coffre\u{202F}?", isPresented: $isConfirmingErase, titleVisibility: .visible) {
                 Button("Effacer de cet appareil", role: .destructive) {
                     erase("Coffre effacé") { try await vault.eraseEverything(includingCloud: false) }
                 }
@@ -152,7 +152,7 @@ private struct VaultSection: View {
         } header: {
             Text("Coffre").formNote()
         } footer: {
-            Text("Les clés de ce coffre ne quittent pas l'appareil, ni par iCloud, ni par une sauvegarde d'iOS. Supprimer KeyForge supprime le coffre : gardez une sauvegarde chiffrée.").formNote()
+            Text("Les clés de ce coffre ne quittent pas l'appareil, ni par iCloud, ni par une sauvegarde d'iOS. Supprimer KeyForge supprime le coffre\u{A0}: gardez une sauvegarde chiffrée.").formNote()
         }
         .listRowBackground(Color.surface)
     }

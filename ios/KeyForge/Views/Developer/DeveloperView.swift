@@ -20,7 +20,7 @@ private struct DeveloperHome: View {
                 ContentUnavailableView {
                     Label("Aucun projet", systemImage: "curlybraces")
                 } description: {
-                    Text("Un projet range ses variables par environnement : développement, test, production. Elles restent chiffrées dans votre coffre, et s'importent d'un fichier .env.").formNote()
+                    Text("Un projet range ses variables par environnement\u{A0}: développement, test, production. Elles restent chiffrées dans votre coffre, et s'importent d'un fichier .env.").formNote()
                 } actions: {
                     Button { isCreating = true } label: { Label("Créer un projet", systemImage: "plus") }
                         .buttonStyle(EmberButtonStyle(compact: true))
@@ -90,9 +90,9 @@ private struct DueSecretsCard: View {
                 .buttonStyle(.plain)
             }
             if overview.due.count > shown.count {
-                Button("Tout voir (\(overview.due.count))") { withAnimation(.snappy) { showsAll = true } }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+                Button { withAnimation(.snappy) { showsAll = true } } label: {
+                    Text("Tout voir (\(overview.due.count))").linkLabel()
+                }
             }
         }
         .forgeCard()
@@ -173,7 +173,7 @@ struct ProjectEditView: View {
                 TextField("Description", text: $details, prompt: .hint("Description"), axis: .vertical).lineLimit(1...4)
             } footer: {
                 if project == nil {
-                    Text("Trois environnements sont créés : développement, test et production. Vous pourrez les changer.").formNote()
+                    Text("Trois environnements sont créés\u{A0}: développement, test et production. Vous pourrez les changer.").formNote()
                 }
             }
         }
@@ -219,7 +219,7 @@ struct FormSheet<Content: View>: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
+                    Button("Annuler") { dismiss() }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(action) { run() }.bold().disabled(isSaving || !canSave)
@@ -227,6 +227,7 @@ struct FormSheet<Content: View>: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
         .interactiveDismissDisabled(hasChanged || isSaving)
     }
 

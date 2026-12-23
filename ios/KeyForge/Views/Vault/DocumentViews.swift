@@ -18,6 +18,7 @@ struct DocumentCard: View {
     @State private var preview: URL?
     @State private var export: ExportedCopy?
     @State private var isReplacing = false
+    @State private var presence = ScreenPresence()
 
     private var isTrashed: Bool { item.trashedAt != nil }
 
@@ -45,7 +46,7 @@ struct DocumentCard: View {
             }
             .accessibilityElement(children: .combine)
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.failure)
+                ErrorLine(message: problem)
             }
             if let working {
                 HStack(spacing: 10) {
@@ -78,6 +79,7 @@ struct DocumentCard: View {
         .task(id: item) { await load() }
         .previewsWorkingCopy($preview)
         .exportsWorkingCopy($export)
+        .tracksPresence(presence)
         .fileImporter(isPresented: $isReplacing, allowedContentTypes: [.data]) { result in replace(result) }
     }
 
@@ -110,7 +112,7 @@ struct DocumentCard: View {
         let id = item.id
         Task {
             guard await vault.authorizePreview(settings.policy) else { return }
-            run("Ouverture…") { preview = try await vault.read { try $0.exportDocument(id: id) } }
+            run("Ouverture…") { preview = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id) } }
         }
     }
 
@@ -118,7 +120,9 @@ struct DocumentCard: View {
         let id = item.id
         Task {
             guard await vault.authorize(.export, reason: "Exportez ce document") else { return }
-            run("Préparation…") { export = ExportedCopy(url: try await vault.read { try $0.exportDocument(id: id) }) }
+            run("Préparation…") {
+                export = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id) }.map(ExportedCopy.init)
+            }
         }
     }
 
@@ -168,6 +172,8 @@ enum DocumentSymbol {
 struct ExportedCopy: Identifiable {
     let id = UUID()
     let url: URL
+
+    init(_ url: URL) { self.url = url }
 }
 
 extension VaultStore {
@@ -228,6 +234,25 @@ private struct CopyExport: ViewModifier {
     }
 }
 
+/// Partage un fichier en clair autant de fois qu'il le faut. `ShareLink` proposerait aussi de le copier :
+/// son contenu resterait dans le presse-papiers, sans délai, sur tous les appareils.
+struct ShareFileButton: View {
+    let file: URL
+    @State private var isSharing = false
+
+    var body: some View {
+        Button { isSharing = true } label: {
+            Label("Enregistrer ou partager", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(EmberButtonStyle())
+        .sheet(isPresented: $isSharing) {
+            ShareSheet(file: file) { isSharing = false }
+                .presentationDetents([.medium, .large])
+                .ignoresSafeArea()
+        }
+    }
+}
+
 /// La feuille de partage d'iOS, qui dit quand elle a fini : la copie en clair s'efface alors.
 private struct ShareSheet: UIViewControllerRepresentable {
     let file: URL
@@ -235,7 +260,7 @@ private struct ShareSheet: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        // Le presse-papiers garderait l'adresse d'un fichier déjà effacé.
+        // Le presse-papiers garderait un contenu en clair, ou l'adresse d'un fichier déjà effacé.
         sheet.excludedActivityTypes = [.copyToPasteboard]
         sheet.completionWithItemsHandler = { _, _, _, _ in onDone() }
         return sheet
@@ -290,11 +315,11 @@ struct AddDocumentsView: View {
                         }
                     }
                 } footer: {
-                    Text("KeyForge en garde une copie chiffrée. L'original reste où il est : effacez-le si vous ne voulez plus qu'il soit lisible. Un document ne se synchronise pas : seule une sauvegarde l'emporte ailleurs.").formNote()
+                    Text("KeyForge en garde une copie chiffrée. L'original reste où il est\u{A0}: effacez-le si vous ne voulez plus qu'il soit lisible. Un document ne se synchronise pas\u{A0}: seule une sauvegarde l'emporte ailleurs.").formNote()
                 }
                 .disabled(isWorking)
                 if let problem {
-                    Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.failure) }
+                    Section { ErrorLine(message: problem) }
                 }
                 if !entries.isEmpty {
                     Section {
@@ -317,6 +342,8 @@ struct AddDocumentsView: View {
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(isWorking)
         .onAppear { home = home ?? vault.vaults.first?.id }
+        // Ouverte depuis l'accueil, cette feuille n'est pas dans le coffre : elle se ferme avec lui.
+        .onChange(of: vault.showsContent) { _, isShown in if !isShown { dismiss() } }
         .fileImporter(isPresented: $isPickingFiles, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): add(urls.map { url in (url.lastPathComponent, { PickedFile(url: url) }) })

@@ -41,7 +41,7 @@ struct ContactDetailView: View {
             switch contact.status {
             case .unverified:
                 VStack(spacing: 14) {
-                    RemarkLine.warning("Rien ne prouve encore que ce paquet vient de \(contact.name) : il a pu être remplacé en chemin. Comparez vos empreintes de vive voix, une fois.")
+                    RemarkLine.warning("Rien ne prouve encore que ce paquet vient de \(contact.name)\u{A0}: il a pu être remplacé en chemin. Comparez vos empreintes de vive voix, une fois.")
                     Button { sheet = .compare } label: {
                         Label("Comparer l'empreinte", systemImage: "person.2.fill").frame(maxWidth: .infinity)
                     }
@@ -49,7 +49,7 @@ struct ContactDetailView: View {
                 }
                 .forgeCard()
             case .revoked:
-                RemarkLine.warning("Contact révoqué : plus rien ne lui est envoyé, et ses messages sont refusés.", symbol: "nosign").forgeCard()
+                RemarkLine.warning("Contact révoqué\u{A0}: plus rien ne lui est envoyé, et ses messages sont refusés.", symbol: "nosign").forgeCard()
             case .verified:
                 EmptyView()
             }
@@ -69,17 +69,17 @@ struct ContactDetailView: View {
             case .rename: RenameContactView(contact: contact)
             }
         }
-        .confirmationDialog("Révoquer \(contact.name) ?", isPresented: $isConfirmingRevocation, titleVisibility: .visible) {
+        .confirmationDialog("Révoquer \(contact.name)\u{202F}?", isPresented: $isConfirmingRevocation, titleVisibility: .visible) {
             Button("Révoquer", role: .destructive) {
                 perform("Contact révoqué", symbol: "nosign") { try $0.revokeContact(id: contact.id) }
             }
         } message: {
             Text("Plus rien ne lui sera envoyé et ses messages seront refusés. Le réintégrer demandera de comparer de nouveau son empreinte.")
         }
-        .confirmationDialog("Supprimer \(contact.name) ?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
+        .confirmationDialog("Supprimer \(contact.name)\u{202F}?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
             Button("Supprimer le contact et ses conversations", role: .destructive) { delete(contact) }
         } message: {
-            Text("Pour ne plus rien recevoir de cette personne, révoquez-la plutôt : supprimée, elle redevient un expéditeur inconnu.")
+            Text("Pour ne plus rien recevoir de cette personne, révoquez-la plutôt\u{A0}: supprimée, elle redevient un expéditeur inconnu.")
         }
     }
 
@@ -244,8 +244,8 @@ struct BundleScanner: View {
 
     var body: some View {
         QRScannerSheet(
-            hint: "Sur l'autre appareil : KeyForge, Partage, Mon paquet de clés, puis un appui sur le QR code pour l'agrandir. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge.",
-            unavailable: "Cet appareil ne peut pas scanner de QR code : collez le paquet de clés.", onCode: onCode
+            hint: "Sur l'autre appareil\u{A0}: KeyForge, Partage, Mon paquet de clés, puis un appui sur le QR code pour l'agrandir. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge.",
+            unavailable: "Cet appareil ne peut pas scanner de QR code\u{A0}: collez le paquet de clés.", onCode: onCode
         )
     }
 }
@@ -279,7 +279,7 @@ struct AddContactView: View {
                 if let known {
                     RemarkLine.warning("Ce paquet est déjà celui de \(known.name)\(known.status == .revoked ? ", que vous avez révoqué" : "").", symbol: "person.crop.circle.badge.checkmark")
                 } else if info?.identity != nil {
-                    RemarkLine.warning("C'est votre propre paquet : ce contact, ce sera vous.", symbol: "person.fill")
+                    RemarkLine.warning("C'est votre propre paquet\u{A0}: ce contact, ce sera vous.", symbol: "person.fill")
                 }
             }
             if info != nil {
@@ -342,20 +342,20 @@ struct UpdateBundleView: View {
     var body: some View {
         ForgeSheet(title: "Nouveau paquet") {
             ForgeSection(title: "Le paquet de \(contact.name)", symbol: "shippingbox.fill") {
-                ForgeNote("Celui que vous avez date du \(contact.bundleAt.formatted(date: .long, time: .omitted)). Un paquet se renouvelle chaque semaine ; trop ancien, il peut ne plus servir.")
+                ForgeNote("Celui que vous avez date du \(contact.bundleAt.formatted(date: .long, time: .omitted)). Un paquet se renouvelle chaque semaine\u{202F}; trop ancien, il peut ne plus servir.")
                 BundleEntry(text: $text, info: $info)
             }
             if info != nil {
                 if isSameIdentity {
                     ForgeSection(title: "Même identité", symbol: "checkmark.seal.fill") {
-                        ForgeNote("L'empreinte n'a pas changé : votre vérification est gardée.")
+                        ForgeNote("L'empreinte n'a pas changé\u{A0}: votre vérification est gardée.")
                         WorkButton(title: "Remplacer le paquet", symbol: "shippingbox.fill") { try await update(.refuse) }
                     }
                 } else if let info {
                     ForgeSection(title: "Ce n'est plus la même identité", symbol: "exclamationmark.triangle.fill") {
                         FactRow(title: "Avant", value: contact.fingerprint, symbol: "touchid", isCode: true)
                         FactRow(title: "Maintenant", value: info.fingerprint, symbol: "touchid", isCode: true)
-                        RemarkLine.warning("\(contact.name) a pu changer d'appareil. Quelqu'un a pu aussi se faire passer pour lui : demandez-lui de vive voix avant d'accepter.")
+                        RemarkLine.warning("\(contact.name) a pu changer d'appareil. Quelqu'un a pu aussi se faire passer pour lui\u{A0}: demandez-lui de vive voix avant d'accepter.")
                         Button(role: .destructive) { isConfirming = true } label: {
                             Label("Accepter la nouvelle identité", systemImage: "person.badge.key.fill").wideLabel()
                         }
@@ -365,7 +365,7 @@ struct UpdateBundleView: View {
                 }
             }
         }
-        .confirmationDialog("Accepter une autre identité ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .confirmationDialog("Accepter une autre identité\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Accepter", role: .destructive) {
                 Task {
                     do { try await update(.accept) } catch { toasts.show(error) }
@@ -432,7 +432,7 @@ struct CompareFingerprintView: View {
 
     var body: some View {
         ForgeSheet(title: "Comparer l'empreinte") {
-            ForgeNote("Appelez \(contact.name), ou retrouvez-vous. N'utilisez pas le canal par lequel le paquet est arrivé : qui l'aurait remplacé remplacerait aussi l'empreinte.")
+            ForgeNote("Appelez \(contact.name), ou retrouvez-vous. N'utilisez pas le canal par lequel le paquet est arrivé\u{A0}: qui l'aurait remplacé remplacerait aussi l'empreinte.")
             ForgeSection(title: "Côte à côte", symbol: "touchid") {
                 sideBySide(comparison)
                 WellField(title: "Ce que \(contact.name) vous lit", text: $read, capitalization: .characters)
@@ -443,15 +443,15 @@ struct CompareFingerprintView: View {
                 .tint(.ember)
                 if let problem { ErrorLine(message: problem) }
                 if comparison.isDifferent {
-                    RemarkLine.warning("Les empreintes ne correspondent pas. Si vous avez bien lu, n'envoyez rien à ce contact : demandez-lui un nouveau paquet, en main propre.")
-                    ForgeNote("Une faute de frappe ? Corrigez-la : seule une empreinte identique se confirme.")
+                    RemarkLine.warning("Les empreintes ne correspondent pas. Si vous avez bien lu, n'envoyez rien à ce contact\u{A0}: demandez-lui un nouveau paquet, en main propre.")
+                    ForgeNote("Une faute de frappe\u{202F}? Corrigez-la\u{A0}: seule une empreinte identique se confirme.")
                 }
                 WorkButton(
                     title: "C'est la même", symbol: "checkmark.seal.fill", isEnabled: comparison.isSame
                 ) { try await verify(comparison.read) }
             }
             if !comparison.isDifferent, !comparison.isSame {
-                ForgeSection(title: "Déjà comparées à l'œil ?", symbol: "eye.fill") {
+                ForgeSection(title: "Déjà comparées à l'œil\u{202F}?", symbol: "eye.fill") {
                     ForgeNote("Si \(contact.name) a lu les quatre groupes, et qu'ils sont tous là, à l'identique, inutile de les taper.")
                     Button {
                         Task {
@@ -467,7 +467,7 @@ struct CompareFingerprintView: View {
             if let mine {
                 ForgeSection(title: "La vôtre, à lui lire", symbol: "person.wave.2.fill") {
                     FactRow(title: "Empreinte", value: mine, symbol: "touchid", isCode: true)
-                    ForgeNote("\(contact.name) la compare de son côté : c'est ce qui prouve que vos messages viennent de vous.")
+                    ForgeNote("\(contact.name) la compare de son côté\u{A0}: c'est ce qui prouve que vos messages viennent de vous.")
                 }
             }
         }
@@ -496,7 +496,7 @@ struct CompareFingerprintView: View {
                     group(block.read, block.verdict == .different ? .danger : .textPrimary)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Groupe \(block.id + 1) : \(Text(block.expected).speechSpellsOutCharacters())"))
+                .accessibilityLabel(Text("Groupe \(block.id + 1)\u{A0}: \(Text(block.expected).speechSpellsOutCharacters())"))
                 .accessibilityValue(block.verdict.label)
             }
         }

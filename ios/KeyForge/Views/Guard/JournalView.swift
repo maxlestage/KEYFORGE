@@ -70,7 +70,7 @@ private struct JournalList: View {
                     .disabled(page == nil)
             }
         }
-        .confirmationDialog("Effacer le journal ?", isPresented: $isConfirming, titleVisibility: .visible) {
+        .confirmationDialog("Effacer le journal\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Effacer tout le journal", role: .destructive, action: clear)
         } message: {
             Text("Toutes ses lignes disparaissent, filtrées ou non, sans retour possible. Une seule restera, qui dit qu'il a été effacé. Vos entrées ne changent pas.")
@@ -97,7 +97,7 @@ private struct JournalList: View {
                 Label("Importance", systemImage: "exclamationmark.triangle.fill")
             }
         } footer: {
-            Text("Le journal reste dans ce coffre, sur cet appareil : ni synchronisé, ni sauvegardé. Il garde un an, et 2 000 lignes au plus. Il ne contient aucun secret.").formNote()
+            Text("Le journal reste dans ce coffre, sur cet appareil\u{A0}: ni synchronisé, ni sauvegardé. Il garde un an, et 2\u{A0}000 lignes au plus. Il ne contient aucun secret.").formNote()
         }
         .listRowBackground(Color.surface)
     }
@@ -160,7 +160,7 @@ private struct JournalList: View {
                 let count = try await vault.change(.none) { try $0.clearJournal() }
                 Haptics.warning()
                 choice = JournalChoice()
-                toasts.show("Journal effacé : \(counted(Int(clamping: count), "ligne", "lignes"))", symbol: "trash.fill")
+                toasts.show("Journal effacé\u{A0}: \(counted(Int(clamping: count), "ligne", "lignes"))", symbol: "trash.fill")
             } catch {
                 toasts.show(error)
             }
