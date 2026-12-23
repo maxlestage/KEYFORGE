@@ -3,9 +3,9 @@
 //! Le système (iOS) parle au site et calcule `clientDataHash` ; cette crate fabrique la paire
 //! de clés, les données d'authentificateur et les signatures.
 //!
-//! **Sauvegarde.** KeyForge ne synchronise rien, mais une sauvegarde `.keyforge` contient les
-//! passkeys et se restaure sur un autre appareil ; WebAuthn compte l'export et l'import
-//! manuels comme une sauvegarde. Le drapeau BE (« peut être sauvegardée ») est donc toujours
+//! **Sauvegarde.** Une sauvegarde `.keyforge` contient les passkeys et se restaure sur un autre
+//! appareil, et la synchronisation, si elle est active, les y porte ; WebAuthn compte l'export et
+//! l'import manuels comme une sauvegarde. Le drapeau BE (« peut être sauvegardée ») est donc toujours
 //! à 1 : annoncer une clé liée à cet appareil serait faux, et un site s'en servirait pour lui
 //! accorder plus de confiance. Il n'est pas réglable : un site refuse qu'il change entre la
 //! création et une connexion.

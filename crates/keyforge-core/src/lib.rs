@@ -8,6 +8,7 @@
 //! | `session` | créer, ouvrir, fermer, renouveler les clés, vérifier |
 //! | `change` | la transaction qui porte aussi le journal |
 //! | `vaults`, `items`, `codes` | coffres, entrées, codes de validation et de secours |
+//! | `sync`, `preferences` | la fusion avec le trousseau iCloud, et les réglages partagés |
 //! | les autres | un module de KeyForge chacun |
 //!
 //! Trois règles valent partout. **Les listes rendent des résumés sans secret** ; un secret ne
@@ -25,12 +26,14 @@ mod error;
 mod identities;
 mod items;
 mod migration;
+mod preferences;
 mod privacy;
 mod projects;
 mod session;
 mod sharing;
 mod site;
 mod summary;
+mod sync;
 #[cfg(test)]
 mod testing;
 #[cfg(test)]
@@ -51,9 +54,13 @@ pub use codes::ValidationCode;
 pub use dashboard::{Deadline, ItemCount, Overview};
 pub use documents::{DamagedFile, DocumentDetails, NewDocument};
 pub use error::{CoreError, ErrorCode, Result};
-pub use identities::{IdentitySummary, NewIdentityKind, VerifiedSignature, signing_key_fingerprint};
+pub use identities::{
+    IdentitySummary, NewIdentityKind, VerifiedSignature, read_certificate, read_ssh_key,
+    signing_key_fingerprint,
+};
 pub use items::{ItemQuery, ItemSort};
 pub use migration::{MigrationReport, V1Sources};
+pub use preferences::Preference;
 pub use privacy::{read_policy, write_policy};
 pub use projects::{
     DotenvChanges, DotenvFile, Environment, EnvironmentSummary, ProjectSummary, SecretSummary, read_dotenv,
@@ -61,6 +68,7 @@ pub use projects::{
 pub use session::{Session, SessionKeys, SessionReport};
 pub use sharing::{BundleInfo, ContactSummary, ReceivedMessage, SentFile, SentMessage, ShareSessionSummary};
 pub use summary::{ItemSummary, RevisionSummary};
+pub use sync::SyncReport;
 pub use transfer::{
     ImportLine, ImportOptions, ImportOutcome, ImportPreview, ImportStatus, PendingImport, PlaintextExport,
     PlaintextFormat, read_csv_columns,
@@ -82,4 +90,5 @@ pub use keyforge_identity::x509::{AlternativeName, CertificateInfo, KeyAlgorithm
 pub use keyforge_privacy::{Action, Level, LockReason, Policy, SessionTimes, Setting, SettingInfo};
 pub use keyforge_recovery as recovery;
 pub use keyforge_share::{Body, Delivery, IdentityChange, Sender, SharedFile, SharedItem, Trust};
+pub use keyforge_sync::{Element as SyncElement, Ignored as SyncIgnored, Reason as SyncReason, SyncKey};
 pub use keyforge_vault::{HISTORY_MAX, ItemFilter, ItemState, KeyDates, Saved, TRASH_DAYS, VerifyReport};

@@ -161,6 +161,29 @@ fn chaque_ouverture_refusee_a_sa_raison_et_n_efface_rien() {
     assert!(blob.exists());
 }
 
+/// Une copie en clair laissée par une app tuée n'attend pas que le coffre s'ouvre. Mais une base déjà
+/// ouverte est celle d'une autre session, dont les copies servent encore.
+#[test]
+fn un_refus_efface_les_copies_en_clair() {
+    let mut test = session();
+    let (document, _) = add_document(&mut test, b"contenu");
+    let copy = test.session.export_document(document, NOW).unwrap();
+    let refused = Session::open(test.dir.path(), &test.keys, None, NOW);
+    assert_eq!(code(refused), ErrorCode::AlreadyOpen);
+    assert!(copy.exists());
+
+    let (dir, keys, generation) = test.close();
+    for (keys, expected) in [(&SessionKeys::generate(), ErrorCode::WrongKey), (&keys, ErrorCode::Rollback)] {
+        fs::create_dir(copy.parent().unwrap()).unwrap();
+        fs::write(&copy, b"contenu").unwrap();
+        let refused = Session::open(dir.path(), keys, Some(generation + 1), NOW);
+        assert_eq!(code(refused), expected);
+        assert!(!copy.exists(), "{expected:?}");
+    }
+    let session = Session::open(dir.path(), &keys, Some(generation), NOW).unwrap();
+    assert!(session.damaged_documents().unwrap().is_empty());
+}
+
 #[test]
 fn creation_interrompue() {
     let dir = tempfile::tempdir().unwrap();

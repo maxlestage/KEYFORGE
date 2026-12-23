@@ -1,5 +1,8 @@
 use crate::testing::*;
-use crate::{ErrorCode, NewIdentityKind, Session, SshAlgorithm, signing_key_fingerprint};
+use crate::{
+    ErrorCode, NewIdentityKind, Session, SshAlgorithm, read_certificate, read_ssh_key,
+    signing_key_fingerprint,
+};
 use keyforge_domain::{
     EventKind, Id, Identity, IdentityRef, IdentityStatus, IdentityType, Item, KeyMaterial, Millis, Payload,
     PublicKeyAlgorithm, SecretBytes, SecretString,
@@ -80,6 +83,39 @@ fn importer_une_cle_ssh() {
         code(test.session.export_identity_private_key(id, Some(&empty), NOW)),
         ErrorCode::WeakPassphrase
     );
+}
+
+/// Une entrée du coffre, pas une identité : l'éditeur n'a que ce que l'utilisateur a collé.
+#[test]
+fn remplir_une_entree_cle_ssh() {
+    let locked: SecretString = LOCKED_KEY.into();
+    let key = read_ssh_key(&locked, None).unwrap();
+    assert_eq!((key.algorithm.as_str(), &key.private_key), ("ssh-ed25519", &locked));
+    assert!(key.public_key.starts_with("ssh-ed25519 ") && key.fingerprint.starts_with("SHA256:"));
+    assert!(key.passphrase.is_empty());
+    assert_eq!(code(read_ssh_key(&locked, Some(&"fausse".into()))), ErrorCode::WrongPassphrase);
+    let phrase = SecretString::from("phrase de test");
+    assert_eq!(read_ssh_key(&locked, Some(&phrase)).unwrap().passphrase, phrase);
+    // KeyForge n'ouvre pas une clé RSA, mais la range et la décrit.
+    assert_eq!(read_ssh_key(&RSA_KEY.into(), None).unwrap().algorithm, "ssh-rsa");
+    assert_eq!(code(read_ssh_key(&"pas une clé".into(), None)), ErrorCode::Damaged);
+}
+
+#[test]
+fn remplir_une_entree_certificat() {
+    let read = read_certificate(CERTIFICATE, Some(&CERTIFICATE_KEY.into())).unwrap();
+    assert!(!read.subject.is_empty() && !read.issuer.is_empty() && read.fingerprint.len() == 64);
+    assert_eq!(code(read_certificate(CERTIFICATE, Some(&OTHER_KEY.into()))), ErrorCode::Invalid);
+    assert!(read_certificate(CERTIFICATE, Some(&" ".into())).unwrap().private_key.is_empty());
+    assert_eq!(code(read_certificate(b"rien", None)), ErrorCode::Damaged);
+    // L'échéance vient du certificat : sans elle, une entrée expirée ne serait jamais signalée.
+    let mut test = session();
+    let vault = test.session.vaults().unwrap()[0].id;
+    let item = Item::new(vault, "Site", Payload::Certificate(read.clone()), NOW);
+    let id = item.id;
+    test.session.save_item(item, NOW).unwrap();
+    assert_eq!(test.session.summary(id).unwrap().expires_at, read.not_after);
+    assert!(read.not_after.is_some());
 }
 
 #[test]

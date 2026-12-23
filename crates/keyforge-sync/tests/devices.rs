@@ -42,6 +42,8 @@ enum Action {
     Replay(Pick),
     Trash(Pick),
     Restore(Pick),
+    /// Une sauvegarde ramène une entrée disparue d'ici.
+    Recover(Pick),
     /// La corbeille se vide seule.
     Expire,
     /// Le trousseau perd tout : compte changé, puis revenu.
@@ -76,6 +78,7 @@ fn action(longest_jump: i64, rollback: bool) -> impl Strategy<Value = Action> {
         1 => any::<Pick>().prop_map(Replay),
         2 => any::<Pick>().prop_map(Trash),
         1 => any::<Pick>().prop_map(Restore),
+        1 => any::<Pick>().prop_map(Recover),
         1 => Just(Expire),
         1 => prop_oneof![Just(Wipe), Just(NewKey)],
         2 => any::<Pick>().prop_map(OldEdit),
@@ -249,6 +252,17 @@ impl World {
                     self.last_edit.entry(id).and_modify(|last| *last = now.0.max(*last));
                 }
             }
+            Action::Recover(copy) => {
+                let copy = copy.get(&self.copies[d]);
+                let lost = copy.items.values().find(|item| item_travels(item) && !items.contains(&item.id));
+                if let Some(item) = lost.filter(|item| vaults.contains(&item.vault)).cloned() {
+                    device.state.restored([item.id], now);
+                    let deleted = self.last_deletion.get(&item.id).copied().unwrap_or_default();
+                    let last = self.last_edit.entry(item.id).or_default();
+                    *last = now.0.max(deleted).max(*last);
+                    device.add(item);
+                }
+            }
             Action::Expire => {
                 for id in items {
                     if device.items[&id].trashed_at.is_none() {
@@ -283,8 +297,15 @@ impl World {
                 let ids: Vec<Id> = old.keys().copied().collect();
                 if let Some(id) = pick(item, &ids) {
                     old.remove(&id);
-                    gone.insert(id, Millis(T0 + self.tick * 1000));
-                    self.deleted.insert(id);
+                    let at = T0 + self.tick * 1000;
+                    gone.insert(id, Millis(at));
+                    // Une mise à la corbeille : plus récente qu'un effacement que l'appareil ignore,
+                    // elle l'emporte sur lui.
+                    self.last_edit.entry(id).and_modify(|last| *last = at.max(*last));
+                    // À la corbeille là où elle est arrivée ; nulle part ailleurs si personne ne l'a.
+                    if !self.devices.iter().any(|device| device.items.contains_key(&id)) {
+                        self.deleted.insert(id);
+                    }
                 }
             }
             Action::Rollback(copy) => {

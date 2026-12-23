@@ -6,6 +6,7 @@
 //! les prendre.
 
 use crate::change::Change;
+use crate::preferences::adopt_v1_preferences;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_domain::{EventKind, Millis, Settings};
 use keyforge_privacy::Policy;
@@ -70,14 +71,15 @@ impl Change<'_, '_> {
             return Ok(false);
         }
         values.insert(PRIVACY.to_owned(), encoded(&v1_policy(old))?);
+        adopt_v1_preferences(&mut values, old);
         self.put_settings(values)?;
         Ok(true)
     }
 }
 
 /// La politique équivalente aux réglages de KeyForge 1. Seul le presse-papiers en relève : le
-/// verrouillage biométrique décide comment l'app range ses clés, les vibrations et les options du
-/// générateur restent ses préférences.
+/// verrouillage biométrique décide comment l'app range ses clés ; les vibrations et les options du
+/// générateur sont des [`crate::Preference`].
 fn v1_policy(old: &Map<String, Value>) -> Policy {
     let longest = Policy { clipboard_clear: u32::MAX, ..Policy::default() }.bounded();
     match old.get(V1_CLIPBOARD).and_then(Value::as_u64) {
@@ -98,6 +100,29 @@ pub(crate) fn checked_settings(mut values: Map<String, Value>) -> Result<Map<Str
     values.remove(PRIVACY);
     if let Some(policy) = policy {
         values.insert(PRIVACY.to_owned(), encoded(&policy)?);
+    }
+    Ok(values)
+}
+
+/// Le délai du presse-papiers, s'il n'est pas celui par défaut.
+pub(crate) fn clipboard_clear(values: &Map<String, Value>) -> Option<u32> {
+    let seconds = stored(values)?.clipboard_clear;
+    (seconds != Policy::default().clipboard_clear).then_some(seconds)
+}
+
+/// Change le seul délai du presse-papiers, ramené dans ses bornes. `None` : celui par défaut.
+pub(crate) fn with_clipboard_clear(
+    mut values: Map<String, Value>,
+    seconds: Option<u64>,
+) -> Result<Map<String, Value>> {
+    let policy = stored(&values).unwrap_or_default();
+    let wanted = match seconds {
+        Some(seconds) => u32::try_from(seconds).unwrap_or(u32::MAX),
+        None => Policy::default().clipboard_clear,
+    };
+    let clipboard_clear = Policy { clipboard_clear: wanted, ..Policy::default() }.bounded().clipboard_clear;
+    if clipboard_clear != policy.clipboard_clear {
+        values.insert(PRIVACY.to_owned(), encoded(&Policy { clipboard_clear, ..policy })?);
     }
     Ok(values)
 }

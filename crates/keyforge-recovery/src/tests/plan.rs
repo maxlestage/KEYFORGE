@@ -103,9 +103,10 @@ fn fusionner_le_plus_recent_gagne() {
     let plan = read.plan_restore(&existing(&current), Strategy::Merge, later(9));
     assert_eq!(plan.items.replace, [world.backup.items[1].clone()]);
     assert!(plan.items.create.is_empty() && plan.delete.is_empty());
-    assert_eq!(plan.revisions.create.len(), 1);
-    assert_eq!(plan.revisions.create[0].item, current.items[1]);
-    assert_eq!(plan.revisions.create[0].replaced_at, later(9));
+    // Des deux versions, celle qui perd devient une version passée, qu'elle soit d'ici ou d'ailleurs.
+    let past: Vec<_> = plan.revisions.create.iter().map(|r| (&r.item, r.replaced_at)).collect();
+    let theirs = &world.backup.items;
+    assert_eq!(past, [(&current.items[1], later(9)), (&theirs[0], NOW), (&theirs[2], NOW)]);
     let conflicts: Vec<_> = plan.conflicts.iter().map(|c| (c.id, c.reason, c.resolution)).collect();
     assert_eq!(
         conflicts,
@@ -119,6 +120,24 @@ fn fusionner_le_plus_recent_gagne() {
     let after = apply(&plan, &current);
     assert_eq!(after.items.len(), 6);
     assert!(after.items.contains(&extra));
+    // La refaire n'ajoute rien, et un simple changement d'état n'est pas une version.
+    assert!(read.plan_restore(&existing(&after), Strategy::Merge, later(10)).is_empty());
+    let mut starred = world.backup.clone();
+    (starred.items[0].favorite, starred.items[0].updated_at) = (!starred.items[0].favorite, later(5));
+    assert!(read.plan_restore(&existing(&starred), Strategy::Merge, later(9)).is_empty());
+}
+
+/// Favori ou corbeille ne font pas une version : elle chasserait un ancien mot de passe.
+#[test]
+fn un_changement_d_etat_n_use_pas_l_historique() {
+    let world = world(10);
+    let read = world.reread(BackupMode::Complete);
+    let mut current = world.backup.clone();
+    (current.items[0].favorite, current.items[0].updated_at) =
+        (!current.items[0].favorite, Millis(NOW.0 - 5));
+    let plan = read.plan_restore(&existing(&current), Strategy::Merge, later(9));
+    assert_eq!(plan.items.replace.len(), 1);
+    assert!(plan.revisions.create.is_empty());
 }
 
 #[test]
@@ -372,14 +391,17 @@ fn fichiers_differents_ou_endommages() {
     plan.rollback_files(&world.files).unwrap();
     assert!(world.files.contains(file.id));
 
-    // Le document du coffre est plus récent et a un autre fichier : l'ancien ne revient pas.
+    // Le document du coffre est plus récent et a un autre fichier : l'ancien va dans l'historique,
+    // avec le sien.
     let mut current = existing(&world.backup);
     let newer = attach(&world.files, file.vault, b"nouvelle version");
     let id = current.records.items[4].id;
     current.records.items[4] = Item { id, updated_at: later(5), ..document(&newer) };
     current.records.files = vec![newer];
     let plan = read.plan_restore(&current, Strategy::Merge, NOW);
-    assert!(plan.files.create.is_empty() && plan.blobs.is_empty());
+    assert!(plan.items.replace.is_empty() && plan.dangling.is_empty());
+    assert_eq!(crate::references::document_file(&plan.revisions.create[0].item), Some(file.id));
+    assert_eq!((plan.files.create[0].id, plan.blobs.len()), (file.id, 1));
 }
 
 #[test]
@@ -413,6 +435,25 @@ fn reglages() {
     assert_eq!(settings(Strategy::Merge), None);
     assert_eq!(settings(Strategy::Copies), None);
     assert_eq!(settings(Strategy::Replace), Some(world.backup.settings.clone()));
+}
+
+/// Restaurer deux fois une sauvegarde piégée, pleine de contacts et d'identités : la borne,
+/// large, ne sert qu'à voir un algorithme devenu quadratique.
+#[test]
+fn beaucoup_d_elements_deja_presents() {
+    const COUNT: usize = 20_000;
+    let numbered = |i: usize| format!("AAAA-{i}");
+    let identities = (0..COUNT).map(|i| Identity { fingerprint: numbered(i), ..identity("a", 1).0 });
+    let contacts = (0..COUNT).map(|i| Contact { fingerprint: numbered(i), ..contact("a", 1) });
+    let (identities, contacts) = (identities.collect(), contacts.collect());
+    let mut world = world(10);
+    world.backup = Backup { vaults: vec![Vault::new("V", NOW)], identities, contacts, ..Backup::default() };
+    let read = world.reread(BackupMode::Complete);
+    let start = std::time::Instant::now();
+    let plan = read.plan_restore(&existing(&world.backup), Strategy::Copies, NOW);
+    assert!(start.elapsed() < std::time::Duration::from_secs(3), "{:?}", start.elapsed());
+    assert_eq!(plan.skipped.len(), 2 * COUNT);
+    assert!(plan.skipped.iter().all(|skipped| skipped.reason == SkipReason::AlreadyPresent));
 }
 
 proptest! {

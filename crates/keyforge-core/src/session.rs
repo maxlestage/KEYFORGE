@@ -153,6 +153,7 @@ impl Session {
             Err(StorageError::AlreadyExists) => Store::open(&path)?,
             other => other?,
         };
+        empty_private_dir(&dir.join(STAGING))?;
         let engine = VaultEngine::create(store, &keys.masters(), now)?;
         Self::start(dir, Source::File(path), keys, engine, now, false)
     }
@@ -161,9 +162,13 @@ impl Session {
     /// fichiers orphelins, et renouvelle les clés de partage échues.
     ///
     /// `expected_generation` est la dernière [`Session::generation`] rangée. En cas d'échec, rien
-    /// n'est effacé ni recréé. Le code dit pourquoi : [`ErrorCode::Missing`],
+    /// n'est effacé ni recréé, sauf les copies de travail en clair d'une app tuée, dès que la base
+    /// n'est pas déjà ouverte. Le code dit pourquoi : [`ErrorCode::Missing`],
     /// [`ErrorCode::NotCreated`], [`ErrorCode::WrongKey`], [`ErrorCode::Corrupted`],
     /// [`ErrorCode::Rollback`], [`ErrorCode::NewerVersion`], [`ErrorCode::AlreadyOpen`].
+    ///
+    /// Un état de synchronisation illisible n'en est pas un : la corbeille échue attend, et seul ce
+    /// qui efface, restaure ou synchronise est ensuite refusé.
     ///
     /// Après un [`Session::rotate_keys`] interrompu, essayer les anciennes clés puis les
     /// nouvelles : l'une des deux séries ouvre, jamais un mélange.
@@ -186,7 +191,8 @@ impl Session {
         now: Millis,
     ) -> Result<Self> {
         let source = Source::File(dir.join(DATABASE));
-        let engine = VaultEngine::open_accepting_older(source.open()?, &keys.masters(), expected_generation)?;
+        let store = open_store(dir, &source)?;
+        let engine = VaultEngine::open_accepting_older(store, &keys.masters(), expected_generation)?;
         Self::start(dir, source, keys, engine, now, true)
     }
 
@@ -197,7 +203,7 @@ impl Session {
         expected_generation: Option<u64>,
         now: Millis,
     ) -> Result<Self> {
-        let engine = VaultEngine::open(source.open()?, &keys.masters(), expected_generation)?;
+        let engine = VaultEngine::open(open_store(dir, &source)?, &keys.masters(), expected_generation)?;
         Self::start(dir, source, keys, engine, now, false)
     }
 
@@ -209,32 +215,44 @@ impl Session {
         now: Millis,
         anomaly: bool,
     ) -> Result<Self> {
-        let staging = dir.join(STAGING);
-        empty_private_dir(&staging)?;
         let mut session = Session {
             source,
-            staging,
+            staging: dir.join(STAGING),
             keys: keys.clone(),
             generation: engine.generation(),
             journal: load_journal(&engine)?,
             engine: Some(engine),
             blobs: BlobStore::new(dir.join(BLOBS))?,
         };
-        let opened = session.change(now, |change| {
-            let purged = change.tx.purge_expired_trash(now)?;
-            change.log_items(EventKind::ItemPurged, &purged)?;
-            change.tend_sharing()?;
-            if anomaly {
-                change.log(EventKind::IntegrityAlert, None, None)?;
+        let opened = match session.tidy(now, anomaly, true) {
+            // La base vient d'être authentifiée : c'est l'état de la synchronisation qui ne se lit
+            // pas. La corbeille attendra, puisque ses traces ne pourraient pas être gardées.
+            Err(error) if matches!(error.code, ErrorCode::Corrupted | ErrorCode::NewerVersion) => {
+                session.tidy(now, anomaly, false)
             }
-            change.log(EventKind::Unlocked, None, None)
-        });
+            opened => opened,
+        };
         // Ne pas pouvoir écrire ne doit pas priver l'utilisateur de ses mots de passe, tant que la
         // base se lit.
         if session.engine.is_some() { unless_unwritable(opened) } else { opened }?;
         // Au mieux : un orphelin restant est illisible, et partira la prochaine fois.
         let _ = session.sweep();
         Ok(session)
+    }
+
+    /// Le changement de l'ouverture : le ménage, et sa ligne de journal.
+    fn tidy(&mut self, now: Millis, anomaly: bool, purge: bool) -> Result<()> {
+        self.change(now, |change| {
+            if purge {
+                let purged = change.purge_expired_trash()?;
+                change.log_items(EventKind::ItemPurged, &purged)?;
+            }
+            change.tend_sharing()?;
+            if anomaly {
+                change.log(EventKind::IntegrityAlert, None, None)?;
+            }
+            change.log(EventKind::Unlocked, None, None)
+        })
     }
 
     /// Ferme la session et rend la dernière génération, à ranger. Le verrouillage est inscrit au
@@ -313,8 +331,8 @@ impl Session {
         self.change(now, |change| change.log(EventKind::UnlockFailed, None, Some(count)))
     }
 
-    /// Fait un changement : une transaction, ses lignes de journal comprises. La seule façon
-    /// d'écrire dans la base.
+    /// Fait un changement : une transaction, avec ses lignes de journal et la trace de ce qu'elle a
+    /// effacé, pour la synchronisation ([`Change::settle`]). La seule façon d'écrire dans la base.
     ///
     /// Si la base tombe en panne en validant, elle est rouverte aussitôt, et le résultat dit ce
     /// que le disque contient vraiment : `Ok` si le changement y est arrivé, l'erreur sinon.
@@ -329,7 +347,7 @@ impl Session {
             let outcome = engine.transaction(|tx| {
                 let mut change = Change::new(tx, journal, now);
                 value = Some(body(&mut change)?);
-                logged = change.logged();
+                logged = change.settle()?;
                 Ok(())
             });
             debug_assert!(logged || engine.generation() == before, "changement sans ligne de journal");
@@ -425,6 +443,17 @@ impl Session {
         &self.staging
     }
 
+    /// Refuse d'écrire un fichier par-dessus la base ouverte : ce serait effacer le coffre.
+    pub(crate) fn check_destination(&self, path: &Path) -> Result<()> {
+        let database = fs::canonicalize(self.staging.with_file_name(DATABASE));
+        match (fs::canonicalize(path), database) {
+            (Ok(path), Ok(database)) if path == database => {
+                Err(CoreError::new(ErrorCode::Refused, "cet emplacement est celui du coffre"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Le journal, du plus ancien au plus récent.
     pub(crate) fn journal(&self) -> &[Event] {
         &self.journal
@@ -452,6 +481,14 @@ impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session").field("generation", &self.generation).finish_non_exhaustive()
     }
+}
+
+/// Ouvre la base et, son verrou pris, efface les copies de travail en clair d'une app tuée : elles
+/// n'attendent pas que les clés soient les bonnes.
+fn open_store(dir: &Path, source: &Source) -> Result<Store> {
+    let store = source.open()?;
+    empty_private_dir(&dir.join(STAGING))?;
+    Ok(store)
 }
 
 /// Vrai si la base est à rouvrir : l'erreur vient du support, ou plus aucune lecture ne passe.

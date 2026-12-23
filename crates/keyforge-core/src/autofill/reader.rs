@@ -5,6 +5,7 @@ use super::{
     Action, AutofillIdentity, Deposit, Entry, Note, Snapshot, VERSION, identities, new_login, open,
     snapshot_context,
 };
+use crate::codes::is_ahead;
 use crate::{CoreError, ErrorCode, Result, ValidationCode, site};
 use keyforge_auth::{Otp, OtpKind};
 use keyforge_crypto::{SymmetricKey, system_random};
@@ -25,6 +26,7 @@ pub struct Autofill {
     /// La date du dernier dépôt.
     last: Millis,
     unreadable: Vec<Id>,
+    synced: bool,
 }
 
 /// Une entrée, telle que l'extension la montre. Sans secret.
@@ -164,8 +166,13 @@ impl Autofill {
     /// illisible n'empêche pas de remplir le reste : voir [`Autofill::unreadable`].
     pub fn open(key: &SymmetricKey, snapshot: &[u8], deposits: &[Deposit]) -> Result<Self> {
         let snapshot: Snapshot = open(key, &snapshot_context(), snapshot)?;
-        let mut reader =
-            Autofill { key: key.clone(), entries: snapshot.entries, last: Millis(0), unreadable: Vec::new() };
+        let mut reader = Autofill {
+            key: key.clone(),
+            entries: snapshot.entries,
+            last: Millis(0),
+            unreadable: Vec::new(),
+            synced: snapshot.synced,
+        };
         let mut pending = BTreeMap::new();
         for deposit in deposits.iter().filter(|deposit| !snapshot.ingested.contains(&deposit.id)) {
             match deposit.open(key) {
@@ -175,7 +182,7 @@ impl Autofill {
         }
         for ((at, _), action) in pending {
             reader.last = at;
-            reader.apply(action);
+            reader.apply(action, at);
         }
         Ok(reader)
     }
@@ -312,7 +319,8 @@ impl Autofill {
     /// Répond à une demande de connexion avec la passkey `credential_id`, prise dans
     /// [`Autofill::passkeys`] avec les mêmes arguments.
     ///
-    /// `flags` : ce qui a eu lieu, et rien de plus ([`Flags`]).
+    /// `flags` : ce qui a eu lieu, et rien de plus ([`Flags`]). Si la synchronisation est active, BS
+    /// est annoncé de lui-même.
     pub fn sign_in(
         &self,
         credential_id: &[u8],
@@ -326,7 +334,7 @@ impl Autofill {
             .filter(|(_, passkey)| allowed.is_empty() || allowed.contains(&passkey.credential_id))
             .find(|(_, passkey)| passkey.credential_id == credential_id)
             .ok_or_else(CoreError::not_found)?;
-        Ok(passkey::assert(passkey, relying_party, client_data_hash, flags)?)
+        Ok(passkey::assert(passkey, relying_party, client_data_hash, self.announced(flags))?)
     }
 
     /// Crée une passkey. [`ErrorCode::AlreadyExists`] si KeyForge en a déjà une que le site
@@ -356,7 +364,7 @@ impl Autofill {
             user_handle: &request.user_handle,
             algorithms: &request.algorithms,
         };
-        let created = passkey::register(&wanted, flags, &mut system_random())?;
+        let created = passkey::register(&wanted, self.announced(flags), &mut system_random())?;
         let same_account = self
             .site_passkeys(site)
             .find(|(_, known)| known.user_handle == created.passkey.user_handle)
@@ -372,6 +380,11 @@ impl Autofill {
         };
         let deposit = self.deposit(Action::Passkey { item, title, near, passkey: created.passkey }, now)?;
         Ok(Pending { deposit, value })
+    }
+
+    /// Une passkey synchronisée est sauvegardée, que l'appelant le sache ou non.
+    fn announced(&self, flags: Flags) -> Flags {
+        Flags { backed_up: flags.backed_up || self.synced, ..flags }
     }
 
     /// L'identifiant du même compte qu'une passkey neuve.
@@ -396,13 +409,14 @@ impl Autofill {
     fn saved(&self, request: &SaveRequest) -> Option<&Entry> {
         let asked = [Host::parse(&request.service)?];
         let name = request.username.trim().to_lowercase();
-        let mut same_site =
+        let same_account = |entry: &&Entry| name.is_empty() || entry.username.trim().to_lowercase() == name;
+        let same_site =
             self.entries.iter().filter(|entry| entry.passkeys.is_empty() && fit(entry, &asked) == Fit::Same);
-        if name.is_empty() {
-            let only = same_site.next()?;
-            return same_site.next().is_none().then_some(only);
-        }
-        same_site.find(|entry| entry.username.trim().to_lowercase() == name)
+        let known: Vec<&Entry> = same_site.filter(same_account).collect();
+        // Des doublons, ou un formulaire sans nom d'utilisateur : ce mot de passe est peut-être déjà là.
+        let exact = known.iter().find(|entry| entry.password == request.password);
+        let first = known.first().filter(|_| !name.is_empty() || known.len() == 1);
+        exact.or(first).copied()
     }
 
     /// L'entrée, si elle peut aller à cette destination.
@@ -419,23 +433,32 @@ impl Autofill {
     /// Scelle une action et la prend en compte ici.
     fn deposit(&mut self, action: Action, now: Millis) -> Result<Deposit> {
         check(&action)?;
-        let at = now.max(Millis(self.last.0.saturating_add(1)));
+        let replaced = match &action {
+            Action::Login { item, .. } => {
+                self.entries.iter().find(|entry| entry.id == *item).and_then(|entry| entry.changed)
+            }
+            _ => None,
+        };
+        let at = now.max(Millis(self.last.0.saturating_add(1))).max(replaced.unwrap_or_default());
         let note = Note { version: VERSION, at, action };
         let deposit = Deposit::seal(&self.key, &note)?;
         self.last = at;
-        self.apply(note.action);
+        self.apply(note.action, at);
         Ok(deposit)
     }
 
     /// Reporte une action sur les entrées, comme le fera le coffre.
-    fn apply(&mut self, action: Action) {
+    fn apply(&mut self, action: Action, at: Millis) {
         match action {
             Action::Login { item, title, site, username, password } => {
                 if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == item) {
-                    entry.password = password;
+                    // Encore changé dans KeyForge depuis : le coffre gardera le plus récent.
+                    if entry.changed.is_none_or(|changed| changed <= at) {
+                        (entry.password, entry.changed) = (password, Some(at));
+                    }
                     return;
                 }
-                self.add(item, title, new_login(site, username, password, None));
+                self.add(item, title, new_login(site, username, password, Some(at)));
             }
             Action::Passkey { item, title, passkey, .. } => {
                 self.entries.retain(|entry| entry.id != item);
@@ -443,7 +466,8 @@ impl Autofill {
             }
             Action::Counter { item, otp } => {
                 if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == item)
-                    && counter(entry.otp.as_ref()) < counter(Some(&otp))
+                    && let (Some(known), Ok(used)) = (entry.code(), Otp::parse(otp.expose()))
+                    && is_ahead(&used, &known)
                 {
                     entry.otp = Some(otp);
                 }
@@ -477,14 +501,6 @@ fn fit(entry: &Entry, asked: &[Host]) -> Fit {
 
 fn hosts(services: &[String]) -> Vec<Host> {
     services.iter().filter_map(|service| Host::parse(service)).collect()
-}
-
-/// Le compteur d'un générateur, s'il en a un.
-fn counter(otp: Option<&SecretString>) -> Option<u64> {
-    match Otp::parse(otp?.expose()).ok()?.kind() {
-        OtpKind::Hotp { counter } => Some(counter),
-        OtpKind::Totp { .. } => None,
-    }
 }
 
 /// Refuse ici, pendant que l'utilisateur est là, ce que le coffre refuserait plus tard.

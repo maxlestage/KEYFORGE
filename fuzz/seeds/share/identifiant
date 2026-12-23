@@ -1,0 +1,9 @@
+3Partagé depuis KeyForge : Banque
+Identifiant : ada
+Mot de passe : Azerty-2026!
+Site : https://banque.example
+Code de validation : otpauth://totp/Banque:ada?secret=JBSWY3DPEHPK3PXP&issuer=Banque&digits=6&period=30
+Notes : Conseiller : Zoé
+Agence : 12
+
+[[KEYFORGE:v1:eyJ0eXBlIjoiaXRlbSIsImRhdGEiOnsidGl0bGUiOiJCYW5xdWUiLCJwYXlsb2FkIjp7InR5cGUiOiJsb2dpbiIsImRhdGEiOnsidXNlcm5hbWUiOiJhZGEiLCJwYXNzd29yZCI6IkF6ZXJ0eS0yMDI2ISIsInVybHMiOlsiaHR0cHM6Ly9iYW5xdWUuZXhhbXBsZSJdLCJvdHAiOiJvdHBhdXRoOi8vdG90cC9CYW5xdWU6YWRhP3NlY3JldD1KQlNXWTNEUEVIUEszUFhQJmlzc3Vlcj1CYW5xdWUmZGlnaXRzPTYmcGVyaW9kPTMwIiwicGFzc3dvcmRfY2hhbmdlZF9hdCI6bnVsbH19LCJub3RlcyI6IkNvbnNlaWxsZXIgOiBab8OpIiwiZmllbGRzIjpbeyJsYWJlbCI6IkFnZW5jZSIsInZhbHVlIjoiMTIiLCJoaWRkZW4iOnRydWV9XX19]]

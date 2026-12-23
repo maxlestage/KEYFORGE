@@ -9,11 +9,11 @@ use crate::change::Change;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_crypto::{hex, system_random};
 use keyforge_domain::{
-    Contact, EventKind, Id, Identity, IdentityStatus, IdentityType, KeyMaterial, Millis, Payload,
-    PublicKeyAlgorithm, SecretString, ShareSession,
+    Certificate, Contact, EventKind, Id, Identity, IdentityStatus, IdentityType, KeyMaterial, Millis,
+    Payload, PublicKeyAlgorithm, SecretString, ShareSession, SshKey,
 };
 use keyforge_identity::signing::{self, DetachedSignature, Signer};
-use keyforge_identity::ssh::{self, SshAlgorithm, SshPrivateKey};
+use keyforge_identity::ssh::{self, SshAlgorithm, SshPrivateKey, SshPublicKey};
 use keyforge_identity::x509::{self, CertificateInfo};
 use keyforge_identity::{IdentityError, brocolis, export, lifecycle};
 use keyforge_vault::{ItemFilter, fold};
@@ -85,6 +85,35 @@ pub struct VerifiedSignature {
 /// à comparer à [`VerifiedSignature::fingerprint`].
 pub fn signing_key_fingerprint(public_key: &str) -> Result<String> {
     Ok(signing::parse_public_key(public_key)?.fingerprint)
+}
+
+/// Le contenu d'une entrée, à partir d'un certificat ou d'une chaîne (PEM ou DER) : sujet,
+/// émetteur, empreinte et dates sont lus dans le premier. Une clé privée qui n'est
+/// certainement pas la sienne est refusée ([`ErrorCode::Invalid`]).
+pub fn read_certificate(certificate: &[u8], private_key: Option<&SecretString>) -> Result<Certificate> {
+    let private_key = private_key.filter(|key| !key.expose().trim().is_empty());
+    Ok(x509::to_payload(certificate, private_key)?)
+}
+
+/// Le contenu d'une entrée, à partir d'une clé privée OpenSSH, gardée telle quelle : algorithme,
+/// clé publique et empreinte en sont lus, même si elle est chiffrée.
+///
+/// Une phrase donnée est essayée ([`ErrorCode::WrongPassphrase`]), sauf si KeyForge ne sait pas
+/// ouvrir ce type de clé (RSA…).
+pub fn read_ssh_key(private_key: &SecretString, passphrase: Option<&SecretString>) -> Result<SshKey> {
+    let public = SshPublicKey::of_private(private_key)?;
+    match SshPrivateKey::import(private_key, passphrase) {
+        Ok(_) | Err(IdentityError::UnsupportedAlgorithm(_) | IdentityError::UnsupportedFormat(_)) => {}
+        Err(IdentityError::PassphraseRequired) if passphrase.is_none_or(SecretString::is_empty) => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(SshKey {
+        algorithm: public.algorithm,
+        public_key: public.line,
+        private_key: private_key.clone(),
+        passphrase: passphrase.cloned().unwrap_or_default(),
+        fingerprint: public.fingerprint,
+    })
 }
 
 impl Session {

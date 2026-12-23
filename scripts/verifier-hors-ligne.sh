@@ -8,8 +8,9 @@ status=0
 # 1. L'arbre de dépendances réellement compilé dans l'app (sans les outils ni les tests).
 interdites='^(reqwest|hyper|hyper-util|ureq|curl|curl-sys|isahc|attohttpc|surf|h2|h3|quinn|tungstenite|tokio-tungstenite|tokio|async-std|smol|mio|socket2|native-tls|openssl|openssl-sys|rustls|trust-dns-resolver|hickory-resolver|sentry|opentelemetry|tonic|libp2p|ssh2|russh|lettre)$'
 for crate in $(ls crates | grep -v testkit); do
-  trouvees=$(cargo tree --locked -p "$crate" -e normal --target aarch64-apple-ios --prefix none --format '{lib}' 2>/dev/null \
-    | tr '_' '-' | sort -u | grep -E "$interdites" || true)
+  # Un `cargo tree` en échec arrête tout : un arbre qu'on n'a pas lu ne prouve rien.
+  arbre=$(cargo tree --quiet --locked -p "$crate" -e normal --target aarch64-apple-ios --prefix none --format '{lib}')
+  trouvees=$(tr '_' '-' <<<"$arbre" | sort -u | grep -E "$interdites" || true)
   if [ -n "$trouvees" ]; then
     echo "::error::$crate dépend d'une bibliothèque réseau : $(echo $trouvees)"; status=1
   fi

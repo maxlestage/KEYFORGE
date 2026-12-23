@@ -231,6 +231,18 @@ fn une_sauvegarde_refusee_ne_laisse_rien() {
 }
 
 #[test]
+fn une_sauvegarde_ne_remplace_jamais_la_base() {
+    let (mut t, ..) = filled();
+    let base = t.dir.path().join("keyforge.redb");
+    let complete = request(BackupScope::Complete);
+    assert_eq!(code(t.session.create_backup(&base, PHRASE, &complete, NOW)), ErrorCode::Refused);
+    let detour = t.dir.path().join("blobs/../keyforge.redb");
+    assert_eq!(code(t.session.create_backup(&detour, PHRASE, &complete, NOW)), ErrorCode::Refused);
+    let items = t.session.vaults().unwrap();
+    assert_eq!(t.reopen(NOW).session.vaults().unwrap(), items);
+}
+
+#[test]
 fn une_sauvegarde_abimee_ou_etrangere_ne_change_rien() {
     let (mut t, ..) = filled();
     let path = back_up(&mut t, BackupScope::Complete);
@@ -434,6 +446,14 @@ fn le_cout_de_la_phrase_est_borne() {
     assert_eq!(code(t.session.verify_backup(&path, PHRASE, low, NOW)), ErrorCode::Refused);
     let exact = KeyCost { memory_kib: 19_456, passes: 2 };
     t.session.open_backup(&path, PHRASE, exact, NOW).unwrap();
+
+    // La même clé, écrite autrement dans l'en-tête, coûte autant.
+    let bytes = fs::read(&path).unwrap();
+    let len = u32::from_be_bytes(bytes[18..22].try_into().unwrap()) as usize;
+    let header = String::from_utf8(bytes[22..22 + len].to_vec()).unwrap().replace("[[", "\\u005b[");
+    let disguised = [&bytes[..18], &(header.len() as u32).to_be_bytes(), header.as_bytes()].concat();
+    fs::write(&path, [&disguised, &bytes[22 + len..]].concat()).unwrap();
+    assert_eq!(code(t.session.open_backup(&path, PHRASE, low, NOW)), ErrorCode::Refused);
 }
 
 /// Base64, sans dépendance de plus.
@@ -604,4 +624,64 @@ fn debug_sans_secret() {
     let path = back_up(&mut t, BackupScope::Complete);
     let shown = format!("{:?}", open(&t.session, &path));
     assert!(!shown.contains("Banque") && !shown.contains("deux"), "{shown}");
+}
+
+/// Deux téléphones partis du même coffre changent chacun un mot de passe : réunir garde le plus
+/// récent, et l'autre dans l'historique, dans les deux sens.
+#[test]
+fn fusionner_ne_perd_aucune_version() {
+    let (mut old, bank, document) = filled();
+    let path = back_up(&mut old, BackupScope::Complete);
+    let mut new = session();
+    restore(&mut new, &path, Strategy::Replace, later(2));
+    // La date d'une version n'y change rien : la même, ou une autre.
+    for (theirs, mine) in [(10, 20), (30, 30)] {
+        let text = format!("ancien {theirs}");
+        let item = with_password(old.session.item(bank).unwrap(), &text);
+        old.save_at(item, later(theirs));
+        let path = back_up(&mut old, BackupScope::Complete);
+        let item = with_password(new.session.item(bank).unwrap(), &format!("neuf {mine}"));
+        new.save_at(item, later(mine));
+        restore(&mut new, &path, Strategy::Merge, later(40));
+        assert_eq!(password(&new.session.item(bank).unwrap()), format!("neuf {mine}"));
+        let versions = |t: &TestSession| -> Vec<String> {
+            let past = t.session.revisions(bank).unwrap();
+            past.iter().map(|r| password(&t.session.revision(r.id).unwrap()).to_owned()).collect()
+        };
+        assert!(versions(&new).contains(&text), "{:?}", versions(&new));
+        // La refaire n'ajoute rien.
+        let again = restore(&mut new, &path, Strategy::Merge, later(41)).changes.summary;
+        assert_eq!((again.created, again.replaced), (0, 0));
+    }
+    assert_eq!(read(&mut new.session, document), b"contenu du contrat");
+}
+
+/// Ce que cette base a repris de KeyForge 1 ne regarde qu'elle : ni une sauvegarde, ni une
+/// restauration n'y touche, et rien n'en sort.
+#[test]
+fn la_memoire_de_la_reprise_ne_voyage_pas() {
+    let device = SecretBytes::new(fs::read(vector("device.json")).unwrap());
+    let sources = crate::V1Sources { identity: Some(device), ..crate::V1Sources::default() };
+    let (mut t, ..) = filled();
+    let path = back_up(&mut t, BackupScope::Complete);
+    let id = t.session.migrate_v1(&sources, later(1)).unwrap().identity.unwrap();
+    t.session.delete_identity(id, later(2)).unwrap();
+    // Dans la sauvegarde, d'autres réglages.
+    let mut old = session();
+    old.session.set_policy(&crate::Level::Maximal.policy(), NOW).unwrap();
+    old.session.migrate_v1(&sources, NOW).unwrap();
+    let other = back_up(
+        &mut old,
+        BackupScope::Selective(Box::new(Selection { settings: true, ..Selection::default() })),
+    );
+
+    // Elle ne compte pas parmi les réglages en place : une fusion reprend ceux de la sauvegarde.
+    let report = restore(&mut t, &other, Strategy::Merge, later(3));
+    assert_eq!(t.session.policy().unwrap(), crate::Level::Maximal.policy());
+    assert!(!report.changes.settings.unwrap().contains("v1_seen"));
+    for path in [&other, &path] {
+        restore(&mut t, path, Strategy::Replace, later(4));
+        let report = t.session.migrate_v1(&sources, later(5)).unwrap();
+        assert_eq!(report.identity, None, "effacée, elle ne revient pas");
+    }
 }

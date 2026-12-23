@@ -5,6 +5,7 @@ use crate::change::Change;
 use keyforge_crypto::Sha256Hasher;
 use keyforge_domain::{Id, Millis, Settings};
 use keyforge_formats::{ItemV1, VaultV1};
+use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
 /// Ce que deviennent les versions d'une entrée.
@@ -62,6 +63,12 @@ const SEEN: &str = "v1_seen";
 /// entrée effacée depuis.
 const SEEN_MAX: usize = 40_000;
 
+/// Retire cette mémoire de réglages, et la rend : elle ne vaut que pour cette base. Une sauvegarde ne
+/// l'emporte pas, une restauration n'y touche pas.
+pub(crate) fn take_memory(values: &mut Map<String, Value>) -> Option<(String, Value)> {
+    values.remove_entry(SEEN)
+}
+
 /// Les versions déjà reprises : de courtes empreintes, bout à bout, en hexadécimal.
 ///
 /// Elles ne valent que pour la base qui les a écrites. Des réglages restaurés ailleurs, sans les
@@ -74,12 +81,16 @@ pub(super) struct Seen {
 }
 
 impl Seen {
-    pub(super) fn load(settings: &serde_json::Map<String, serde_json::Value>, database: Id) -> Self {
-        let text = settings.get(SEEN).and_then(serde_json::Value::as_str).unwrap_or_default();
+    pub(super) fn load(settings: &Map<String, Value>, database: Id) -> Self {
+        let text = settings.get(SEEN).and_then(Value::as_str).unwrap_or_default();
         let tokens = text.strip_prefix(&database.to_string()).unwrap_or_default().as_bytes().chunks(16);
         let tokens = tokens.filter_map(|token| core::str::from_utf8(token).ok());
         let order: Vec<u64> = tokens.filter_map(|token| u64::from_str_radix(token, 16).ok()).collect();
         Seen { database, known: order.iter().copied().collect(), loaded: order.len(), order }
+    }
+
+    pub(super) fn contains(&self, token: u64) -> bool {
+        self.known.contains(&token)
     }
 
     /// Vrai si cette empreinte est nouvelle.

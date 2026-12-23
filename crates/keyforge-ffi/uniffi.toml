@@ -1,0 +1,37 @@
+# Les types Swift de l'API (voir src/types.rs).
+[bindings.swift]
+generate_case_iterable_conformance = true
+# Écrite à la main, avec le message du cœur : ios/KeyForge/Core/CoreTypes.swift.
+omit_localized_error_conformance = true
+
+[bindings.swift.custom_types.Id]
+type_name = "UUID"
+# Le cœur ne rend que des UUID valides.
+lift = "UUID(uuidString: {})!"
+lower = "{}.uuidString"
+
+[bindings.swift.custom_types.Millis]
+type_name = "Date"
+lift = "Date(timeIntervalSince1970: Double({}) / 1000)"
+# Bornée : une date absurde ne doit pas arrêter l'app. Tout entier jusque-là est exact. L'ordre des
+# arguments compte : `max(0, x)` rend 0 si `x` n'est pas un nombre.
+lower = "UInt64(min(9_007_199_254_740_992, max(0, ({}.timeIntervalSince1970 * 1000).rounded())))"
+
+[bindings.swift.custom_types.Count]
+type_name = "Int"
+lift = "Int(clamping: {})"
+lower = "UInt64(clamping: {})"
+
+[bindings.swift.custom_types.FilePath]
+type_name = "URL"
+lift = "URL(fileURLWithPath: {})"
+lower = "{}.path"
+
+# Définis dans ios/KeyForge/Core/CoreTypes.swift : masqués quand on les imprime.
+[bindings.swift.custom_types.SecretString]
+lift = "SecretString({})"
+lower = "{}.value"
+
+[bindings.swift.custom_types.SecretBytes]
+lift = "SecretBytes({})"
+lower = "{}.value"

@@ -1,5 +1,5 @@
 use crate::version::Print;
-use crate::{Result, SyncError};
+use crate::{Element, Result, SyncError, element};
 use keyforge_crypto::{Context, SymmetricKey, hex};
 use keyforge_domain::Id;
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,33 @@ impl SyncKey {
     /// avant de publier quoi que ce soit.
     pub fn generate() -> Result<Self> {
         Self::derive(SymmetricKey::random())
+    }
+
+    /// La clé d'un compte qui synchronisait déjà avec KeyForge 1 : dérivée de l'ancienne clé
+    /// iCloud, donc la même sur deux appareils mis à jour chacun de leur côté, hors ligne. Elle ne
+    /// permet pas de retrouver l'ancienne.
+    pub fn from_keyforge_1(old: &SymmetricKey) -> Result<Self> {
+        Self::derive(old.derive(&Context::new("sync-from-keyforge-1"))?)
+    }
+
+    /// La clé à proposer quand le trousseau iCloud n'en a pas : dérivée de `old`, l'ancienne clé
+    /// iCloud de KeyForge 1, si elle existe ; neuve sinon.
+    ///
+    /// `None` : attendre. Des éléments sont déjà là, scellés par une clé que le trousseau n'a pas
+    /// encore livrée ; en ranger une autre la remplacerait.
+    pub fn propose(old: Option<&SymmetricKey>, elements: &[Element]) -> Result<Option<Self>> {
+        let key = match old {
+            Some(old) => Self::from_keyforge_1(old)?,
+            None if elements.is_empty() => Self::generate()?,
+            None => return Ok(None),
+        };
+        let known = elements.is_empty() || elements.iter().any(|element| key.sealed(element));
+        Ok(known.then_some(key))
+    }
+
+    /// Vrai si l'élément dit avoir été scellé par cette clé.
+    fn sealed(&self, element: &Element) -> bool {
+        element::key_id(element) == Some(self.id)
     }
 
     /// Relit les octets rendus par [`Self::expose`].

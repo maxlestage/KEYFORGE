@@ -492,6 +492,7 @@ impl Session {
     /// Déchiffre un fichier reçu dans `destination`, **en clair**, sans le mettre au coffre. Le
     /// fichier n'y apparaît qu'entier et vérifié.
     pub fn export_received_file(&self, file: &SharedFile, blob: &Path, destination: &Path) -> Result<()> {
+        self.check_destination(destination)?;
         write_atomically(destination, |output| {
             Ok::<_, CoreError>(keyforge_share::open_file(file, File::open(blob)?, output)?)
         })

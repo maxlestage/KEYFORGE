@@ -188,15 +188,26 @@ impl VaultTx<'_> {
         self.stage(&item)
     }
 
+    /// Verse à l'historique d'une entrée le contenu qui vient d'y être remplacé, sous
+    /// l'identifiant choisi par l'appelant : le verser deux fois n'en fait qu'une version.
+    /// `replaced_at` est au besoin avancé après la dernière version.
+    pub fn add_revision(&mut self, revision: Revision) -> Result<()> {
+        let replaced_at = self.after_last(&revision, revision.replaced_at);
+        self.put(&Revision { replaced_at, ..revision })
+    }
+
     /// Ajoute l'ancienne version d'une entrée à son historique.
     fn push_revision(&mut self, item: Item, now: Millis) -> Result<()> {
-        // Toujours après la dernière : si l'horloge recule, l'ordre reste juste et la borne
-        // de l'historique retire bien la plus ancienne version, pas la plus récente.
-        let replaced_at = match self.state.history(item.id).next_back() {
-            Some((Millis(last), _)) => Millis(now.0.max(last.saturating_add(1))),
-            None => now,
-        };
-        self.stage(&Revision { id: Id::random(), item, replaced_at })
+        let revision = Revision { id: Id::random(), item, replaced_at: now };
+        let replaced_at = self.after_last(&revision, now);
+        self.stage(&Revision { replaced_at, ..revision })
+    }
+
+    /// Toujours après la dernière : si l'horloge recule, l'ordre reste juste et la borne de
+    /// l'historique retire bien la plus ancienne version, pas la plus récente.
+    fn after_last(&self, revision: &Revision, now: Millis) -> Millis {
+        let mut others = self.state.history(revision.item.id).filter(|(_, id)| *id != revision.id);
+        others.next_back().map_or(now, |(Millis(last), _)| Millis(now.0.max(last.saturating_add(1))))
     }
 
     /// Retire les plus anciennes versions au-delà de [`HISTORY_MAX`].

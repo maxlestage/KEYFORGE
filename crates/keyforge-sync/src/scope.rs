@@ -36,7 +36,8 @@ impl Kind {
             | RecordKind::ShareSession
             | RecordKind::Event
             | RecordKind::Backup
-            | RecordKind::File => None,
+            | RecordKind::File
+            | RecordKind::Sync => None,
         }
     }
 }

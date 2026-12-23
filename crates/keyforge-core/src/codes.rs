@@ -112,12 +112,18 @@ pub(crate) fn keep_consumed(current: &Item, item: &mut Item) -> bool {
     let (Some(current), Some(restored)) = (Otp::of_item(current), Otp::of_item(item)) else {
         return false;
     };
-    match (current.kind(), restored.kind()) {
-        (OtpKind::Hotp { counter: last }, OtpKind::Hotp { counter })
-            if last > counter && current.secret() == restored.secret() =>
-        {
-            set_otp(item, &current);
-            true
+    let ahead = is_ahead(&current, &restored);
+    if ahead {
+        set_otp(item, &current);
+    }
+    ahead
+}
+
+/// Vrai si `current` est le même générateur à compteur que `known`, plus avancé.
+pub(crate) fn is_ahead(current: &Otp, known: &Otp) -> bool {
+    match (current.kind(), known.kind()) {
+        (OtpKind::Hotp { counter: last }, OtpKind::Hotp { counter }) => {
+            last > counter && current.secret() == known.secret()
         }
         _ => false,
     }

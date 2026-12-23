@@ -1,0 +1,6 @@
+{"encrypted":false,"folders":[{"id":"f1","name":"Travail"}],"collections":[{"id":"c1","name":"Équipe"}],"items":[
+{"id":"3b1f8a52-0c0e-4b7e-9f0a-7d2f3c4b5a69","folderId":"f1","collectionIds":["c1"],"type":1,"name":"Serveur","notes":null,"favorite":true,"reprompt":1,"fields":[{"name":"PIN","value":"1234","type":1},{"name":"Lié","value":null,"type":3,"linkedId":100}],"login":{"uris":[{"match":null,"uri":"https://a.example"}],"username":"moi","password":"p","totp":"JBSWY3DPEHPK3PXP","fido2Credentials":[]},"passwordHistory":[{"lastUsedDate":"2024-01-02T03:04:05.678Z","password":"vieux"}],"creationDate":"2020-01-02T03:04:05.678Z","revisionDate":"2021-01-02T03:04:05Z"},
+{"type":2,"name":"Note","notes":"texte","secureNote":{"type":0}},
+{"type":3,"name":"Carte","card":{"cardholderName":"Ada","brand":"Visa","number":"4242424242424242","expMonth":"4","expYear":"2030","code":"123"}},
+{"type":4,"name":"Moi","identity":{"title":"Mme","firstName":"Ada","email":"ada@example.org"}},
+{"type":5,"name":"Clé","sshKey":{"privateKey":"x","publicKey":"ssh-ed25519 AAAA","keyFingerprint":"SHA256:x"}}]}

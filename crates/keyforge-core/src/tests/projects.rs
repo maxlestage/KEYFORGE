@@ -171,3 +171,21 @@ fn comparer_et_completer_un_environnement_de_test() {
     assert!(compared.same_keys() && compared.identical.is_empty());
     assert_eq!(t.session.items(&ItemQuery::default()).unwrap().len(), 2);
 }
+
+/// Revenir à l'ancienne valeur d'un secret ne le sort pas de son projet, même si l'environnement a
+/// été renommé depuis, et ne le rattache pas à un projet supprimé.
+#[test]
+fn une_version_passee_reste_dans_son_projet() {
+    let (mut t, project, secret) = shop();
+    t.session.renew_secret(secret, "sk_2".into(), None, later(1)).unwrap();
+    t.session.rename_environment(project, PRODUCTION, "prod", later(2)).unwrap();
+    let version = t.session.revisions(secret).unwrap()[0].id;
+    t.session.restore_revision(version, later(3)).unwrap();
+    assert_eq!(value(&t, secret).value.expose(), "sk_1");
+    assert_eq!(names(&t, project, "prod"), ["STRIPE_KEY"]);
+
+    t.session.delete_project(project, later(4)).unwrap();
+    let version = t.session.revisions(secret).unwrap()[0].id;
+    t.session.restore_revision(version, later(5)).unwrap();
+    assert_eq!((value(&t, secret).value.expose(), value(&t, secret).project), ("sk_2", None));
+}

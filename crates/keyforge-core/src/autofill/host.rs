@@ -26,15 +26,20 @@ pub(super) struct Host {
 }
 
 impl Host {
-    /// Lit une adresse ou un nom d'hôte. `None` : illisible, ou ambigu.
+    /// Lit une adresse ou un nom d'hôte. `None` : illisible, ambigu, ou pas un site web.
     pub(super) fn parse(text: &str) -> Option<Self> {
         // Un navigateur lit « \ » comme « / » : `https://mal.fr\@banque.fr` mène à `mal.fr`.
         if text.contains('\\') {
             return None;
         }
+        let (scheme, rest) = site::split_scheme(text.trim());
+        // `android://…@com.banque.app` (export de Google) désigne une app, mais `com.banque.app` est
+        // aussi un nom de domaine, que n'importe qui peut acheter.
+        if scheme.is_some_and(|scheme| !["https", "http"].iter().any(|web| scheme.eq_ignore_ascii_case(web)))
+        {
+            return None;
+        }
         let mut name = to_ascii(&site::host(text)?)?;
-        let text = text.trim();
-        let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
         let authority = rest.split(['/', '?', '#']).next()?;
         let authority = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
         // `www.github.io` est la page de quelqu'un, pas celle de `github.io`.
@@ -204,6 +209,8 @@ mod tests {
             ("https://[::1]:8080/x", "[::1]:8080"),
             ("https://www.alice.github.io", "alice.github.io"),
             ("www.github.io", "www.github.io"),
+            ("HTTP://site.fr/?a=https://autre.fr", "site.fr"),
+            ("site.fr/?a=https://autre.fr", "site.fr"),
         ] {
             assert_eq!(host(text).to_string(), expected, "{text}");
             assert_eq!(host(&host(text).to_string()), host(text), "{text} relu");
@@ -220,6 +227,10 @@ mod tests {
             "https://banque.fr%2emal.example/",
             "https://banque.fr\u{200b}.mal.example/",
             "https://banque.fr。mal.example/",
+            // Une app, un serveur : pas un site.
+            "android://b64==@com.banque.app/",
+            "ssh://banque.fr",
+            "://banque.fr",
         ] {
             assert_eq!(Host::parse(text), None, "{text}");
         }

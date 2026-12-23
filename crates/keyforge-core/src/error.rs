@@ -15,6 +15,7 @@ use keyforge_privacy::PrivacyError;
 use keyforge_recovery::RecoveryError;
 use keyforge_share::ShareError;
 use keyforge_storage::StorageError;
+use keyforge_sync::SyncError;
 use keyforge_vault::VaultError;
 use std::io;
 
@@ -295,6 +296,19 @@ impl From<RecoveryError> for CoreError {
             | RecoveryError::InvalidRecord { .. }
             | RecoveryError::DuplicateId(_)
             | RecoveryError::File { .. } => ErrorCode::Damaged,
+        };
+        CoreError::of(code, error)
+    }
+}
+
+impl From<SyncError> for CoreError {
+    fn from(error: SyncError) -> Self {
+        let code = match error {
+            SyncError::InvalidKey => ErrorCode::Invalid,
+            SyncError::TooManyElements => ErrorCode::TooLarge,
+            SyncError::State => ErrorCode::Corrupted,
+            SyncError::NewerState => ErrorCode::NewerVersion,
+            SyncError::Encoding => ErrorCode::Internal,
         };
         CoreError::of(code, error)
     }

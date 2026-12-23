@@ -2,7 +2,7 @@ use super::*;
 use crate::testing::*;
 use crate::{ItemQuery, SessionKeys};
 use keyforge_auth::Otp;
-use keyforge_domain::{Limits, Login};
+use keyforge_domain::{Limits, Login, Payload};
 use keyforge_formats::NoticeKind;
 use keyforge_testkit::{NOW, login};
 use proptest::prelude::*;
@@ -325,6 +325,24 @@ fn relecture_du_coffre_icloud() {
     assert_eq!((&first.tags[..], first.folder.as_str()), (&["banque".to_owned()][..], "Perso"));
     assert_eq!(as_login(&first).password_changed_at, Some(later(9_000)));
     assert_eq!(test.session.revisions(uuid(1)).unwrap().len(), 3);
+}
+
+/// Une suppression de KeyForge 1 ne compte qu'une fois, même si l'entrée était déjà à la corbeille et
+/// que l'horloge de l'iPad avance : l'utilisateur qui la ressort la garde.
+#[test]
+fn suppression_d_une_entree_deja_jetee() {
+    let mut test = session();
+    let gone = json!({ uuid(1).to_string(): date(9_000) });
+    let sources = |deleted: Value| V1Sources {
+        cloud_vault: plain(&vault(vec![entry(1, "un", 0), entry(2, "deux", 0)], deleted)),
+        ..V1Sources::default()
+    };
+    test.session.migrate_v1(&sources(json!({})), NOW).unwrap();
+    test.session.trash(&[uuid(1)], later(1_000)).unwrap();
+    test.session.migrate_v1(&sources(gone.clone()), later(2_000)).unwrap();
+    test.session.restore(&[uuid(1)], later(3_000)).unwrap();
+    let report = test.session.migrate_v1(&sources(gone), later(4_000)).unwrap();
+    assert_eq!((report.trashed, active(&test.session)), (0, 2));
 }
 
 /// Ce que KeyForge 2 a ajouté à une entrée survit à une version plus récente de KeyForge 1.

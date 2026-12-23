@@ -82,6 +82,22 @@ fn ajouter_exporter_effacer() {
     assert_eq!(blobs(&t), 0);
 }
 
+/// Une copie qui refuse de s'effacer n'épargne pas les autres.
+#[test]
+fn effacer_toutes_les_copies_possibles() {
+    let mut t = session();
+    let home = t.home();
+    let id = add(&mut t, home, "a", b"clair");
+    let staging = t.dir.path().join("staging");
+    // Un simple fichier : l'effacer comme un dossier échoue.
+    for n in 0..8 {
+        fs::write(staging.join(format!("export-{n}")), b"x").unwrap();
+    }
+    let copies: Vec<_> = (0..8).map(|_| t.session.export_document(id, NOW).unwrap()).collect();
+    let _ = t.session.clear_exports();
+    assert!(copies.iter().all(|copy| !copy.exists()), "une copie en clair est restée");
+}
+
 #[test]
 fn remplacer_garde_l_ancien_dans_l_historique() {
     let mut t = session();

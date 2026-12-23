@@ -1,0 +1,13 @@
+[package]
+name = "bcrypt-pbkdf"
+version = "0.11.0"
+edition = "2024"
+publish = false
+
+[features]
+default = ["alloc"]
+alloc = []
+zeroize = []
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }

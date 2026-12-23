@@ -6,7 +6,8 @@
 #
 #   scripts/build-ios.sh            appareil et simulateur
 #   scripts/build-ios.sh device     appareil seulement (archive TestFlight)
-#   scripts/build-ios.sh simulator  simulateur seulement (CI)
+#   scripts/build-ios.sh simulator  simulateur seulement
+#   scripts/build-ios.sh simulator-arm64   simulateur d'un Mac Apple Silicon (CI)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -20,7 +21,8 @@ case "$what" in
   all) targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios) ;;
   device) targets=(aarch64-apple-ios) ;;
   simulator) targets=(aarch64-apple-ios-sim x86_64-apple-ios) ;;
-  *) echo "usage : $0 [all|device|simulator]" >&2; exit 2 ;;
+  simulator-arm64) targets=(aarch64-apple-ios-sim) ;;
+  *) echo "usage : $0 [all|device|simulator|simulator-arm64]" >&2; exit 2 ;;
 esac
 
 rustup target add "${targets[@]}"
@@ -34,13 +36,16 @@ cp bindings/generated/keyforge_ffiFFI.h "$work/headers/"
 cp bindings/generated/keyforge_ffiFFI.modulemap "$work/headers/module.modulemap"
 
 args=()
-if [ "$what" != simulator ]; then
+if [ "$what" = all ] || [ "$what" = device ]; then
   args+=(-library "target/aarch64-apple-ios/release/$lib" -headers "$work/headers")
 fi
 if [ "$what" != device ]; then
   mkdir -p "$work/simulator"
-  lipo -create "target/aarch64-apple-ios-sim/release/$lib" "target/x86_64-apple-ios/release/$lib" \
-    -output "$work/simulator/$lib"
+  slices=()
+  for target in "${targets[@]}"; do
+    [ "$target" = aarch64-apple-ios ] || slices+=("target/$target/release/$lib")
+  done
+  lipo -create "${slices[@]}" -output "$work/simulator/$lib"
   args+=(-library "$work/simulator/$lib" -headers "$work/headers")
 fi
 xcodebuild -create-xcframework "${args[@]}" -output "$out"

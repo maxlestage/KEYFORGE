@@ -3,7 +3,7 @@
 //! Le clair du sceau est `longueur (u32 BE) ‖ JSON ‖ zéros`, jusqu'à une puissance de deux d'au
 //! moins 1 Kio. Le contexte du sceau porte la version du format et le nom de l'élément.
 
-use crate::key::KEY_ID;
+use crate::key::{KEY_ID, KeyId};
 use crate::version::{Body, MAX_DATE, Tree, Version};
 use crate::{Reason, Result, SyncKey};
 use keyforge_crypto::{Context, CryptoError, SEAL_OVERHEAD};
@@ -101,6 +101,12 @@ pub(crate) fn open(key: &SyncKey, element: &Element) -> core::result::Result<Ver
         Ok(name) if name == element.name => Ok(version),
         _ => Err(Reason::Invalid),
     }
+}
+
+/// Le numéro de la clé qui a scellé un élément, tel qu'il est écrit en clair.
+pub(crate) fn key_id(element: &Element) -> Option<KeyId> {
+    let (_, rest) = element.value.split_first()?;
+    rest.first_chunk().copied().map(KeyId)
 }
 
 /// Lit un clair authentifié. Ce qui n'y est pas compris vient d'une version plus récente : le

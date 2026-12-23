@@ -1,0 +1,7 @@
+3Partagé depuis KeyForge : Stripe
+Service : Stripe
+Environnement : test
+Nom : STRIPE_KEY
+Valeur : sk_test_1
+
+[[KEYFORGE:v1:eyJ0eXBlIjoiaXRlbSIsImRhdGEiOnsidGl0bGUiOiJTdHJpcGUiLCJwYXlsb2FkIjp7InR5cGUiOiJhcGlfc2VjcmV0IiwiZGF0YSI6eyJuYW1lIjoiU1RSSVBFX0tFWSIsInZhbHVlIjoic2tfdGVzdF8xIiwic2VydmljZSI6IlN0cmlwZSIsInByb2plY3QiOm51bGwsImVudmlyb25tZW50IjoidGVzdCIsInJvdGF0ZWRfYXQiOm51bGwsInJvdGF0ZV9ldmVyeV9kYXlzIjo5MH19LCJub3RlcyI6IiIsImZpZWxkcyI6W119fQ==]]

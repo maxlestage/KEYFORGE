@@ -6,8 +6,8 @@ use crate::backup::Backup;
 use crate::references::{IdMap, Linked, document_file, find_dangling};
 use keyforge_crypto::SymmetricKey;
 use keyforge_domain::{
-    BackupMode, ContactStatus, FileRecord, Id, Identity, IdentityStatus, Item, Millis, Record, RecordKind,
-    Revision, SecretBytes,
+    BackupMode, ContactStatus, FileRecord, Id, Identity, IdentityStatus, IdentityType, Item, Millis, Record,
+    RecordKind, Revision, SecretBytes,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -125,8 +125,10 @@ pub(super) fn plan(
     );
 
     let current_items = index(&current.items);
-    // Les entrées remplacées, à ranger parmi les versions une fois connu leur coffre.
+    // Les entrées remplacées, à ranger parmi les versions une fois connu leur coffre ; et celles
+    // de la sauvegarde qui perdent contre celles en place.
     let mut replaced: Vec<&Item> = Vec::new();
+    let mut beaten: Vec<Item> = Vec::new();
     let mut items: Changes<Item> = Changes::default();
     let mut revisions: Changes<Revision> = Changes::default();
     // Les fichiers que la sauvegarde rattache à quelque chose.
@@ -140,9 +142,13 @@ pub(super) fn plan(
             continue;
         }
         let old = current_items.get(&id).copied();
+        // Un favori ou une mise à la corbeille ne fait pas une version : elle chasserait un ancien
+        // mot de passe d'un historique plein.
+        let other = old.filter(|old| !same_content(old, &item));
+        beaten.extend(other.filter(|old| !force && item.updated_at <= old.updated_at).map(|_| item.clone()));
         let outcome =
             journal.place(old, item, &mut items, |old, new| by_date(old.updated_at, new.updated_at));
-        if let (Outcome::Replaced, Some(old), false) = (outcome, old, resets) {
+        if let (Outcome::Replaced, Some(old), false) = (outcome, other, resets) {
             replaced.push(old);
         }
     }
@@ -174,6 +180,22 @@ pub(super) fn plan(
         let after = last_replaced.get(&item.id).map_or(0, |last| last.0.saturating_add(1));
         let replaced_at = Millis(now.0.max(after));
         revisions.create.push(Revision { id: Id::random(), item: beside(item), replaced_at });
+    }
+    if !beaten.is_empty() {
+        let mut past: HashMap<Id, Vec<&Item>> = HashMap::new();
+        for revision in current.revisions.iter().chain(&incoming.revisions) {
+            past.entry(revision.item.id).or_default().push(&revision.item);
+        }
+        // Déjà dans l'historique : la même restauration, refaite, n'y ajoute rien.
+        beaten.retain(|item| {
+            !past.get(&item.id).is_some_and(|past| past.iter().any(|old| same_content(old, item)))
+        });
+        // À sa date : dans un historique plein, elle ne chasse que plus ancien qu'elle.
+        revisions.create.extend(beaten.iter().map(|item| Revision {
+            id: Id::random(),
+            item: beside(item),
+            replaced_at: item.updated_at,
+        }));
     }
     let current_revisions = index(&current.revisions);
     for revision in incoming.revisions {
@@ -361,6 +383,17 @@ pub(super) fn plan(
     }
 }
 
+/// Vrai si seuls le coffre, l'état (favori, archive, corbeille) et les dates diffèrent.
+fn same_content(a: &Item, b: &Item) -> bool {
+    a.title == b.title
+        && a.payload == b.payload
+        && a.notes == b.notes
+        && a.tags == b.tags
+        && a.folder == b.folder
+        && a.fields == b.fields
+        && a.expires_at == b.expires_at
+}
+
 fn index<T: Record>(records: &[T]) -> HashMap<Id, &T> {
     records.iter().map(|record| (record.id(), record)).collect()
 }
@@ -407,11 +440,18 @@ fn rename(incoming: &mut Backup, existing: &Existing, strategy: Strategy, journa
     if strategy != Strategy::Replace {
         // En fusionnant, un élément connu sous le même identifiant se compare à lui, plus loin.
         let merges = |kind, id| strategy == Strategy::Merge && taken.get(&id) == Some(&kind);
+        // Indexés : une sauvegarde piégée peut en contenir des centaines de milliers.
+        let known_contacts: HashSet<&str> =
+            current.contacts.iter().map(|known| known.fingerprint.as_str()).collect();
+        let mut known_identities: HashMap<(IdentityType, &str), Id> = HashMap::new();
+        for known in &current.identities {
+            known_identities.entry((known.identity_type, &known.fingerprint)).or_insert(known.id);
+        }
         // Un contact remis à neuf sous un autre identifiant effacerait une révocation. Son
         // empreinte le reconnaît même si son paquet a été renouvelé depuis.
         incoming.contacts.retain(|contact| {
             let present = !merges(RecordKind::Contact, contact.id)
-                && current.contacts.iter().any(|known| known.fingerprint == contact.fingerprint);
+                && known_contacts.contains(contact.fingerprint.as_str());
             if present {
                 journal.skip(RecordKind::Contact, contact.id, SkipReason::AlreadyPresent);
             }
@@ -420,10 +460,10 @@ fn rename(incoming: &mut Backup, existing: &Existing, strategy: Strategy, journa
         // Deux exemplaires d'une même clé privée ne doivent pas vivre côte à côte.
         incoming.identities.retain(|identity| {
             let twin = (!merges(RecordKind::Identity, identity.id))
-                .then(|| current.identities.iter().find(|known| same_identity(known, identity)))
+                .then(|| known_identities.get(&(identity.identity_type, identity.fingerprint.as_str())))
                 .flatten();
             if let Some(twin) = twin {
-                map.insert(identity.id, twin.id);
+                map.insert(identity.id, *twin);
                 journal.skip(RecordKind::Identity, identity.id, SkipReason::AlreadyPresent);
             }
             twin.is_none()

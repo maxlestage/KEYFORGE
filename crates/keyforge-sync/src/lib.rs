@@ -58,11 +58,16 @@
 //!   [`SyncState::delete_item`] pour chacune de ses entrées, [`SyncState::delete_project`],
 //!   [`SyncState::expire_item`] quand la corbeille se vide seule. Un enregistrement qui manque
 //!   sans trace n'est pas supprimé : il est réécrit ici s'il est dans le trousseau.
+//! - **Une restauration se dit** aussi ([`SyncState::restored`]) : sinon une suppression plus
+//!   ancienne, faite ailleurs et pas encore connue ici, reprendrait ce que l'utilisateur vient de
+//!   ramener.
 //! - Écrire les enregistrements **tels quels** (`put`), sans toucher à leurs dates.
 //! - Donner toutes les entrées, documents compris : ils ne voyagent pas, mais un coffre qui en
 //!   contient un n'est pas vide.
-//! - Couper : effacer du trousseau tous les éléments et la clé ; garder l'état. Une clé différente
-//!   au retour est reconnue, et tout est republié.
+//! - Couper : effacer du trousseau tous les éléments et la clé ; garder l'état, après
+//!   [`SyncState::leave`]. Au retour, tout est republié.
+//! - Ranger l'état en morceaux ([`SyncState::to_parts`]) : une suppression, ou une entrée modifiée,
+//!   n'en récrit qu'un.
 //!
 //! # La fusion
 //!
@@ -88,11 +93,14 @@
 //!   efface. D'une fusion à la suivante elle vieillit de trente jours au plus : une horloge fausse
 //!   un instant n'en efface aucune. Un appareil absent plus longtemps ramène donc ce qu'il avait
 //!   gardé : mieux vaut une entrée à supprimer deux fois qu'une entrée perdue.
-//! - **Sauvegarde restaurée.** Sur un appareil qui synchronisait, ce qu'elle ramène est un choix fait
-//!   ici, donc plus récent que la suppression connue. Sur un appareil neuf, les suppressions du
-//!   compte l'emportent : synchroniser d'abord, restaurer ensuite.
+//! - **Sauvegarde restaurée.** Ce qu'elle ramène est un choix : il l'emporte sur toute suppression
+//!   faite avant la restauration, même apprise ensuite, pendant soixante jours de synchronisation,
+//!   comptés comme l'âge des traces. Contre un contenu vivant, les dates décident, comme toujours :
+//!   une vieille sauvegarde n'écrase pas une entrée modifiée depuis.
 //! - **KeyForge 1.** L'ancienne app ne voyait qu'une partie d'une entrée : la modifier là-bas ne
-//!   touche ni son coffre, ni ses étiquettes, ni ses champs, ni ses autres sites.
+//!   touche ni son coffre, ni ses étiquettes, ni ses champs, ni ses autres sites
+//!   ([`adopt_keyforge_1`]). L'y supprimer la met ici à la corbeille, sur tous les appareils. Si
+//!   elle n'est pas encore arrivée, l'état s'en souvient.
 //! - **Historique.** Le contenu remplacé d'une entrée est dans [`Plan::history`], comme celui qu'un
 //!   autre appareil avait publié et qui va être recouvert sans avoir été vu ici.
 //!
@@ -126,6 +134,6 @@ mod version;
 pub use element::{Element, MAX_ELEMENT};
 pub use error::{Result, SyncError};
 pub use key::SyncKey;
-pub use plan::{Ignored, Legacy, Local, MAX_ELEMENTS, Plan, Reason, Write, plan};
+pub use plan::{Ignored, Legacy, Local, MAX_ELEMENTS, Plan, Reason, Write, adopt_keyforge_1, plan};
 pub use scope::{Kind, item_travels};
 pub use state::SyncState;

@@ -1,0 +1,6 @@
+﻿# commentaire
+export A=un  # note
+B='litt\éral'
+C="deux\nlignes
+et \"fin\"" # x
+A=#fff

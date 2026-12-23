@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Tous les types d'événements, dans l'ordre d'affichage. Un type ajouté au domaine empêche
 /// [`label`] de compiler : l'ajouter ici en même temps.
-pub const ALL_KINDS: [EventKind; 37] = [
+pub const ALL_KINDS: [EventKind; 38] = [
     EventKind::Unlocked,
     EventKind::UnlockFailed,
     EventKind::Locked,
@@ -17,6 +17,7 @@ pub const ALL_KINDS: [EventKind; 37] = [
     EventKind::ItemPurged,
     EventKind::SecretAccessed,
     EventKind::AutoFilled,
+    EventKind::Synced,
     EventKind::BackupCreated,
     EventKind::BackupVerified,
     EventKind::BackupRestored,
@@ -89,7 +90,8 @@ pub fn category(kind: EventKind) -> Category {
         | EventKind::ItemUpdated
         | EventKind::ItemTrashed
         | EventKind::ItemRestored
-        | EventKind::ItemPurged => Category::Items,
+        | EventKind::ItemPurged
+        | EventKind::Synced => Category::Items,
         EventKind::SecretAccessed | EventKind::AutoFilled => Category::Usage,
         EventKind::BackupCreated
         | EventKind::BackupVerified
@@ -149,6 +151,7 @@ pub fn label(kind: EventKind) -> &'static str {
         EventKind::ItemPurged => "Entrée effacée définitivement",
         EventKind::SecretAccessed => "Secret révélé ou copié",
         EventKind::AutoFilled => "Remplissage automatique",
+        EventKind::Synced => "Changements reçus d'iCloud",
         EventKind::BackupCreated => "Sauvegarde créée",
         EventKind::BackupVerified => "Sauvegarde vérifiée",
         EventKind::BackupRestored => "Sauvegarde restaurée",

@@ -149,13 +149,15 @@ impl Session {
     /// Efface toutes les copies de travail en clair : documents, exports, fichiers `.env`. À
     /// appeler dès que l'autre app a pris la sienne ; verrouiller le fait aussi.
     pub fn clear_exports(&self) -> Result<()> {
+        let mut cleared = Ok(());
         for entry in fs::read_dir(self.staging())? {
             let entry = entry?;
             if entry.file_name().to_str().is_some_and(|name| name.starts_with(EXPORT)) {
-                fs::remove_dir_all(entry.path())?;
+                // Une copie qui résiste n'épargne pas les suivantes.
+                cleared = cleared.and(fs::remove_dir_all(entry.path()).map_err(CoreError::from));
             }
         }
-        Ok(())
+        cleared
     }
 
     fn import_file(&self, path: &Path, vault: Id, name: &str, mime: &str, now: Millis) -> Result<FileRecord> {

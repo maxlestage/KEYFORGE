@@ -44,5 +44,5 @@ pub use fold::fold;
 pub use items::{HISTORY_MAX, Saved, TRASH_DAYS};
 pub use keys::MasterKeys;
 pub use manifest::KeyDates;
-pub use tx::VaultTx;
+pub use tx::{Removed, VaultTx};
 pub use vaults::DEFAULT_VAULT;

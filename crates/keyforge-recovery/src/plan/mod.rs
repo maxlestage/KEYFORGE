@@ -15,7 +15,8 @@ use std::collections::HashSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Strategy {
     /// Réunir : la version la plus récente gagne, l'autre devient une version passée de
-    /// l'entrée. Rien n'est effacé ; à date égale, ce qui est en place reste.
+    /// l'entrée, qu'elle vienne d'ici ou de la sauvegarde. Rien n'est effacé ; à date égale, ce
+    /// qui est en place reste.
     Merge,
     /// Remettre dans l'état de la sauvegarde. Pour une sauvegarde complète ou une archive,
     /// tout ce qu'elle ne contient pas est effacé, historique compris (voir
@@ -181,7 +182,8 @@ pub struct RestorePlan {
     pub vaults: Changes<Vault>,
     /// Les entrées.
     pub items: Changes<Item>,
-    /// Les versions passées : celles de la sauvegarde, et celles que le plan remplace.
+    /// Les versions passées : celles de la sauvegarde, celles que le plan remplace, et, en
+    /// fusionnant, celles de la sauvegarde qui perdent contre l'entrée en place.
     pub revisions: Changes<Revision>,
     /// Les identités.
     pub identities: Changes<Identity>,
@@ -306,7 +308,11 @@ impl RestorePlan {
                 RecordKind::Project => target.remove::<Project>(*id)?,
                 // Une sauvegarde ne les porte pas comme enregistrements : un plan ne les efface
                 // jamais. Les réglages, eux, sont dans `settings`.
-                RecordKind::ShareSession | RecordKind::Event | RecordKind::Backup | RecordKind::Settings => {}
+                RecordKind::ShareSession
+                | RecordKind::Event
+                | RecordKind::Backup
+                | RecordKind::Settings
+                | RecordKind::Sync => {}
             }
         }
         // Les versions après l'effacement des autres : l'historique est borné, et celles qui

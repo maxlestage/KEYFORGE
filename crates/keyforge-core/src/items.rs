@@ -202,7 +202,8 @@ impl Session {
 
     /// Ramène une entrée au contenu d'une version passée, et la sort de la corbeille. Le contenu
     /// actuel devient lui-même une version. Ce qui a déjà servi reste consommé : compteur d'un
-    /// code de validation, codes de secours.
+    /// code de validation, codes de secours. Un secret de développement reste dans son projet et
+    /// son environnement d'aujourd'hui.
     pub fn restore_revision(&mut self, revision: Id, now: Millis) -> Result<Saved> {
         self.change(now, |change| {
             let id = change.tx.get::<Revision>(revision)?.ok_or_else(CoreError::not_found)?.item.id;
@@ -212,7 +213,7 @@ impl Session {
                 return Ok(saved);
             }
             if let Some(mut item) = change.tx.item(id).cloned()
-                && keep_consumed(&current, &mut item)
+                && (keep_consumed(&current, &mut item) | keep_environment(&current, &mut item))
             {
                 change.tx.put(&item)?;
             }
@@ -295,6 +296,21 @@ impl Change<'_, '_> {
             _ => Err(CoreError::new(ErrorCode::NotFound, "fichier du document introuvable dans ce coffre")),
         }
     }
+}
+
+/// Laisse un secret de développement où il est : le projet ou l'environnement d'une version passée a
+/// pu être renommé ou supprimé depuis. Rend vrai si `item` a changé.
+fn keep_environment(current: &Item, item: &mut Item) -> bool {
+    let (Payload::ApiSecret(current), Payload::ApiSecret(restored)) = (&current.payload, &mut item.payload)
+    else {
+        return false;
+    };
+    if (restored.project, &restored.environment) == (current.project, &current.environment) {
+        return false;
+    }
+    restored.project = current.project;
+    restored.environment.clone_from(&current.environment);
+    true
 }
 
 /// Date le mot de passe ou la clé d'API d'après sa valeur, pas d'après ce que dit l'appelant.

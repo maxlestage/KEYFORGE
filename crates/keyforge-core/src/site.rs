@@ -7,8 +7,7 @@ const HOST_MAX: usize = 253;
 /// Le nom d'hôte d'une adresse, en minuscules, sans `www.` ni point final. `None` si le texte ne
 /// contient pas un nom d'hôte plausible : il pourrait alors contenir autre chose, même un secret.
 pub(crate) fn host(url: &str) -> Option<String> {
-    let text = url.trim();
-    let text = text.split_once("://").map_or(text, |(_, rest)| rest);
+    let (_, text) = split_scheme(url.trim());
     let text = text.split(['/', '?', '#']).next()?;
     let text = text.rsplit_once('@').map_or(text, |(_, host)| host);
     if let Some(rest) = text.strip_prefix('[') {
@@ -26,6 +25,15 @@ pub(crate) fn host(url: &str) -> Option<String> {
         && host.len() <= HOST_MAX
         && host.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_'));
     plausible.then(|| host.to_owned())
+}
+
+/// Sépare le schéma d'une adresse du reste. `banque.fr/?retour=https://ailleurs.fr` n'en a pas : son
+/// site est `banque.fr`.
+pub(crate) fn split_scheme(url: &str) -> (Option<&str>, &str) {
+    match url.split_once("://") {
+        Some((scheme, rest)) if !scheme.contains(['/', '?', '#']) => (Some(scheme), rest),
+        _ => (None, url),
+    }
 }
 
 /// Vrai si `host` est `site` ou un de ses sous-domaines.
@@ -50,6 +58,8 @@ mod tests {
             ("http://[::1]:80/", Some("::1")),
             ("localhost", Some("localhost")),
             ("müller.de", Some("müller.de")),
+            ("banque.fr/?retour=https://ailleurs.fr/", Some("banque.fr")),
+            ("https://banque.fr?retour=https://ailleurs.fr/", Some("banque.fr")),
             ("", None),
             ("://", None),
             ("mon mot de passe", None),

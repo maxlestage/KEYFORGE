@@ -5,9 +5,15 @@
 //! donc chaque **version** déjà reprise ([`merge::Seen`]). Une version connue n'est plus jamais
 //! reprise, même si son entrée a été effacée depuis ; une version nouvelle l'est toujours, dans
 //! l'entrée ou dans son historique.
+//!
+//! La fusion d'iCloud lit le même ancien coffre ([`OldCloud`]) et partage cette mémoire. La reprise,
+//! elle, consulte les suppressions connues de l'état : une entrée effacée, ici ou sur un autre
+//! appareil, ne revient que si KeyForge 1 l'a modifiée depuis. Une suppression faite dans KeyForge 1
+//! met à la corbeille, jamais plus.
 
 mod check;
 mod merge;
+mod old_cloud;
 #[cfg(test)]
 mod tests;
 
@@ -15,12 +21,16 @@ use crate::change::Change;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_crypto::{CryptoError, SymmetricKey};
 use keyforge_domain::{
-    EventKind, Id, Identity, Item, KeyMaterial, Millis, Payload, Revision, SecretBytes, SecretString,
+    EventKind, Id, Identity, Item, KeyMaterial, Millis, Revision, SecretBytes, SecretString,
 };
 use keyforge_formats::{FormatError, ItemV1, Notice, Source, Target, VaultV1, decode_vault_v1};
 use keyforge_identity::{NewIdentity, brocolis, legacy};
+use keyforge_sync::adopt_keyforge_1;
 use keyforge_vault::HISTORY_MAX;
 use merge::{Fate, Seen};
+
+pub(crate) use merge::take_memory;
+pub(crate) use old_cloud::OldCloud;
 
 /// Le nom de l'identité reprise.
 const IDENTITY_NAME: &str = "KeyForge 1";
@@ -59,7 +69,8 @@ pub struct MigrationReport {
     pub trashed: usize,
     /// Les entrées laissées telles quelles : déjà reprises, ou plus récentes ici.
     pub unchanged: usize,
-    /// Les entrées reprises auparavant, puis effacées ici par l'utilisateur : elles ne reviennent pas.
+    /// Les entrées reprises auparavant, puis effacées par l'utilisateur, ici ou sur un autre appareil :
+    /// elles ne reviennent pas.
     pub erased: usize,
     /// Les entrées supprimées dans KeyForge 1, donc pas reprises.
     pub deleted: usize,
@@ -104,7 +115,12 @@ impl Session {
     /// - Une source illisible arrête tout **avant la moindre écriture** ; le message la nomme. Pour
     ///   continuer sans elle, si l'utilisateur l'accepte, rappeler sans la donner.
     /// - Rejouer la reprise n'ajoute rien, n'écrase rien de plus récent et ne fait pas revenir ce
-    ///   que l'utilisateur a effacé depuis.
+    ///   que l'utilisateur a effacé depuis, ici ou sur un appareil synchronisé.
+    /// - Une entrée supprimée dans KeyForge 1 et encore ici va à la corbeille ; elle n'est jamais
+    ///   effacée directement.
+    ///
+    /// Synchronisation active : la rappeler à chaque ouverture est inutile ; [`Session::sync`] relit
+    /// lui-même l'ancien coffre iCloud. Le faire quand même ne change rien.
     ///
     /// Rien de KeyForge 1 n'est effacé ici. L'app ne le fait que si le rapport est
     /// [`MigrationReport::verified`] **et** que le nouveau coffre a été rouvert avec succès lors d'un
@@ -207,20 +223,34 @@ impl Run<'_> {
     /// Applique à une entrée le résultat de la fusion.
     fn item(&mut self, change: &mut Change<'_, '_>, fate: &Fate<'_>, trashed: &mut Vec<Id>) -> Result<()> {
         let current = fate.id.and_then(|id| change.tx.item(id)).cloned();
+        // La date convenue entre les appareils peut dépasser celle de l'entrée : une restauration, ou
+        // une horloge en retard.
+        let dated = match &current {
+            Some(item) => item.updated_at.max(change.sync_state()?.agreed_at(item.id).unwrap_or_default()),
+            None => Millis(0),
+        };
         if let (Some(id), Some(at)) = (fate.id, fate.deleted) {
-            // Une suppression ne compte qu'une fois : l'utilisateur a pu la défaire.
-            match &current {
-                Some(item) if item.updated_at <= at && item.trashed_at.is_none() => {
-                    if self.seen.insert(merge::deletion_token(id, at)) {
-                        change.tx.trash(id, change.now)?;
+            match current {
+                Some(item) => {
+                    let restored = change.sync_state()?.restored_at(id).is_some_and(|back| back >= at);
+                    // Une suppression ne compte qu'une fois : l'utilisateur a pu la défaire. Même
+                    // sans effet, parce que l'entrée est déjà à la corbeille, elle a compté.
+                    let new = self.seen.insert(merge::deletion_token(id, at));
+                    if new && !restored && dated <= at && item.trashed_at.is_none() {
+                        // Trente jours à compter d'aujourd'hui, mais la date de la suppression :
+                        // celle qu'aura tout autre appareil, et qu'une restauration dépasse.
+                        change.tx.put(&Item { trashed_at: Some(change.now), updated_at: at, ..item })?;
                         trashed.push(id);
                         self.report.trashed += 1;
                     } else {
                         self.report.unchanged += 1;
                     }
                 }
-                Some(_) => self.report.unchanged += 1,
-                None => self.report.deleted += usize::from(!fate.versions.is_empty()),
+                None => {
+                    self.report.deleted += usize::from(!fate.versions.is_empty());
+                    // Un autre appareil l'a peut-être encore, et l'enverra.
+                    change.sync_state()?.deleted_in_keyforge_1(id, at);
+                }
             }
             for version in &fate.versions {
                 self.seen.insert(merge::version_token(version));
@@ -229,10 +259,14 @@ impl Run<'_> {
         }
         let Some((winner, older)) = fate.versions.split_first() else { return Ok(()) };
         let new = self.seen.insert(merge::version_token(winner));
+        let erased = match (&current, fate.id, winner.updated_at) {
+            (None, Some(id), Some(at)) => change.sync_state()?.deleted_at(id).is_some_and(|gone| gone >= at),
+            _ => false,
+        };
         let id = match current {
-            // Reprise auparavant. Absente, elle a été effacée ici par l'utilisateur ; sans
-            // identifiant, elle est sous un autre.
-            None if !new => {
+            // Reprise auparavant. Absente, elle a été effacée depuis, ici ou sur un autre appareil ;
+            // sans identifiant, elle est sous un autre.
+            None if !new || erased => {
                 let count =
                     if fate.id.is_some() { &mut self.report.erased } else { &mut self.report.unchanged };
                 *count += 1;
@@ -245,8 +279,8 @@ impl Run<'_> {
                 self.written.items.push((item.id, None, (*winner).clone()));
                 item.id
             }
-            Some(item) if new && winner.updated_at.is_some_and(|at| at > item.updated_at) => {
-                let updated = overlay(&item, self.convert(winner, change.now, true)?);
+            Some(item) if new && winner.updated_at.is_some_and(|at| at > dated) => {
+                let updated = adopt_keyforge_1(&item, &self.convert(winner, change.now, true)?);
                 // L'ancien contenu passe dans l'historique ; puis la date d'origine est remise.
                 change.tx.save_item(updated.clone(), change.now)?;
                 change.tx.put(&updated)?;
@@ -322,11 +356,18 @@ impl Run<'_> {
                 change.log(EventKind::Imported, None, Some(count as u64))?;
             }
         }
+        // Sinon, au plus des suppressions apprises, sans effet ici.
+        change.unremarkable();
         Ok(self.written)
     }
 
     fn convert(&mut self, version: &ItemV1, now: Millis, notify: bool) -> Result<Item> {
-        self.import(vec![version.clone()], Vec::new(), now, notify)
+        let mut item = self.import(vec![version.clone()], Vec::new(), now, notify)?;
+        if version.updated_at.or(version.created_at).is_none() {
+            // Datée d'aujourd'hui, elle l'emporterait sur ce qu'un autre appareil en a fait depuis.
+            item.updated_at = Millis(0);
+        }
+        Ok(item)
     }
 
     /// Convertit une seule donnée de KeyForge 1. Ce qui n'a pas de place va dans un champ libre.
@@ -351,42 +392,6 @@ impl Run<'_> {
         import.items.pop().ok_or_else(|| {
             CoreError::new(ErrorCode::Internal, "une entrée de KeyForge 1 n'a pas pu être convertie")
         })
-    }
-}
-
-/// L'entrée actuelle, avec le contenu d'une version plus récente de KeyForge 1. Ce que l'ancienne
-/// app ne connaissait pas (coffre, étiquettes, dossier, champs, autres sites) reste.
-fn overlay(current: &Item, new: Item) -> Item {
-    let mut item = Item {
-        vault: current.vault,
-        created_at: current.created_at.min(new.created_at),
-        archived: current.archived,
-        expires_at: current.expires_at,
-        tags: current.tags.clone(),
-        folder: current.folder.clone(),
-        fields: current.fields.clone(),
-        ..new.clone()
-    };
-    item.fields.extend(new.fields.iter().filter(|field| !current.fields.contains(field)).cloned());
-    if let (Payload::Login(login), Payload::Login(old)) = (&mut item.payload, &current.payload) {
-        if login.password == old.password {
-            login.password_changed_at = old.password_changed_at;
-        } else {
-            login.password_changed_at = Some(new.updated_at);
-        }
-        if login.otp.is_none() {
-            login.otp.clone_from(&old.otp);
-        }
-        // L'ancienne app ne connaissait que le premier site.
-        let known = if login.urls.is_empty() { 0 } else { 1 };
-        login.urls.extend(old.urls.iter().skip(known).cloned());
-    }
-    // Trop de champs une fois réunis : la version de KeyForge 1 seule ; l'actuelle est dans
-    // l'historique.
-    if item.validate().is_ok() {
-        item
-    } else {
-        Item { vault: current.vault, created_at: item.created_at, ..new }
     }
 }
 

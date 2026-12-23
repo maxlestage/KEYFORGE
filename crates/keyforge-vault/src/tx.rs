@@ -1,10 +1,10 @@
 use crate::codec::{self, compartment_bytes};
 use crate::keys::{DataKey, MasterKeys};
 use crate::manifest::{KeyDates, Manifest};
-use crate::state::{DATABASE_KEY, Entry, MANIFEST_KEY, State};
+use crate::state::{DATABASE_KEY, Entry, MANIFEST_KEY, State, View};
 use crate::{IntegrityFault, Result, VaultError};
 use keyforge_crypto::{SymmetricKey, sha256};
-use keyforge_domain::{Compartment, DomainError, Id, Item, Record, RecordKind, Vault};
+use keyforge_domain::{Compartment, DomainError, Id, Item, Project, Record, RecordKind, Vault};
 use keyforge_storage::{Store, Table};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::Zeroizing;
@@ -23,6 +23,17 @@ pub struct VaultTx<'a> {
     records: BTreeMap<Id, Option<Vec<u8>>>,
     keys: BTreeMap<Compartment, Option<Vec<u8>>>,
     journal: Vec<Undo>,
+}
+
+/// Ce qu'une transaction a fait disparaître ([`VaultTx::removed`]), tel que c'était avant elle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// Les coffres.
+    pub vaults: Vec<Vault>,
+    /// Les entrées, dont celles des coffres supprimés.
+    pub items: Vec<Item>,
+    /// Les projets.
+    pub projects: Vec<Project>,
 }
 
 /// De quoi défaire un changement : ce qu'il a remplacé, en mémoire et parmi les écritures
@@ -44,6 +55,13 @@ pub(crate) struct Commit {
     pub(crate) identify: bool,
     /// De nouvelles dates de clés.
     pub(crate) dates: Option<KeyDates>,
+}
+
+impl Removed {
+    /// Vrai si rien n'a disparu.
+    pub fn is_empty(&self) -> bool {
+        self.vaults.is_empty() && self.items.is_empty() && self.projects.is_empty()
+    }
 }
 
 impl<'a> VaultTx<'a> {
@@ -82,6 +100,29 @@ impl<'a> VaultTx<'a> {
     /// Un coffre.
     pub fn vault(&self, id: Id) -> Option<&Vault> {
         self.state.vault(id)
+    }
+
+    /// Les coffres, les entrées et les projets qui existaient avant la transaction et n'existent
+    /// plus, quelle que soit l'opération qui les a retirés. Ce qu'elle a créé puis effacé, ou effacé
+    /// puis remis, n'y est pas.
+    pub fn removed(&self) -> Result<Removed> {
+        let mut removed = Removed::default();
+        let mut seen = BTreeSet::new();
+        for undo in &self.journal {
+            // Le premier passage sur un enregistrement est celui qui a remplacé l'état d'avant.
+            let Undo::Record { id, entry, .. } = undo else { continue };
+            let (true, Some(old), None) = (seen.insert(*id), entry, self.state.entry(*id)) else { continue };
+            match (&old.view, old.kind) {
+                (View::Vault(vault), _) => removed.vaults.push(vault.clone()),
+                (View::Item(indexed), _) => removed.items.push(indexed.item.clone()),
+                (_, RecordKind::Project) => {
+                    let (compartment, plaintext) = read_plaintext(self.store, self.state, *id, old)?;
+                    removed.projects.push(codec::decode(&plaintext, *id, compartment)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(removed)
     }
 
     /// Écrit un enregistrement tel quel, à la place de l'ancien s'il existe. Pour une entrée,
@@ -326,7 +367,7 @@ impl<'a> VaultTx<'a> {
     fn put_revision<T: Record>(&mut self, record: &T, id: Id) -> Result<()> {
         self.stage(record)?;
         let parent = match self.state.entry(id).map(|entry| &entry.view) {
-            Some(crate::state::View::Revision(revised)) => revised.item,
+            Some(View::Revision(revised)) => revised.item,
             _ => return Err(DomainError::Invalid("version").into()),
         };
         let item = self.state.item(parent).ok_or(VaultError::NotFound)?;

@@ -25,6 +25,7 @@ keyforge-privacy.workspace = true
 keyforge-files.workspace = true
 keyforge-developer.workspace = true
 keyforge-share.workspace = true
+keyforge-sync.workspace = true
 keyforge-recovery.workspace = true
 serde.workspace = true
 serde_json.workspace = true

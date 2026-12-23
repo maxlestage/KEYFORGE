@@ -31,6 +31,7 @@ domain → crypto → storage → vault ─┐
                ├→ auth, identity, formats, guard, files → recovery
                └→ share                                    │
 audit, privacy (domain seulement)                          │
+sync (domain, crypto : pure)                               │
                          core (session ouverte) ←──────────┘
                            └→ ffi (UniFFI) → Swift
 ```
@@ -80,6 +81,8 @@ ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
 - Le manifeste porte aussi `keys` (empreinte des clés de données enveloppées : une ancienne clé
   remise en place se voit) et `dates` (derniers renouvellements).
 - Un enregistrement d'un type ou d'un `schema` inconnu est refusé, jamais effacé.
+- L'état de la synchronisation (§ 11) est dans `records`, en 65 morceaux au plus (type `Sync`,
+  compartiment « system »), écrits dans la transaction de ce qu'ils décrivent. Ni sauvegardé, ni exporté.
 - Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
   mémoire, coffre ouvert.
 
@@ -120,7 +123,8 @@ réglages restaurés repassent par `keyforge-privacy`. L'historique n'est écrit
 
 L'extension ne reçoit que le nécessaire : un **instantané** scellé par la clé de remplissage,
 dans le trousseau partagé, contenant pour chaque entrée active son identifiant, titre, sites, nom
-d'utilisateur, mot de passe, lien OTP et passkeys. Ni notes, ni documents, ni clés, ni identités, ni
+d'utilisateur, mot de passe et sa date (un dépôt plus ancien ne le cache pas), lien OTP et passkeys,
+et si la synchronisation est active (pour le drapeau BS des passkeys). Ni notes, ni documents, ni clés, ni identités, ni
 coffres. Ce qu'elle enregistre (nouvel identifiant, passkey, compteur) va dans une **boîte de
 dépôt** scellée par la même clé, que l'app verse dans le coffre à l'ouverture suivante.
 
@@ -215,16 +219,35 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
 `BlobStore`, et rien d'elle ne survit au verrouillage (`close`, ou `Drop`).
 
 - **Dossier** : `keyforge.redb`, `blobs/`, `staging/` (restaurations et exports en cours, vidé à
-  l'ouverture). Le chemin vient de l'appelant.
+  l'ouverture, même refusée, sauf si la base est déjà ouverte). Le chemin vient de l'appelant.
 - **Clés** : `SessionKeys { vault, identity, autofill }`, trois clés de 256 bits distinctes, tirées
   par `SessionKeys::generate()`. Le cœur ne les écrit nulle part : l'appelant les range (Secure
   Enclave) **avant** `create` et avant une rotation, et garde les anciennes jusqu'au `Ok`.
 - **Ouverture** : `create` seulement si l'appelant n'a jamais eu de coffre ; `open` rend une erreur
   distincte pour : fichier disparu, mauvaise clé, base altérée, base plus ancienne que la
   génération connue (`Rollback`), schéma plus récent. Aucune n'efface ni ne recrée quoi que ce soit.
-  `open` balaie les blobs orphelins et purge la corbeille échue.
-- **Chaque changement** est une transaction qui contient aussi l'événement du journal. Après elle,
-  l'appelant range `generation()`.
+  `open` balaie les blobs orphelins et purge la corbeille échue. Un état de synchronisation illisible
+  ou plus récent n'empêche pas d'ouvrir ni de lire : la corbeille attend, et effacer, restaurer,
+  importer ou synchroniser est refusé, puisque la trace n'en serait pas gardée.
+  `open` renouvelle aussi les clés pré-signées des identités Brocolis en service qui ont sept jours, et
+  fait le ménage des conversations. Une ligne de journal impossible à écrire (disque plein) n'empêche
+  pas d'ouvrir une base lisible.
+- **Création interrompue** : `create` la mène à son terme ; d'ici là, `open` rend `NotCreated`. Si l'app a
+  été tuée avant de noter que la création avait réussi, `create` rend `AlreadyExists` : appeler `open`
+  sans génération.
+- **Base plus ancienne** : après `Rollback` **et** l'accord de l'utilisateur, `open_accepting_older`
+  l'ouvre, et inscrit une alerte d'intégrité.
+- **Fermeture** : `close(now)` rend la dernière génération, à ranger, car le verrouillage est inscrit au
+  journal. Fermer, ou détruire la session, efface aussi les copies de travail en clair (`staging/`).
+- **Chaque changement** est une transaction qui contient aussi l'événement du journal, et la trace
+  de tout ce qu'elle a fait disparaître, trouvée en comparant l'avant et l'après : aucune opération
+  n'a à y penser. Après elle, l'appelant range `generation()`.
+  Une action sur plusieurs entrées est entière ou nulle, avec une seule ligne de journal.
+- **Panne à la validation** : la session rouvre la base elle-même et rend l'issue réelle, `Ok` si le
+  changement est sur le disque. Si elle ne peut pas la rouvrir, tout appel rend `NeedsReopen` :
+  verrouiller et rouvrir.
+- **Renouveler les clés** : verser d'abord les dépôts du remplissage automatique, `rotate_keys`, puis
+  refaire l'instantané. En erreur, garder les deux séries ; l'une des deux ouvre, jamais un mélange.
 - **Erreurs** : `CoreError { code, message }`, `code` étant une énumération stable que l'app
   traduit en action ; le message est en français, sans secret.
 
@@ -232,9 +255,15 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
 `migrate_v1(&V1Sources, now) -> MigrationReport`. Les sources : le coffre scellé local et sa clé, le
 coffre iCloud et la sienne, l'identité (JSON), les réglages. Règles :
 1. Local et iCloud sont fusionnés comme `VaultMerge` (la modification la plus récente l'emporte,
-   suppressions comprises).
+   suppressions comprises ; à dates égales, celle de l'appareil). La version perdante va dans
+   l'historique de l'entrée.
 2. Identifiants, dates, favoris et codes de validation sont gardés. Rejouer la reprise n'ajoute rien
    et n'écrase rien de plus récent.
+   Une entrée dont l'état de la synchronisation connaît la suppression ne revient que si KeyForge 1
+   l'a modifiée depuis ; une suppression faite dans KeyForge 1 met à la corbeille.
+   Les versions déjà reprises sont retenues (réglage `v1_seen`, lié à cette base) : une entrée effacée
+   ici ne revient que si KeyForge 1 l'a modifiée depuis. Cette mémoire n'entre dans aucune sauvegarde,
+   et une restauration la garde.
 3. Une source illisible arrête la reprise **avant toute écriture** et le dit ; elle n'est jamais
    comptée comme vide.
 4. Après l'écriture, tout est relu et comparé à la source ; le rapport le dit (`verified`).
@@ -245,10 +274,42 @@ coffre iCloud et la sienne, l'identité (JSON), les réglages. Règles :
 `autofill_snapshot() -> octets scellés` (§ 7), à refaire après chaque changement d'une entrée.
 `Autofill::open(clé, instantané, dépôts)`, utilisé par l'extension sans jamais voir la base :
 recherche par site, code de validation, passkeys (créer, signer), dépôts à écrire.
+L'instantané nomme aussi les dépôts déjà versés : l'extension ne les compte pas deux fois.
+**Un secret ne va qu'à son site** : l'extension dit à qui elle le donne (`Destination`), et le cœur
+refuse si l'entrée n'est pas la sienne. `ChosenByUser` ne vaut qu'après un choix explicite et averti ;
+rien ne contourne ce refus pour une passkey. Seule une adresse `http(s)://` ou sans schéma est un site :
+`android://…@com.banque.app` n'en est pas un. L'extension ne transmet que les identifiants de service qui
+sont un domaine ou une adresse, jamais l'identifiant d'une app. Un domaine public (`co.uk`, `github.io`) n'apparente pas
+ses sous-domaines.
+Un dépôt se range **avant** de répondre à iOS ou de montrer un code à compteur.
 **Un dépôt = un élément du trousseau**, d'identifiant propre, lié à son contexte : l'app et
-l'extension n'écrivent jamais le même élément. `ingest(dépôts, now)` les verse en une transaction et
+l'extension n'écrivent jamais le même élément. `ingest(dépôts, autre clé, now)` les verse en une transaction et
 rend les identifiants traités, que l'app efface ensuite. Reverser un dépôt déjà versé ne change rien.
 Un mot de passe remplacé par l'extension passe par l'historique de l'entrée.
+
+### Synchronisation
+`sync(clé, éléments, sources KeyForge 1, now) -> SyncReport` fusionne (§ 11) et applique tout en une
+transaction ; le rapport dit quoi publier et effacer dans le trousseau, ce qui a été ignoré, et si
+l'instantané est à refaire. `leave_sync(now)` quand la clé a disparu du trousseau.
+`check_ready_to_restore(clé)` refuse de restaurer avant la première synchronisation d'un appareil.
+`SyncKey::propose(ancienne clé iCloud, éléments)` rend la clé à ranger, ou « attendre ».
+
+### Sauvegarde, partage, journal
+- `create_backup` écrit à côté, relit tout, puis donne son nom au fichier. Une trace impossible à
+  inscrire n'annule pas une sauvegarde bonne (`recorded`). Un fichier joint endommagé la fait échouer,
+  sauf accord de l'utilisateur ; il est alors nommé dans le rapport.
+- **Réunir** (`Merge`) garde les deux versions d'une entrée : la plus récente en place, l'autre dans
+  l'historique, d'où qu'elle vienne. Un simple changement d'état (favori, corbeille) n'est pas une version.
+- Revenir à une version passée rend le contenu, pas la place : coffre, favori, archivage, projet et
+  environnement restent ceux d'aujourd'hui.
+- Une sauvegarde de KeyForge 1 s'ouvre par `open_backup` ; `import` la lit aussi, sans jamais rien
+  remplacer. Le calcul demandé par la phrase est borné par l'appelant ; `inspect_backup` le donne avant.
+- `receive` rend un résultat par message collé. Un message ouvert est déjà consommé : l'app le montre ou
+  le range aussitôt. La clé privée d'une identité Brocolis ne s'exporte pas : elle ne voyage que dans
+  une sauvegarde.
+- Effacer le journal y laisse une ligne, avec le nombre de lignes effacées.
+- La politique de confidentialité est dans les réglages. Le cœur ne vérifie aucune authentification :
+  l'app la demande quand `requires_authentication` ou `change_requires_authentication` le dit.
 
 ### Modules
 La session expose, par module : coffres et entrées, fichiers (documents), générateur vers coffre,
@@ -258,19 +319,59 @@ un secret n'est rendu que par un appel qui le nomme.
 
 ## 10. `keyforge-ffi` : le pont Swift
 
-- UniFFI, macros seulement (pas d'UDL). `crate-type = ["lib", "staticlib", "cdylib"]`, feature
-  `bindgen` et binaire `uniffi-bindgen` derrière elle. Seule crate où UniFFI apparaît ;
-  `unsafe` n'y est permis que dans le code produit par les macros.
+- UniFFI, macros seulement (pas d'UDL). Seule crate où UniFFI apparaît ; aucun `unsafe` écrit à la main.
+  L'outil `uniffi-bindgen` est derrière la feature `bindgen`, jamais dans l'app.
+- `crate-type = ["lib"]` : la bibliothèque statique se demande par `cargo rustc --crate-type staticlib`
+  (`scripts/build-ios.sh`, `generer-bindings.sh`, `tester-pont-swift.sh`). Aucune bibliothèque
+  dynamique n'est jamais liée, ni pour iOS, ni ailleurs. L'app et l'extension lient la même.
 - Le pont ne contient **aucune règle métier** : il convertit des types et prend un verrou. Il lit
   l'heure du système et la passe au cœur.
-- Objets : `KeyForgeSession` (`Mutex<Option<Session>>` ; après `lock()`, tout appel rend
-  `Locked`), `AutofillReader`, et des fonctions libres pour ce qui ne touche pas au coffre
-  (générateur, analyse, codes de validation, lecture d'un import, clés).
-- Aucune panique ne traverse le pont ; un verrou empoisonné rend une erreur.
-- Les identifiants sont des `String` (UUID), les heures des `u64` en millisecondes, les octets des
-  `Vec<u8>`. Les énumérations de l'app se font sans correspondance de texte.
-- Les fichiers passent par des **chemins**, jamais par des octets en mémoire.
+
+### Objets
+- `KeyForgeSession` : une par ouverture (`create`, `open`, `openAcceptingOlder`). Utilisable depuis
+  plusieurs tâches, un appel à la fois. `lock()` rend la dernière génération ; il attend l'appel en
+  cours, fait échouer ceux qui attendaient et arrête une recherche de fuites. Ensuite, tout appel rend
+  `locked` : pour rouvrir, créer un autre objet.
+- `OpenedBackup` et `PendingImport` contiennent des secrets du coffre ou d'un fichier : `lock()` les
+  ferme aussi.
+- `AutofillReader`, pour l'extension. `Dotenv`, un fichier `.env` lu.
+- Fonctions libres pour ce qui ne touche pas au coffre : clés, générateur, analyse, codes de validation,
+  décisions de confidentialité, lecture d'un en-tête de sauvegarde ou d'un CSV. `readCertificate` et
+  `readSshKey` remplissent une entrée d'après ce que l'utilisateur colle ; `writePolicy` et `readPolicy`
+  gardent la politique hors du coffre, pour l'app verrouillée.
+
+### Types en Swift
+| Cœur | Swift | |
+|---|---|---|
+| `Id` | `UUID` | |
+| `Millis` | `Date` | bornée entre 1970 et 2⁵³ ms |
+| `usize` | `Int` | |
+| chemin | `URL` | un fichier passe par son adresse, jamais par ses octets |
+| octets | `Data` | |
+| `SecretString`, `SecretBytes` | types du même nom | masqués par `print`, l'interpolation et `dump` ; la valeur se lit par `.value` ; comparés octet par octet |
+
+- Les deux types secrets, `error.code`, `error.message` et `Identifiable` sont écrits à la main dans
+  `ios/KeyForge/Core/CoreTypes.swift`, que l'app **et** l'extension compilent avec l'API produite.
+- Un type du cœur est décrit par `#[uniffi::remote]` : un champ ajouté et oublié empêche de compiler.
+- Les libellés (événements, constats, niveaux, modes) arrivent avec les valeurs ; l'app décide d'après
+  l'énumération, jamais d'après le texte.
+
+### Sûreté
+- **Une seule erreur**, `KeyForgeError`, de code et de message ceux de `CoreError`.
+- **Aucune panique ne traverse le pont** : elle devient `internal`, sans son message, qui pourrait citer
+  un secret. L'objet en cause est fermé, et la session avec lui si elle s'en servait : leur état n'est
+  plus sûr. C'est pourquoi `panic = "abort"` est interdit.
+- **La mémoire que le cœur libère est effacée**, tampons d'UniFFI compris (allocateur
+  `zeroizing-alloc`). Les copies que Swift garde ne peuvent pas l'être : ne lire une entrée entière
+  qu'au moment de la montrer.
 - Tout appel est synchrone ; l'app appelle hors du fil principal.
+
+### Fichiers produits
+`scripts/generer-bindings.sh` écrit `bindings/generated/` et
+`ios/KeyForge/Core/Generated/keyforge_ffi.swift`, versionnés ; la CI refuse qu'ils soient périmés.
+`scripts/tester-pont-swift.sh` les compile en Swift 5 (le projet Xcode) et en Swift 6, puis lance
+`bindings/tests/` contre le vrai cœur. Il refuse aussi qu'un type de l'API porte le nom d'un type de
+l'app.
 
 ## 11. Synchronisation par le trousseau iCloud (décision du propriétaire, 23 décembre 2026)
 
@@ -307,8 +408,15 @@ rien refaire.
   fusion, pour qu'une horloge fausse un instant ne les efface pas.
 - **Coffres homonymes** nés sur deux appareils : réunis, le plus ancien garde son identité. Une entrée
   qui ne fait que renvoyer vers une identité locale ne voyage pas.
-- **Suppression apprise de KeyForge 1** : elle met à la corbeille, jamais d'effacement direct.
-- **Appareil neuf** : synchroniser d'abord, restaurer une sauvegarde ensuite.
+- **Suppression apprise de KeyForge 1** : elle met à la corbeille, partout, jamais d'effacement
+  direct. Si l'entrée n'est pas encore arrivée, l'état s'en souvient.
+- **Appareil neuf** : synchroniser d'abord, restaurer une sauvegarde ensuite. Une entrée restaurée ou
+  réimportée l'emporte sur toute suppression d'avant la restauration, même apprise après elle, et même
+  venue de KeyForge 1 ; un contenu plus récent du compte l'emporte sur elle. L'appareil s'en souvient
+  60 jours, comptés à partir de sa première synchronisation.
+- **Réglages partagés** : ceux de KeyForge 1, soit le délai du presse-papiers, les vibrations, le mode
+  et les options du générateur. Le reste de la politique de confidentialité ne voyage pas : relâcher
+  un appareil ne doit pas affaiblir les autres à leur insu. L'accueil et l'apparence non plus.
 - **Un élément illisible ou d'une version plus récente** est ignoré, signalé, jamais effacé ni
   remplacé.
 - **Un trousseau vide n'est pas une suppression** : seule une trace de suppression supprime.
@@ -346,9 +454,17 @@ rien refaire.
 Elle lit `autofill`, l'instantané et les dépôts (service `com.maxlestage.KeyForge.autofill`, groupe
 partagé), et n'écrit que des dépôts, un par élément.
 
+Elle ne transmet au cœur que les identifiants de service qui sont un domaine ou une adresse, jamais
+celui d'une app. Quand le secret est chiffré pour une app et non un site, elle le dit et ne propose rien.
+
 ### Base et fichiers
 Dans `Application Support/KeyForge`, exclus des sauvegardes d'iOS, protection `complete`. La session
 est fermée dès que l'app passe en arrière-plan.
+
+Au lancement, avant toute authentification, l'app efface `staging/export-*` : une copie en clair ne
+survit pas à une app tuée. `lock()` attend la fin d'une sauvegarde ou d'une restauration en cours : le
+passage en arrière-plan demande du temps à iOS au lieu de couper. Si `RestoreChanges.settings` n'est pas
+vide, la politique de confidentialité restaurée ne s'applique qu'après authentification.
 
 ### Interface
 - Clair, sombre, ou réglage du système (défaut). Aucune couleur fixe dans une vue : tout vient de

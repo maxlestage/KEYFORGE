@@ -75,8 +75,9 @@ percent-encoding = "2"
 psl = "2"
 thiserror = "2"
 
-# Pont Swift.
-uniffi = "0.33"
+# Pont Swift. zeroizing-alloc efface la mémoire que le cœur libère.
+uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }
+zeroizing-alloc = "0.1"
 
 # Tests.
 proptest = "1"
@@ -86,7 +87,24 @@ tempfile = "3"
 # Argon2id et ML-KEM sont inutilisables sans optimisation, même en test.
 opt-level = 3
 
+[profile.dev.package.uniffi_bindgen]
+# L'outil qui écrit l'API Swift : l'optimiser prend des minutes, pour rien.
+opt-level = 0
+
 [profile.release]
-lto = "thin"
+# La taille d'abord : l'app et l'extension embarquent chacune le cœur. Mesuré pour iOS : 5,6 Mo liés
+# au lieu de 8,5 en `opt-level = 3`. En échange, un quart de temps en plus environ : 95 ms au lieu de
+# 77 pour ouvrir 10 000 entrées (sur PC).
+# Ne pas mettre `panic = "abort"` : le pont Swift doit pouvoir arrêter une panique.
+opt-level = "s"
+lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.release.package]
+# Là où le temps se passe : la phrase d'une sauvegarde, chaque enregistrement, chaque fichier.
+argon2.opt-level = 3
+blake2.opt-level = 3
+chacha20.opt-level = 3
+poly1305.opt-level = 3
+sha2.opt-level = 3

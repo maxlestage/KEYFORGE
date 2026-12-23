@@ -6,13 +6,14 @@
 //! règles sont dans `keyforge-recovery`.
 
 use crate::documents::{cited_files, open_regular, read_regular};
+use crate::migration::take_memory;
 use crate::privacy::checked_settings;
 use crate::{CoreError, DamagedFile, ErrorCode, Result, Session};
 use core::fmt;
 use keyforge_crypto::brocolis::{Cost, protected_key_cost};
 use keyforge_domain::{
     BackupMode, BackupRecord, Contact, Event, EventKind, FileRecord, Id, Identity, Item, KeyMaterial, Millis,
-    Project, Record, RecordKind, Revision, Settings, ShareSession, Vault,
+    Project, Record, RecordKind, Revision, Settings, ShareSession, SyncPart, Vault,
 };
 use keyforge_files::{BlobStore, FilesError};
 use keyforge_formats::{ImportLimits, Target, VaultV1, is_backup_v1, open_backup_v1};
@@ -21,6 +22,7 @@ use keyforge_recovery::{
     RestorePlan, RestoreTarget, Selection, Skipped, Strategy, VerifiedBackup, is_backup, read_backup,
     verify_backup, write_backup_to_path,
 };
+use keyforge_sync::{SyncState, item_travels};
 use keyforge_vault::{TRASH_DAYS, VaultEngine, VaultTx};
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -30,8 +32,11 @@ use std::path::Path;
 /// Le nombre de traces de sauvegarde gardées.
 const RECORDS_MAX: usize = 100;
 
-/// De quoi trouver la clé protégée au début d'une sauvegarde `.keyforge`.
-const HEAD: u64 = 64 * 1024;
+/// Ce qui précède l'en-tête d'une sauvegarde `.keyforge` : magie, version, longueur.
+const PREFIX: usize = 22;
+
+/// De quoi lire cet en-tête en entier.
+const HEAD: u64 = PREFIX as u64 + 64 * 1024;
 
 /// Ce qu'il faut sauvegarder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,8 +181,7 @@ pub fn inspect_backup(path: &Path) -> Result<BackupInfo> {
     let size = file.metadata()?.len();
     file.take(HEAD).read_to_end(&mut start)?;
     let (format, cost) = if is_backup(&start) {
-        // L'en-tête est court et en clair ; sa clé protégée est la seule du fichier.
-        (BackupFormat::KeyForge, key_cost(&String::from_utf8_lossy(&start)).ok().flatten())
+        (BackupFormat::KeyForge, header_key(&start).and_then(|key| key_cost(&key).ok().flatten()))
     } else {
         let text = read_regular(path, ImportLimits::FILE)?;
         let text = core::str::from_utf8(&text).ok().filter(|text| is_backup_v1(text));
@@ -185,6 +189,15 @@ pub fn inspect_backup(path: &Path) -> Result<BackupInfo> {
         (BackupFormat::KeyForge1, key_cost(text)?)
     };
     Ok(BackupInfo { format, size, cost })
+}
+
+/// La clé protégée d'un en-tête, lue comme l'ouverture la lira : cherchée dans le texte brut, une clé
+/// écrite avec des échappements JSON tairait son coût.
+fn header_key(start: &[u8]) -> Option<String> {
+    let len = u32::from_be_bytes(*start.get(..PREFIX)?.last_chunk()?);
+    let json = start.get(PREFIX..)?.get(..usize::try_from(len).ok()?)?;
+    let header: serde_json::Value = serde_json::from_slice(json).ok()?;
+    header.get("key")?.as_str().map(str::to_owned)
 }
 
 /// Le coût de la première clé protégée d'un texte ; `None` pour une ancienne clé v1.
@@ -226,6 +239,7 @@ impl Session {
         request: &BackupRequest,
         now: Millis,
     ) -> Result<BackupReport> {
+        self.check_destination(path)?;
         let mode = match request.scope {
             BackupScope::Complete => BackupMode::Complete,
             BackupScope::Archive => BackupMode::Archive,
@@ -335,7 +349,7 @@ impl Session {
         let written = plan
             .install_files(&backup.0, self.blobs())
             .map_err(CoreError::from)
-            .and_then(|()| self.write_plan(&plan, backup.preview(), now));
+            .and_then(|()| self.write_plan(&plan, backup, now));
         // En échec, jamais `rollback_files` : seule la base, au besoin rouverte, sait quels
         // fichiers sont les siens.
         let verified = written.is_ok() && self.holds(&plan).unwrap_or(false);
@@ -365,17 +379,23 @@ impl Session {
                 item.trashed_at = Some(now);
             }
         }
-        plan.settings =
-            plan.settings.map(checked_settings).transpose()?.filter(|settings| *settings != current);
+        if let Some(settings) = &mut plan.settings {
+            *settings = checked_settings(core::mem::take(settings))?;
+            take_memory(settings);
+        }
+        plan.settings = plan.settings.filter(|settings| !settings.is_empty() && *settings != current);
         Ok(plan)
     }
 
     /// La transaction d'un plan ; rend le nombre de sessions de partage retirées.
-    fn write_plan(&mut self, plan: &RestorePlan, preview: &Preview, now: Millis) -> Result<usize> {
+    fn write_plan(&mut self, plan: &RestorePlan, backup: &OpenBackup, now: Millis) -> Result<usize> {
+        let preview = backup.preview();
         self.change(now, |change| {
             plan.write_records(&mut Restoring(change.tx))?;
-            if let Some(settings) = &plan.settings {
-                change.put_settings(settings.clone())?;
+            if let Some(mut settings) = plan.settings.clone() {
+                let own = change.tx.get::<Settings>(Settings::ID)?;
+                settings.extend(own.and_then(|mut own| take_memory(&mut own.values)));
+                change.put_settings(settings)?;
             }
             let mut orphans = change.tx.all::<ShareSession>()?;
             let contacts: HashSet<Id> = change.tx.all::<Contact>()?.iter().map(Record::id).collect();
@@ -386,6 +406,8 @@ impl Session {
             }
             // Ouvrir la sauvegarde l'a relue en entier.
             mark_verified(change.tx, preview, now)?;
+            let returned = returned(change.tx, plan, backup.0.contents())?;
+            change.sync_state()?.restored(returned, now);
             let written = plan.items.iter().count() as u64;
             change.log(EventKind::BackupRestored, Some(preview.id), Some(written))?;
             Ok(orphans.len())
@@ -425,6 +447,8 @@ impl Session {
     /// Tout ce qu'une sauvegarde peut porter ; l'historique seulement s'il est demandé.
     fn contents(&self, history: bool) -> Result<Backup> {
         let engine = self.engine()?;
+        let mut settings = self.settings()?;
+        take_memory(&mut settings);
         Ok(Backup {
             vaults: engine.all()?,
             items: engine.all()?,
@@ -433,7 +457,7 @@ impl Session {
             keys: engine.all()?,
             contacts: engine.all()?,
             projects: engine.all()?,
-            settings: self.settings()?,
+            settings,
             files: engine.all()?,
         })
     }
@@ -538,6 +562,22 @@ fn write_checked(
     })
 }
 
+/// Ce que la sauvegarde contient et qui est maintenant là, écrit à l'instant ou déjà présent : l'avoir
+/// restauré, c'est vouloir le garder, même si un autre appareil l'avait supprimé.
+fn returned(tx: &VaultTx<'_>, plan: &RestorePlan, contents: &Backup) -> Result<Vec<Id>> {
+    fn ids<T: Record>(records: &[T], written: &Changes<T>) -> HashSet<Id> {
+        records.iter().chain(written.iter()).map(Record::id).collect()
+    }
+    let vaults = ids(&contents.vaults, &plan.vaults).into_iter().filter(|id| tx.vault(*id).is_some());
+    let items = ids(&contents.items, &plan.items);
+    let mut returned: Vec<Id> =
+        vaults.chain(items.into_iter().filter(|id| tx.item(*id).is_some_and(item_travels))).collect();
+    for id in ids(&contents.projects, &plan.projects) {
+        returned.extend(tx.get::<Project>(id)?.map(|project| project.id));
+    }
+    Ok(returned)
+}
+
 /// Date la vérification de cette sauvegarde, si sa trace est ici.
 fn mark_verified(tx: &mut VaultTx<'_>, preview: &Preview, now: Millis) -> Result<bool> {
     match tx.get::<BackupRecord>(preview.id)? {
@@ -556,6 +596,8 @@ fn other_ids(engine: &VaultEngine) -> HashSet<Id> {
         engine.ids::<ShareSession>(),
         engine.ids::<BackupRecord>(),
         vec![Settings::ID],
+        // Pris d'avance : une suppression doit toujours pouvoir y laisser sa trace.
+        (0..=SyncState::LAST_PART).map(SyncPart::id_of).collect(),
     ];
     kinds.into_iter().flatten().collect()
 }

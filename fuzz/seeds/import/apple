@@ -1,0 +1,6 @@
+﻿Title,URL,Username,Password,Notes,OTPAuth
+Banque,https://banque.example/,moi,"p,""1""
+","Une note
+sur deux lignes",otpauth://totp/Banque:ada?secret=JBSWY3DPEHPK3PXP&issuer=Banque&digits=6&period=30
+,https://www.forum.example/,,p2,,
+,,,,,

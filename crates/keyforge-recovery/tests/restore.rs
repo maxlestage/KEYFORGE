@@ -86,6 +86,7 @@ fn une_entree_deplacee_se_fusionne() {
     let mut b = Device::new();
     b.restore(&before, Strategy::Replace, later(1)).unwrap();
     let work = a.vault.create_vault("Travail", NOW).unwrap().id;
+    a.vault.save_item(titled(a.vault.item(item.id).unwrap(), "Renommée"), later(4)).unwrap();
     a.vault.move_to(item.id, work, later(5)).unwrap();
     b.restore(&a.back_up(BackupMode::Complete), Strategy::Merge, later(9)).unwrap();
     assert_eq!(b.vault.item(item.id).unwrap().vault, work);

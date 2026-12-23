@@ -5,9 +5,12 @@
 mod common;
 
 use common::{Device, Keychain, document, note, settle, text};
+use keyforge_crypto::SymmetricKey;
 use keyforge_domain::{Id, Item, Login, Millis, Payload, Project, Settings};
 use keyforge_sync::{Element, Kind, Legacy, Reason, SyncKey, SyncState, Write};
 use serde_json::json;
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
 
 const DAY: u64 = Millis::DAY;
 const YEAR: u64 = 365 * DAY;
@@ -563,8 +566,203 @@ fn ancien_coffre_icloud() {
     assert!(plan.publish.is_empty());
     // Une suppression faite sur un appareil resté à KeyForge 1.
     let gone = *a.items.keys().next().unwrap();
-    let legacy = Legacy { items: &[], deleted: &[(gone, at(5000))] };
-    assert_eq!(a.plan_with(&key, &legacy, at(6000)).remove, [(Kind::Item, gone)]);
+    let legacy = Legacy { items: &[], deleted: &[(gone, at(50 * 30 * DAY))] };
+    let plan = a.plan_with(&key, &legacy, at(51 * 30 * DAY));
+    assert!(plan.remove.is_empty(), "jamais d'effacement direct");
+    a.commit(&plan);
+    assert_eq!(a.items[&gone].trashed_at, Some(at(51 * 30 * DAY)));
+    assert!(a.plan_with(&key, &legacy, at(52 * 30 * DAY)).is_local_noop());
+}
+
+/// Une suppression de KeyForge 1 met à la corbeille sur tous les appareils, une seule fois, et
+/// attend l'entrée si elle n'est pas encore arrivée.
+#[test]
+fn supprimee_dans_keyforge_1() {
+    let (key, [mut a, mut b], mut cloud, vault, item) = pair();
+    let deleted = [(item, at(100))];
+    let legacy = Legacy { items: &[], deleted: &deleted };
+    // Les deux l'apprennent chacun de leur côté.
+    for (device, now) in [(&mut a, at(200)), (&mut b, at(300))] {
+        let plan = device.plan_with(&key, &legacy, now);
+        device.commit(&plan);
+        assert_eq!(device.items[&item].trashed_at, Some(now));
+        assert_eq!(plan.publish.len(), 1);
+        assert!(plan.history.is_empty());
+    }
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(400));
+    assert_eq!(devices[0].shared(), devices[1].shared());
+    // Ressortie de la corbeille, elle y échappe, même pour qui ne l'apprend que maintenant.
+    let own = devices[1].items.get_mut(&item).unwrap();
+    (own.trashed_at, own.updated_at) = (None, at(500));
+    settle(&mut devices, &mut cloud, &key, at(500));
+    let plan = devices[0].plan_with(&key, &legacy, at(600));
+    assert!(plan.is_local_noop() && plan.is_remote_noop());
+    // Modifiée après la suppression, elle reste.
+    let edited = devices[0].add(note(vault, "plus récente", at(700)));
+    let older = [(edited, at(650))];
+    assert!(devices[0].plan_with(&key, &Legacy { items: &[], deleted: &older }, at(800)).write.is_empty());
+    // Ramenée par une sauvegarde après la suppression, aussi.
+    let later = [(edited, at(750))];
+    devices[0].state.restored([edited], at(760));
+    let plan = devices[0].plan_with(&key, &Legacy { items: &[], deleted: &later }, at(800));
+    // Elle repart à la date de la restauration : un appareil qui ne connaît que la suppression ne la
+    // jettera pas.
+    assert_eq!((plan.write.len(), plan.publish.len()), (0, 1));
+    assert_eq!(plan.state.agreed_at(edited), Some(at(760)));
+
+    // Un appareil mis à jour sait que KeyForge 1 l'avait supprimée ; un autre l'a encore.
+    let (key, [_, b], mut cloud, _, item) = pair();
+    let mut late = Device::new(at(60));
+    late.state.deleted_in_keyforge_1(item, at(100));
+    // L'ancien coffre la contient toujours : elle n'en revient pas.
+    let home = *late.vaults.keys().next().unwrap();
+    let old = [Item { id: item, ..note(home, "v1", at(0)) }];
+    let plan = late.plan_with(&key, &Legacy { items: &old, deleted: &[] }, at(150));
+    late.commit(&plan);
+    assert!(late.items.is_empty());
+    let mut devices = [late, b];
+    settle(&mut devices, &mut cloud, &key, at(200));
+    assert!(devices.iter().all(|device| device.items[&item].trashed_at == Some(at(200))));
+    assert_eq!(devices[0].state.deleted_at(item), None);
+}
+
+/// Une sauvegarde restaurée l'emporte sur les suppressions d'avant, même apprises après elle, et
+/// jamais sur un contenu plus récent.
+#[test]
+fn restauration_contre_vieille_trace() {
+    let (key, [mut a, mut b], mut cloud, vault, item) = pair();
+    let edited = b.add(note(vault, "v1", at(20)));
+    b.sync(&key, at(20));
+    cloud.extend(b.keychain.clone());
+    let backup = [b.items[&item].clone(), b.items[&edited].clone(), document(vault, at(20))];
+    // Depuis, l'autre appareil a supprimé la première et modifié la seconde.
+    a.keychain = cloud.clone();
+    a.sync(&key, at(30));
+    a.delete(item, at(100));
+    a.edit(edited, "v2", at(100));
+    a.sync(&key, at(100));
+    cloud.extend(a.keychain.clone());
+
+    // Un appareil neuf restaure la sauvegarde avant sa première synchronisation, ou un appareil du
+    // compte avant d'avoir appris la suppression.
+    let mut fresh = Device::new(at(190));
+    fresh.vaults.insert(vault, b.vaults[&vault].clone());
+    for mut device in [fresh, b] {
+        for item in &backup {
+            device.items.insert(item.id, item.clone());
+        }
+        device.state.restored(backup.iter().map(|item| item.id), at(200));
+        device.keychain = cloud.clone();
+        let plan = device.sync(&key, at(300));
+        assert!(plan.remove.iter().all(|(kind, _)| *kind != Kind::Item));
+        assert_eq!(text(&device.items[&edited]), "v2", "le contenu le plus récent reste");
+        let mut devices = [device, a.clone()];
+        let mut cloud = cloud.clone();
+        settle(&mut devices, &mut cloud, &key, at(400));
+        assert!(devices.iter().all(|device| device.items.contains_key(&item)));
+        // La supprimer ensuite la supprime, même depuis un appareil dont l'horloge retarde.
+        devices[1].delete(item, at(50));
+        settle(&mut devices, &mut cloud, &key, at(500));
+        assert!(devices.iter().all(|device| !device.items.contains_key(&item)));
+    }
+}
+
+/// La vieille trace peut arriver bien après la première fusion, ou après un saut de l'horloge.
+#[test]
+fn une_restauration_attend_les_vieilles_traces() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    let content = b.items[&item].clone();
+    a.sync(&key, at(30));
+    a.delete(item, at(100));
+    a.sync(&key, at(100));
+    b.keychain.clear();
+    b.state = SyncState::new();
+    b.state.restored([content.id], at(200));
+    // Synchronisation activée bien plus tard, puis une horloge fausse un instant : la marque tient.
+    for day in [300, 310, 90_000, 311, 320] {
+        b.sync(&key, at(day * DAY));
+        assert_eq!(b.state.restored_at(item), Some(at(200)), "{day}");
+    }
+    exchange(&a, &mut b);
+    b.sync(&key, at(321 * DAY));
+    assert!(b.items.contains_key(&item));
+    // Coupée puis réactivée, le compte peut encore livrer les siennes : elle repart.
+    b.state.leave();
+    for day in [340, 365, 390] {
+        b.sync(&key, at(day * DAY));
+        assert_eq!(b.state.restored_at(item), Some(at(200)), "{day}");
+    }
+    // Et finit par s'effacer.
+    for day in 391..420 {
+        b.sync(&key, at(day * DAY));
+    }
+    assert_eq!(b.state.restored_at(item), None);
+}
+
+/// Deux appareils mis à jour hors ligne dérivent la même clé ; et une clé qui n'est pas encore
+/// arrivée n'est jamais remplacée.
+#[test]
+fn cle_venue_de_keyforge_1() {
+    let old = SymmetricKey::from_slice(&[7; 32]).unwrap();
+    let key = SyncKey::from_keyforge_1(&old).unwrap();
+    // Figée : la changer couperait en deux les comptes déjà mis à jour.
+    assert_eq!(
+        keyforge_crypto::hex(key.expose()),
+        "afc068ca6cc1ad6e747162bb52e880b83973c170d3ba58994e57d0673d24d64f"
+    );
+    assert_ne!(key.expose(), old.expose());
+    assert_eq!(SyncKey::propose(Some(&old), &[]).unwrap(), Some(key.clone()));
+    let element = |key: &SyncKey| {
+        let device = Device::new(at(0));
+        device.plan(key, at(0)).publish
+    };
+    assert_eq!(SyncKey::propose(Some(&old), &element(&key)).unwrap(), Some(key));
+    let other = element(&SyncKey::generate().unwrap());
+    assert_eq!(SyncKey::propose(Some(&old), &other).unwrap(), None);
+    assert_eq!(SyncKey::propose(None, &other).unwrap(), None);
+    assert!(SyncKey::propose(None, &[]).unwrap().is_some());
+}
+
+/// L'état en morceaux : relu à l'identique, et une suppression n'en change qu'un.
+#[test]
+fn etat_en_morceaux() {
+    let (key, [mut a, _], _, vault, item) = pair();
+    let more: Vec<Id> = (0..200).map(|n| a.add(note(vault, &n.to_string(), at(20)))).collect();
+    a.state.restored([more[0]], at(25));
+    a.sync(&key, at(30));
+    a.state.deleted_in_keyforge_1(Id::random(), at(31));
+    let parts = a.state.to_parts().unwrap();
+    let read = |parts: &BTreeMap<u8, _>| {
+        SyncState::from_parts(parts.values().map(|part: &Zeroizing<Vec<u8>>| part.as_slice())).unwrap()
+    };
+    assert_eq!(read(&parts), a.state);
+    let content = a.items[&item].clone();
+    a.delete(item, at(100));
+    let changed = a.state.to_parts().unwrap();
+    let different: Vec<_> = changed.iter().filter(|(n, part)| parts.get(n) != Some(part)).collect();
+    assert_eq!(different.iter().map(|(n, _)| **n).collect::<Vec<_>>(), [SyncState::part_of(item)]);
+    // Le même résultat avec les seuls morceaux utiles.
+    let few = BTreeMap::from([0, SyncState::part_of(item)].map(|n| (n, parts[&n].clone())));
+    let mut partial = read(&few);
+    partial.delete_item(&content, at(100));
+    assert!(partial.to_parts().unwrap().iter().all(|(n, part)| changed[n] == *part));
+    assert!(SyncState::from_parts([&b"{\"format\":2}"[..]]).is_err());
+}
+
+/// Coupée puis réactivée, même sous la même clé : tout est republié, suppressions comprises.
+#[test]
+fn coupee_puis_reactivee() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    a.delete(item, at(100));
+    a.sync(&key, at(100));
+    assert!(a.state.is_active() && a.state.has_merged(&key));
+    a.state.leave();
+    a.keychain.clear();
+    assert!(!a.state.is_active() && !a.state.has_merged(&key));
+    assert_eq!(a.sync(&key, at(200)).publish.len(), 2);
+    exchange(&a, &mut b);
+    assert_eq!(b.sync(&key, at(300)).remove, [(Kind::Item, item)]);
 }
 
 #[test]
@@ -768,5 +966,8 @@ fn modifiee_dans_keyforge_1() {
     assert!(!a.items.contains_key(&invalid.id));
     let item = &a.items[&id];
     assert_eq!((item.vault, &*item.folder, &item.tags[..]), (work, "Comptes", &["argent".to_owned()][..]));
-    assert_eq!(item.payload, login("neuf", &["c.fr", "b.fr"], Some("otpauth://x")));
+    let Payload::Login(kept) = &item.payload else { panic!("un identifiant") };
+    assert_eq!(kept.password_changed_at, Some(at(40)));
+    let kept = Login { password_changed_at: None, ..kept.clone() };
+    assert_eq!(Payload::Login(kept), login("neuf", &["c.fr", "b.fr"], Some("otpauth://x")));
 }

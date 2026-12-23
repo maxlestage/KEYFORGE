@@ -102,6 +102,8 @@ struct Entry {
     sites: Vec<String>,
     username: String,
     password: SecretString,
+    /// Quand le mot de passe a changé : un dépôt plus ancien, pas encore versé, ne le cache pas.
+    changed: Option<Millis>,
     otp: Option<SecretString>,
     passkeys: Vec<Passkey>,
 }
@@ -112,13 +114,16 @@ struct Snapshot {
     entries: Vec<Entry>,
     /// Les dépôts que ces entrées contiennent déjà.
     ingested: BTreeSet<Id>,
+    /// Les passkeys sont dans le trousseau iCloud : l'extension l'annonce aux sites.
+    synced: bool,
 }
 
 /// Le clair d'un dépôt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Note {
     version: u16,
-    /// Quand. Toujours après les dépôts précédents, même si l'horloge recule.
+    /// Quand. Toujours après les dépôts précédents et après le mot de passe remplacé, même si
+    /// l'horloge recule.
     at: Millis,
     action: Action,
 }
@@ -138,7 +143,8 @@ enum Action {
 
 impl Session {
     /// L'instantané scellé pour l'extension : pour chaque entrée active, son titre, ses sites, son
-    /// nom d'utilisateur, son mot de passe, son code de validation, ses passkeys, et rien d'autre.
+    /// nom d'utilisateur, son mot de passe et sa date, son code de validation, ses passkeys, et rien
+    /// d'autre.
     ///
     /// À refaire et à ranger dans le trousseau partagé après chaque changement d'une entrée, après
     /// [`Session::ingest`] et après un renouvellement des clés.
@@ -147,6 +153,9 @@ impl Session {
             version: VERSION,
             entries: self.autofill_entries()?,
             ingested: ingested(&self.settings()?).into_iter().collect(),
+            // Un état illisible ne prive pas l'extension du reste. Dans le doute, ne pas promettre à un
+            // site une copie qui n'existe peut-être pas.
+            synced: self.is_syncing().unwrap_or(false),
         };
         seal(&self.keys().autofill, &snapshot_context(), &snapshot)
     }
@@ -163,9 +172,17 @@ impl Session {
     /// KeyForge depuis le dépôt, le plus récent reste, et c'est celui du dépôt qui va dans
     /// l'historique.
     ///
+    /// `previous` : l'autre clé de remplissage, tant que le trousseau en a deux. Après un
+    /// renouvellement coupé, l'extension a pu sceller des dépôts sous l'ancienne.
+    ///
     /// Ensuite, dans cet ordre : ranger [`Session::generation`], écrire le nouvel instantané,
     /// effacer du trousseau les dépôts [`Ingested::done`].
-    pub fn ingest(&mut self, deposits: &[Deposit], now: Millis) -> Result<Ingested> {
+    pub fn ingest(
+        &mut self,
+        deposits: &[Deposit],
+        previous: Option<&SymmetricKey>,
+        now: Millis,
+    ) -> Result<Ingested> {
         let mut known = ingested(&self.settings()?);
         let mut result = Ingested::default();
         let mut notes = Vec::new();
@@ -175,7 +192,9 @@ impl Session {
                 result.done.push(deposit.id);
                 continue;
             }
-            match deposit.open(&self.keys().autofill) {
+            let opened = deposit.open(&self.keys().autofill);
+            let opened = opened.or_else(|error| previous.map_or(Err(error), |key| deposit.open(key)));
+            match opened {
                 Ok(note) => notes.push((note.at, deposit.id, note.action)),
                 Err(_) => result.refused.push(deposit.id),
             }
@@ -272,7 +291,8 @@ impl Change<'_, '_> {
     /// `create` fabrique.
     fn store(&mut self, id: Id, known: Option<Item>, create: impl FnOnce() -> Item) -> Result<bool> {
         let Some(item) = known else {
-            let mut item = create();
+            // La date du dépôt est celle de la création ; le coffre, lui, ne change que maintenant.
+            let mut item = Item { updated_at: self.now, ..create() };
             // L'identifiant choisi par l'extension, sauf s'il désigne maintenant autre chose.
             if self.tx.item(id).is_none() {
                 item.id = id;
@@ -319,6 +339,7 @@ impl Entry {
             sites: Vec::new(),
             username: String::new(),
             password: SecretString::default(),
+            changed: None,
             otp: None,
             passkeys: Vec::new(),
         };
@@ -327,6 +348,7 @@ impl Entry {
                 entry.sites.clone_from(&login.urls);
                 entry.username.clone_from(&login.username);
                 entry.password = login.password.clone();
+                entry.changed = login.password_changed_at;
                 entry.otp = login.otp.clone();
             }
             Payload::Otp(otp) => {

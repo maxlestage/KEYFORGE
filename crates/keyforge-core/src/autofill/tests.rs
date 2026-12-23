@@ -49,7 +49,7 @@ impl Phone {
 
     /// L'app s'ouvre : elle verse, refait l'instantané, efface.
     fn sync(&mut self, now: Millis) -> Ingested {
-        let ingested = self.app.session.ingest(&self.deposits, now).unwrap();
+        let ingested = self.app.session.ingest(&self.deposits, None, now).unwrap();
         self.refresh();
         self.deposits.retain(|deposit| !ingested.done.contains(&deposit.id));
         ingested
@@ -120,9 +120,9 @@ fn l_instantane_ne_contient_que_le_necessaire() {
     let entry = value["entries"][0].as_object().unwrap();
     let mut fields: Vec<_> = entry.keys().map(String::as_str).collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["id", "otp", "passkeys", "password", "sites", "title", "username"]);
+    assert_eq!(fields, ["changed", "id", "otp", "passkeys", "password", "sites", "title", "username"]);
     assert_eq!(entry["id"], id.to_string());
-    assert_eq!(value.as_object().unwrap().len(), 3);
+    assert_eq!((value.as_object().unwrap().len(), &value["synced"]), (4, &false.into()));
 
     // Rien n'est lisible sans la clé, ni avec une autre clé de la session.
     assert!(!phone.snapshot.windows(6).any(|bytes| bytes == b"Banque"));
@@ -272,6 +272,26 @@ fn plan_d_enregistrement() {
     assert_eq!(adds(reader.save_plan(&titled)).as_deref(), Some("Ma banque"));
 }
 
+/// Un mot de passe déjà rangé pour ce compte n'est pas à enregistrer, même s'il y a des doublons ou si
+/// le formulaire n'a pas donné le nom d'utilisateur.
+#[test]
+fn mot_de_passe_deja_connu() {
+    let mut phone = phone();
+    let home = phone.app.home();
+    for (user, password) in [("ada", "un"), ("ada", "deux"), ("bob", "trois")] {
+        phone.add(login(home, "Banque", user, password, "banque.fr"));
+    }
+    let reader = phone.reader();
+    for (user, password) in [("ada", "un"), ("ada", "deux"), ("", "deux"), ("", "trois")] {
+        let plan = reader.save_plan(&request("banque.fr", user, password));
+        assert_eq!(plan, SavePlan::Unchanged, "{user} {password}");
+    }
+    // Celui d'un autre compte, ou d'un autre site, ne dit rien de celui-ci.
+    assert!(matches!(reader.save_plan(&request("banque.fr", "bob", "un")), SavePlan::Update { .. }));
+    assert!(matches!(reader.save_plan(&request("banque.fr", "eve", "un")), SavePlan::Add { .. }));
+    assert!(matches!(reader.save_plan(&request("forum.example", "", "un")), SavePlan::Add { .. }));
+}
+
 #[test]
 fn nouvel_identifiant_vu_puis_verse() {
     let mut phone = phone();
@@ -288,7 +308,7 @@ fn nouvel_identifiant_vu_puis_verse() {
     // Dans le désordre, et en double.
     phone.deposits.reverse();
     phone.deposits.push(phone.deposits[0].clone());
-    let ingested = phone.app.session.ingest(&phone.deposits, later(9_000)).unwrap();
+    let ingested = phone.app.session.ingest(&phone.deposits, None, later(9_000)).unwrap();
     assert_eq!((ingested.done.len(), ingested.refused.len()), (2, 0));
     let item = phone.app.session.item(id).unwrap();
     let Payload::Login(saved) = &item.payload else { panic!() };
@@ -303,14 +323,14 @@ fn nouvel_identifiant_vu_puis_verse() {
     // Reverser ne change rien, même entre-temps modifié, même effacé.
     phone.app.save_at(with_password(item, "trois"), later(10_000));
     let generation = phone.app.session.generation();
-    assert_eq!(phone.app.session.ingest(&phone.deposits, later(11_000)).unwrap(), ingested);
+    assert_eq!(phone.app.session.ingest(&phone.deposits, None, later(11_000)).unwrap(), ingested);
     assert_eq!(phone.app.session.generation(), generation);
     assert_eq!(password(&phone.app.session.item(id).unwrap()), "trois");
     // L'app tuée avant d'effacer les dépôts : l'extension ne les rejoue pas.
     phone.refresh();
     assert_eq!(phone.reader().credential(id, &site("boutique.example")).unwrap().password.expose(), "trois");
     phone.app.session.purge(&[id], later(12_000)).unwrap();
-    phone.app.session.ingest(&phone.deposits, later(13_000)).unwrap();
+    phone.app.session.ingest(&phone.deposits, None, later(13_000)).unwrap();
     assert_eq!(phone.active().len(), 0);
 }
 
@@ -654,7 +674,7 @@ fn renouvellement_des_cles() {
     phone.save("a.fr", "ada", "p", NOW);
     let new = SessionKeys::generate();
     phone.app.session.rotate_keys(&new, NOW).unwrap();
-    assert_eq!(phone.app.session.ingest(&phone.deposits, NOW).unwrap().refused, [phone.deposits[0].id]);
+    assert_eq!(phone.app.session.ingest(&phone.deposits, None, NOW).unwrap().refused, [phone.deposits[0].id]);
     phone.refresh();
     assert_eq!(code(Autofill::open(&phone.app.keys.autofill, &phone.snapshot, &[])), ErrorCode::WrongKey);
     assert!(Autofill::open(&new.autofill, &phone.snapshot, &[]).is_ok());
@@ -690,11 +710,11 @@ fn coupure_pendant_l_ingestion() {
         let mut session = Session::open_source(dir.path(), source, &keys, None, NOW).unwrap();
         disk.fail_after(step, Fault::Torn);
         disk.heal_on_failure();
-        let done = session.ingest(&deposits, NOW);
+        let done = session.ingest(&deposits, None, NOW);
         let faulty = disk.heal() > step;
         let count = session.items(&ItemQuery::default()).unwrap().len();
         assert_eq!(count, usize::from(done.is_ok()), "à l'étape {step}");
-        assert_eq!(session.ingest(&deposits, NOW).unwrap().done.len(), 3);
+        assert_eq!(session.ingest(&deposits, None, NOW).unwrap().done.len(), 3);
         let items = session.items(&ItemQuery::default()).unwrap();
         assert_eq!((items.len(), session.revisions(items[0].id).unwrap().len()), (1, 2));
         assert_eq!(password(&session.item(items[0].id).unwrap()), "trois");
@@ -702,6 +722,114 @@ fn coupure_pendant_l_ingestion() {
             assert!(step > 4);
             return;
         }
+    }
+}
+
+/// L'adresse d'une app Android (export de Google) n'est pas un site : `com.banque.app` est aussi un
+/// domaine, à qui veut. L'adresse d'une page qui en cite une autre reste celle de la page.
+#[test]
+fn une_adresse_ne_designe_que_son_site() {
+    let mut phone = phone();
+    let home = phone.app.home();
+    for (own, asked, allowed) in [
+        ("android://b64==@com.banque.app/", "https://com.banque.app/", false),
+        ("androidapp://com.banque.app", "https://com.banque.app/", false),
+        ("ssh://banque.fr", "https://banque.fr/", false),
+        ("banque.fr/connexion?retour=https://mal.example/", "https://mal.example/", false),
+        ("banque.fr/connexion?retour=https://mal.example/", "https://banque.fr/", true),
+        ("banque.fr#https://mal.example/", "https://mal.example/", false),
+        ("HTTPS://banque.fr", "banque.fr", true),
+    ] {
+        let id = phone.add(login(home, "Entrée", "ada", "p", own));
+        let reader = phone.reader();
+        assert_eq!(reader.credential(id, &site(asked)).is_ok(), allowed, "{own} pour {asked}");
+        assert_eq!(reader.list(Wanted::Password, &[asked.into()], "").suggested.is_empty(), !allowed);
+        phone.app.session.purge(&[id], NOW).unwrap();
+    }
+}
+
+/// L'app a changé le mot de passe et refait l'instantané, un dépôt plus ancien encore en attente :
+/// l'extension remplit celui que le coffre gardera.
+#[test]
+fn un_vieux_depot_ne_cache_pas_un_mot_de_passe_plus_recent() {
+    let mut phone = phone();
+    let id = phone.add(login(phone.app.home(), "Banque", "ada", "ancien", "banque.fr"));
+    phone.save("banque.fr", "ada", "extension", later(1_000));
+    let item = phone.app.session.item(id).unwrap();
+    phone.app.save_at(with_password(item, "app"), later(2_000));
+    phone.refresh();
+    let filled = |phone: &Phone| phone.reader().credential(id, &site("banque.fr")).unwrap().password;
+    assert_eq!(filled(&phone).expose(), "app");
+    phone.sync(later(3_000));
+    assert_eq!(filled(&phone).expose(), "app");
+}
+
+/// Mot de passe daté d'une horloge en avance, remise à l'heure depuis : le nouveau l'emporte quand
+/// même.
+#[test]
+fn horloge_reculee_depuis_le_dernier_mot_de_passe() {
+    let mut phone = phone();
+    let id = phone.add(login(phone.app.home(), "Banque", "ada", "ancien", "banque.fr"));
+    let item = phone.app.session.item(id).unwrap();
+    phone.app.save_at(with_password(item, "app"), later(86_400_000));
+    phone.refresh();
+    phone.save("banque.fr", "ada", "neuf", later(1_000));
+    phone.sync(later(2_000));
+    assert_eq!(password(&phone.app.session.item(id).unwrap()), "neuf");
+}
+
+/// Enregistrée avant une sauvegarde, versée après : la sauvegarde ne l'a pas, et l'audit le dit.
+#[test]
+fn entree_versee_apres_une_sauvegarde() {
+    let mut phone = phone();
+    phone.save("a.fr", "ada", "p", later(1_000));
+    let backup = keyforge_domain::BackupRecord {
+        id: Id::random(),
+        created_at: later(2_000),
+        mode: keyforge_domain::BackupMode::Complete,
+        items: 0,
+        size: 1,
+        sha256: "00".into(),
+        verified_at: Some(later(2_000)),
+    };
+    phone
+        .app
+        .session
+        .change(later(2_000), |c| Ok((c.tx.put(&backup)?, c.log(EventKind::BackupCreated, None, None)?)))
+        .unwrap();
+    phone.sync(later(3_000));
+    let item = &phone.active()[0];
+    assert_eq!((item.created_at, item.updated_at), (later(1_000), later(3_000)));
+    let report = phone.app.session.security_report(later(3_000)).unwrap();
+    assert_eq!(report.of_kind(crate::guard::FindingKind::BackupOutdated).count(), 1);
+}
+
+/// Un code à compteur en attente n'avance que son générateur : ni un autre, ni un code retiré.
+#[test]
+fn compteur_d_un_generateur_remplace() {
+    let other = HOTP.replace("GEZDG", "MFRGG");
+    for replacement in [Some(TOTP), Some(other.as_str()), None] {
+        let mut phone = phone();
+        let id = phone.add(with_otp(login(phone.app.home(), "Compteur", "ada", "p", "banque.fr"), HOTP));
+        let next = phone.reader().next_code(id, &site("banque.fr"), NOW).unwrap();
+        phone.deposits.push(next.deposit);
+        let mut item = phone.app.session.item(id).unwrap();
+        if let Payload::Login(login) = &mut item.payload {
+            login.otp = replacement.map(Into::into);
+        }
+        phone.app.save_at(item, later(1));
+        phone.refresh();
+        let code_of = |reader: &mut Autofill| {
+            let bank = site("banque.fr");
+            let shown = reader.code(id, &bank, NOW).map_err(|error| error.code);
+            (shown, reader.next_code(id, &bank, NOW).map(|next| next.value).map_err(|error| error.code))
+        };
+        // Sans le dépôt en attente, puis avec, puis versé.
+        let key = &phone.app.keys.autofill;
+        let expected = code_of(&mut Autofill::open(key, &phone.snapshot, &[]).unwrap());
+        assert_eq!(code_of(&mut phone.reader()), expected, "{replacement:?}");
+        phone.sync(later(2));
+        assert_eq!(code_of(&mut phone.reader()), expected, "{replacement:?}");
     }
 }
 
@@ -734,7 +862,7 @@ fn registre_borne() {
 #[derive(Clone, Debug)]
 enum Step {
     Extension { service: usize, user: usize, password: u8 },
-    App { password: u8 },
+    App { password: u8, ingest: bool },
     Sync { delete: bool },
 }
 
@@ -742,7 +870,7 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         4 => (0..3usize, 0..3usize, any::<u8>())
             .prop_map(|(service, user, password)| Step::Extension { service, user, password }),
-        1 => any::<u8>().prop_map(|password| Step::App { password }),
+        2 => any::<(u8, bool)>().prop_map(|(password, ingest)| Step::App { password, ingest }),
         2 => any::<bool>().prop_map(|delete| Step::Sync { delete }),
     ]
 }
@@ -765,8 +893,10 @@ proptest! {
                     phone.save(service, ["ada", "bob", ""][user], &password, now);
                     given.insert(password);
                 }
-                Step::App { password } => {
-                    phone.sync(now);
+                Step::App { password, ingest } => {
+                    if ingest {
+                        phone.sync(now);
+                    }
                     if let Some(item) = phone.active().into_iter().next() {
                         let password = format!("q{password}");
                         let saved = phone.app.session.save_item(with_password(item, &password), now).unwrap();
@@ -785,13 +915,14 @@ proptest! {
             }
         }
         // L'extension montre avant l'ingestion ce que l'app montrera après.
-        let mut seen: Vec<_> = phone.reader().list(Wanted::Password, &[], "").others;
+        let shown = |reader: Autofill| -> Vec<_> {
+            let entries = reader.list(Wanted::Password, &[], "").others.into_iter();
+            entries.map(|e| (reader.credential(e.id, &Destination::ChosenByUser).unwrap(), e)).collect()
+        };
+        let seen = shown(phone.reader());
         phone.sync(later(1_000_000));
         phone.deposits.clear();
-        let mut after = phone.reader().list(Wanted::Password, &[], "").others;
-        seen.sort_by_key(|entry| entry.id);
-        after.sort_by_key(|entry| entry.id);
-        prop_assert_eq!(seen, after);
+        prop_assert_eq!(seen, shown(phone.reader()));
 
         let mut kept = std::collections::HashSet::new();
         for item in phone.active() {

@@ -188,10 +188,16 @@ impl Session {
         let projects: HashSet<Id> = engine.ids::<Project>().into_iter().collect();
         self.change(now, |change| {
             let mut outcome = ImportOutcome::default();
+            // Un fichier de KeyForge garde les identifiants : le relire, c'est vouloir ses entrées, même
+            // effacées sur un autre appareil. Un doublon, encore là, compte aussi.
+            let mut wanted = Vec::new();
             for (item, status) in items.iter().zip(statuses) {
                 match status {
                     ImportStatus::Incomplete => outcome.incomplete += 1,
-                    ImportStatus::Duplicate if !keep_duplicates => outcome.duplicates += 1,
+                    ImportStatus::Duplicate if !keep_duplicates => {
+                        outcome.duplicates += 1;
+                        wanted.extend(change.tx.item(item.id).map(|item| item.id));
+                    }
                     _ => {
                         let mut item = settled(item, vault, now);
                         if !taken.insert(item.id) {
@@ -202,8 +208,13 @@ impl Session {
                         }
                         change.tx.put(&item)?;
                         outcome.created.push(item.id);
+                        wanted.push(item.id);
                     }
                 }
+            }
+            if !wanted.is_empty() {
+                change.unremarkable();
+                change.sync_state()?.restored(wanted, now);
             }
             if !outcome.created.is_empty() {
                 let count = outcome.created.len() as u64;

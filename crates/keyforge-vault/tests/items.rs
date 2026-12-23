@@ -273,6 +273,14 @@ fn versions_restaurees_d_une_sauvegarde() {
     assert_eq!(kept.len(), HISTORY_MAX);
     assert_eq!(password(&kept[0].item), "24");
     let other = engine.create_vault("Autre", NOW).unwrap().id;
+    // Versée comme la dernière, elle reste, même si l'horloge a reculé ; deux fois, elle est une.
+    let late = Revision { replaced_at: Millis(1), ..revision(50) };
+    for _ in 0..2 {
+        engine.transaction(|tx| tx.add_revision(late.clone())).unwrap();
+        let kept = engine.revisions(item.id).unwrap();
+        assert_eq!((kept[0].id, kept.len()), (late.id, HISTORY_MAX));
+        assert!(kept[0].replaced_at > kept[1].replaced_at);
+    }
     let mut astray = revision(99);
     astray.item.vault = other;
     assert!(matches!(engine.put(&astray), Err(VaultError::RevisionMismatch)));
@@ -327,4 +335,48 @@ fn restaurer_une_version_identique_sort_de_la_corbeille() {
     assert_eq!(engine.restore_revision(first, later(4)).unwrap(), Saved::Updated);
     assert_eq!(engine.item(item.id).unwrap().trashed_at, None);
     assert_eq!(engine.revisions(item.id).unwrap().len(), 2, "aucune version de plus");
+}
+
+/// Tout ce qui disparaît dans une transaction se voit, quelle que soit l'opération.
+#[test]
+fn ce_qui_a_disparu() {
+    let (mut engine, _) = memory();
+    let home = engine.vaults()[0].id;
+    let other = engine.create_vault("Travail", NOW).unwrap();
+    let (purged, inside, moved, back) =
+        (note(home, "a", "1"), note(other.id, "b", "2"), note(other.id, "c", "3"), note(home, "d", "4"));
+    for item in [&purged, &inside, &moved, &back] {
+        engine.put(item).unwrap();
+    }
+    let project = Project {
+        id: Id::random(),
+        name: "Site".into(),
+        description: String::new(),
+        environments: Vec::new(),
+        created_at: NOW,
+        updated_at: NOW,
+    };
+    engine.put(&project).unwrap();
+    engine
+        .transaction(|tx| {
+            assert_eq!(tx.removed()?, Removed::default());
+            // Modifiés avant d'être effacés : c'est l'état d'avant la transaction qui compte.
+            tx.put(&Item { title: "modifiée".into(), ..purged.clone() })?;
+            tx.purge(purged.id)?;
+            tx.put(&Project { name: "Autre".into(), ..project.clone() })?;
+            tx.remove::<Project>(project.id)?;
+            tx.move_to(moved.id, home, NOW)?;
+            tx.delete_vault(other.id)?;
+            // Créée puis effacée, effacée puis remise : rien n'a disparu.
+            let brief = note(home, "e", "5");
+            tx.put(&brief)?;
+            tx.purge(brief.id)?;
+            tx.purge(back.id)?;
+            tx.put(&back)?;
+            let removed = tx.removed()?;
+            assert_eq!(removed.items, [purged.clone(), inside.clone()]);
+            assert_eq!((removed.vaults, removed.projects), (vec![other.clone()], vec![project.clone()]));
+            Ok::<_, VaultError>(())
+        })
+        .unwrap();
 }

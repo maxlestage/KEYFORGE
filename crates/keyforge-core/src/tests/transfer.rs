@@ -201,13 +201,16 @@ fn json_hostile() {
     let mut future = note(home, "Futur", "x");
     (future.created_at, future.updated_at) = (Millis(u64::MAX), Millis(u64::MAX));
     future.trashed_at = Some(Millis(0));
-    let items = [taken, settings, future];
+    let mut state = note(home, "État", "x");
+    state.id = SyncPart::id_of(1);
+    let items = [taken, settings, future, state];
     let json = crate::formats::export_plaintext_json(&[], &items, NOW).unwrap();
     let pending = read(&t, "x.json", json.expose());
     let preview = t.session.preview_import(&pending, home).unwrap();
     assert_eq!(preview.lines[0].notices, [NoticeKind::VaultReplaced]);
     let created = t.session.import(&pending, home, false, NOW).unwrap().created;
     assert!(!created.contains(&home) && !created.contains(&Settings::ID));
+    assert!(!created.contains(&SyncPart::id_of(1)));
     let future = t.session.item(created[2]).unwrap();
     assert_eq!((future.created_at, future.updated_at, future.trashed_at), (NOW, NOW, Some(NOW)));
     let mut t = t.reopen(later(1));

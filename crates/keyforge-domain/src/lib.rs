@@ -22,6 +22,6 @@ pub use item::{
 pub use record::{
     BackupMode, BackupRecord, Compartment, Contact, ContactStatus, Event, EventKind, FileRecord, Identity,
     IdentityStatus, IdentityType, KeyMaterial, Project, PublicKey, PublicKeyAlgorithm, Record, RecordKind,
-    Revision, Settings, ShareSession, Vault,
+    Revision, Settings, ShareSession, SyncPart, Vault,
 };
 pub use secret::{SecretBytes, SecretString};

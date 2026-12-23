@@ -31,6 +31,8 @@ pub enum RecordKind {
     Project = 11,
     /// Les réglages.
     Settings = 12,
+    /// Un morceau de l'état de la synchronisation.
+    Sync = 13,
 }
 
 impl RecordKind {
@@ -49,6 +51,7 @@ impl RecordKind {
             10 => RecordKind::File,
             11 => RecordKind::Project,
             12 => RecordKind::Settings,
+            13 => RecordKind::Sync,
             _ => return None,
         })
     }
@@ -397,6 +400,8 @@ pub enum EventKind {
     SecretAccessed,
     /// Remplissage automatique.
     AutoFilled,
+    /// Changements reçus des autres appareils.
+    Synced,
     /// Sauvegarde exportée.
     BackupCreated,
     /// Sauvegarde vérifiée.
@@ -596,6 +601,34 @@ impl Settings {
     }
 }
 
+/// Un morceau de ce que l'appareil retient de la synchronisation : les versions convenues et les
+/// traces de suppression, dont `keyforge-sync` connaît le sens. Propre à cette base : ni sauvegardé,
+/// ni exporté.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncPart {
+    /// Toujours un [`SyncPart::id_of`].
+    pub id: Id,
+    /// Le contenu. Il porte des noms de coffres et des empreintes de contenus.
+    pub state: SecretString,
+}
+
+impl SyncPart {
+    /// L'identifiant du morceau `number`.
+    pub const fn id_of(number: u8) -> Id {
+        let [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o] = *b"keyforge:synchr";
+        Id::from_bytes([a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, number])
+    }
+
+    /// Vérifie les règles métier.
+    pub fn validate(&self) -> Result<()> {
+        let [.., number] = *self.id.as_bytes();
+        if self.id != Self::id_of(number) {
+            return Err(DomainError::Invalid("état de la synchronisation"));
+        }
+        required(self.state.expose(), 32 * Limits::NOTE, "état de la synchronisation")
+    }
+}
+
 record!(Vault, Vault, |_v| Compartment::System);
 record!(Item, Item, |i| Compartment::Vault(i.vault));
 record!(Revision, Revision, |r| Compartment::Vault(r.item.vault));
@@ -608,6 +641,7 @@ record!(BackupRecord, Backup, |_b| Compartment::System);
 record!(FileRecord, File, |f| Compartment::Vault(f.vault));
 record!(Project, Project, |_p| Compartment::System);
 record!(Settings, Settings, |_s| Compartment::System);
+record!(SyncPart, Sync, |_s| Compartment::System);
 
 #[cfg(test)]
 mod tests {
@@ -615,11 +649,11 @@ mod tests {
 
     #[test]
     fn valeurs_de_type_stables() {
-        for value in 1..=12u8 {
+        for value in 1..=13u8 {
             assert_eq!(RecordKind::from_u8(value).map(|k| k as u8), Some(value));
         }
         assert_eq!(RecordKind::from_u8(0), None);
-        assert_eq!(RecordKind::from_u8(13), None);
+        assert_eq!(RecordKind::from_u8(14), None);
     }
 
     #[test]
@@ -630,6 +664,14 @@ mod tests {
         assert_eq!(settings.validate(), Err(DomainError::TooLong("réglages")));
         let other = Settings { id: Id::random(), values: serde_json::Map::new() };
         assert_eq!(other.validate(), Err(DomainError::Invalid("réglages")));
+    }
+
+    #[test]
+    fn un_etat_de_synchronisation_a_sa_place() {
+        let part = |id| SyncPart { id, state: "{}".into() };
+        assert!(part(SyncPart::id_of(0)).validate().is_ok() && part(SyncPart::id_of(255)).validate().is_ok());
+        assert_ne!(SyncPart::id_of(0), SyncPart::id_of(1));
+        assert!(part(Settings::ID).validate().is_err());
     }
 
     #[test]
