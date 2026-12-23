@@ -1135,8 +1135,8 @@ fn privacy(l: Lang) -> Doc {
                 "hosting",
                 t("Hébergement et journaux", "Hosting and logs"),
                 vec![Block::P(t(
-                    "Le site est hébergé par Render (Render Services, Inc.). Comme tout hébergeur, celui-ci traite des journaux techniques (adresse IP, page demandée, date) nécessaires au fonctionnement et à la sécurité du service. L'éditeur ne les utilise pas pour mesurer l'audience ni pour vous profiler.",
-                    "The website is hosted by Render (Render Services, Inc.). Like any host, it processes technical logs (IP address, requested page, date) needed to run and secure the service. The publisher doesn't use them to measure audience or profile you.",
+                    "Le site est hébergé par GitHub Pages (GitHub, Inc.). Comme tout hébergeur, celui-ci traite des journaux techniques (adresse IP, page demandée, date) nécessaires au fonctionnement et à la sécurité du service. L'éditeur ne les utilise pas pour mesurer l'audience ni pour vous profiler.",
+                    "The website is hosted by GitHub Pages (GitHub, Inc.). Like any host, it processes technical logs (IP address, requested page, date) needed to run and secure the service. The publisher doesn't use them to measure audience or profile you.",
                 ))],
             ),
             sec(
@@ -1254,8 +1254,8 @@ fn legal(l: Lang) -> Doc {
                 "host",
                 t("Hébergeur", "Host"),
                 vec![Block::P(t(
-                    "Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis.",
-                    "Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, United States.",
+                    "GitHub, Inc. (GitHub Pages), 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.",
+                    "GitHub, Inc. (GitHub Pages), 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, United States.",
                 ))],
             ),
             sec(
