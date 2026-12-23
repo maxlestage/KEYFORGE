@@ -850,8 +850,8 @@ fn changelog(l: Lang) -> Doc {
                             "Vault sync through your iCloud Keychain, optional and off by default: end-to-end encrypted by Apple, with the vault still sealed by Brocolis 🥦.",
                         ),
                         t(
-                            "Découverte animée en trois écrans, thème sombre «\u{a0}forge\u{a0}».",
-                            "Animated three-screen onboarding, dark “forge” theme.",
+                            "Découverte animée en trois écrans, thème «\u{a0}forge\u{a0}» clair ou sombre, barre latérale sur iPad.",
+                            "Animated three-screen onboarding, light or dark “forge” theme, sidebar on iPad.",
                         ),
                     ],
                 ))],

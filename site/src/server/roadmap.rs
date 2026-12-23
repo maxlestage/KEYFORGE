@@ -238,15 +238,15 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "appearance",
-        state: State::InProgress,
+        state: State::Available,
         icon: "sun",
         title: (
             "Un mode clair, en plus du sombre",
             "A light mode, besides the dark one",
         ),
         text: (
-            "Aujourd'hui, l'app est toujours sombre. Elle suivra l'apparence de l'appareil, ou celle que vous choisirez dans ses réglages.",
-            "Today, the app is always dark. It will follow the device's appearance, or the one you choose in its settings.",
+            "L'app suit l'apparence de l'appareil, ou celle que vous choisissez dans ses réglages.",
+            "The app follows the device's appearance, or the one you choose in its settings.",
         ),
     },
     Entry {
@@ -255,8 +255,8 @@ pub const ROADMAP: &[Entry] = &[
         icon: "phone",
         title: ("Une vraie place sur iPad", "A proper home on iPad"),
         text: (
-            "KeyForge fonctionne déjà sur iPad\u{202f}; il gagne une barre latérale et des écrans pensés pour cette taille.",
-            "KeyForge already runs on iPad; it is getting a sidebar and screens designed for that size.",
+            "KeyForge a déjà une barre latérale sur iPad\u{202f}; ses écrans vont profiter de toute la largeur, avec la liste et la fiche côte à côte.",
+            "KeyForge already has a sidebar on iPad; its screens will use the full width, with the list and the entry side by side.",
         ),
     },
     // ----- Les modules à venir ---------------------------------------------------------
