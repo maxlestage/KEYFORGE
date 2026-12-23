@@ -39,6 +39,7 @@ keyforge-files = { path = "crates/keyforge-files" }
 keyforge-vault = { path = "crates/keyforge-vault" }
 keyforge-developer = { path = "crates/keyforge-developer" }
 keyforge-share = { path = "crates/keyforge-share" }
+keyforge-sync = { path = "crates/keyforge-sync" }
 keyforge-recovery = { path = "crates/keyforge-recovery" }
 keyforge-core = { path = "crates/keyforge-core" }
 keyforge-testkit = { path = "crates/keyforge-testkit" }
@@ -70,6 +71,8 @@ base64 = "0.22"
 csv = "1"
 data-encoding = "2"
 percent-encoding = "2"
+# La liste des suffixes publics (co.uk, github.io…), compilée : rien n'est téléchargé.
+psl = "2"
 thiserror = "2"
 
 # Pont Swift.

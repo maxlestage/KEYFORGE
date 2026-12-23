@@ -19,7 +19,7 @@ impl Id {
     }
 
     /// Relit 16 octets.
-    pub fn from_bytes(bytes: [u8; 16]) -> Self {
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
         Id(Uuid::from_bytes(bytes))
     }
 

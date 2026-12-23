@@ -22,6 +22,8 @@ struct Disk {
     synced: Vec<u8>,
     /// Les opérations d'écriture encore permises.
     budget: Option<usize>,
+    /// La panne ne touche qu'une opération.
+    transient: bool,
     fault: Fault,
     operations: usize,
 }
@@ -36,6 +38,7 @@ impl FaultyDisk {
             current: content.clone(),
             synced: content,
             budget: None,
+            transient: false,
             fault: Fault::DiskFull,
             operations: 0,
         })))
@@ -51,6 +54,11 @@ impl FaultyDisk {
         disk.budget = Some(operations);
         disk.fault = fault;
         disk.operations = 0;
+    }
+
+    /// La prochaine panne ne touchera qu'une opération, puis le disque remarchera.
+    pub fn heal_on_failure(&self) {
+        self.lock().transient = true;
     }
 
     /// Répare le disque ; rend le nombre d'opérations faites depuis [`Self::fail_after`].
@@ -73,7 +81,12 @@ impl FaultyDisk {
         disk.operations += 1;
         match &mut disk.budget {
             None => true,
-            Some(0) => false,
+            Some(0) => {
+                if disk.transient {
+                    disk.budget = None;
+                }
+                false
+            }
             Some(left) => {
                 *left -= 1;
                 true

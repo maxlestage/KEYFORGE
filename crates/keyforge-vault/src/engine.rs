@@ -158,7 +158,19 @@ impl VaultEngine {
     /// juste après, ou si la base rend une erreur, l'une ou l'autre paire l'ouvre, jamais un
     /// mélange : essayer l'ancienne puis la nouvelle.
     pub fn rotate_master(&mut self, new: &MasterKeys, now: Millis) -> Result<()> {
+        self.rotate_master_with(new, now, |_| Ok(()))
+    }
+
+    /// [`Self::rotate_master`], avec d'autres changements dans la même transaction (une ligne
+    /// de journal).
+    pub fn rotate_master_with<E: From<VaultError>>(
+        &mut self,
+        new: &MasterKeys,
+        now: Millis,
+        body: impl FnOnce(&mut VaultTx<'_>) -> core::result::Result<(), E>,
+    ) -> core::result::Result<(), E> {
         let mut tx = VaultTx::new(&mut self.store, &mut self.state, new);
+        body(&mut tx)?;
         tx.rewrap_keys()?;
         let dates = KeyDates { master: now, ..tx.state.dates };
         tx.commit(Commit { dates: Some(dates), ..Commit::default() })?;
@@ -169,10 +181,21 @@ impl VaultEngine {
     /// Renouvelle toutes les clés de données et rescelle chaque enregistrement, en une
     /// transaction. [`Self::compact`] rend ensuite au système la place des anciens scellés.
     pub fn rotate_data_keys(&mut self, now: Millis) -> Result<()> {
+        self.rotate_data_keys_with(now, |_| Ok(()))
+    }
+
+    /// [`Self::rotate_data_keys`], avec d'autres changements dans la même transaction.
+    pub fn rotate_data_keys_with<E: From<VaultError>>(
+        &mut self,
+        now: Millis,
+        body: impl FnOnce(&mut VaultTx<'_>) -> core::result::Result<(), E>,
+    ) -> core::result::Result<(), E> {
         let mut tx = self.tx();
+        body(&mut tx)?;
         tx.renew_keys()?;
         let dates = KeyDates { data: now, ..tx.state.dates };
-        tx.commit(Commit { dates: Some(dates), ..Commit::default() })
+        tx.commit(Commit { dates: Some(dates), ..Commit::default() })?;
+        Ok(())
     }
 
     /// Relit toute la base depuis le disque, authentifie et décode chaque enregistrement,

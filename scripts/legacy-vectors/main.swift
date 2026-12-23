@@ -113,6 +113,37 @@ let fifty: [VaultItem] = (0..<50).map(numbered)
 /// Un coffre d'avant les codes de validation et les suppressions.
 let old: [VaultItem] = Array(varied.prefix(2)) + [item(20, "Ancienne entrée", "vieux", "vieux.example", "FACTICE-vieux")]
 
+/// Les coffres de deux appareils, à fusionner par `VaultMerge` : toutes les combinaisons d'une
+/// entrée absente, ancienne ou récente de chaque côté, et d'une suppression absente, antérieure,
+/// au même instant ou postérieure de chaque côté.
+let (mergeLocal, mergeCloud): (VaultContents, VaultContents) = {
+    var local = VaultContents(), cloud = VaultContents()
+    let versions: [Double?] = [nil, 0, 100.25, 200.5]
+    let deletions: [Double?] = [nil, 50, 100.25, 300]
+    var n = 2000
+    for localVersion in versions {
+        for cloudVersion in versions {
+            for localDeletion in deletions {
+                for cloudDeletion in deletions {
+                    n += 1
+                    func version(_ where_: String, _ at: Double) -> VaultItem {
+                        item(n, "Fusion \(n) \(where_)", "moi", "fusion\(n).example", "FACTICE-\(where_)-\(n)",
+                             notes: "version \(at) \(where_)", created: Double(n % 5), updated: at - Double(n % 5))
+                    }
+                    if let at = localVersion { local.items.append(version("local", at)) }
+                    if let at = cloudVersion { cloud.items.append(version("icloud", at)) }
+                    if let at = localDeletion { local.deleted[uuid(n).uuidString] = t0.addingTimeInterval(at) }
+                    if let at = cloudDeletion { cloud.deleted[uuid(n).uuidString] = t0.addingTimeInterval(at) }
+                }
+            }
+        }
+    }
+    // Une suppression de plus d'un an compte encore, une dernière fois.
+    cloud.items.append(item(3000, "Supprimée depuis longtemps", created: -9e7))
+    local.deleted[uuid(3000).uuidString] = t0.addingTimeInterval(-8e7)
+    return (local, cloud)
+}()
+
 // MARK: Écriture
 
 func generate() throws {
@@ -187,7 +218,15 @@ func generate() throws {
         "bundle": bundle.base64,
     ]))
 
+    // En dernier : ce qui précède garde les mêmes octets.
+    let cloudKey = Brocolis.randomBytes(32)
+    try write("merge-local.sealed.txt", VaultSeal.seal(mergeLocal, key: key, crypto: crypto))
+    try write("merge-cloud.sealed.txt", VaultSeal.seal(mergeCloud, key: cloudKey, crypto: crypto))
+    let merged = VaultMerge.merge(mergeLocal, mergeCloud, now: t0.addingTimeInterval(86_400))
+    try write("merge.expected.json", pretty(expected(merged.items)))
+
     try write("secrets.json", pretty([
+        "cloudKeyHex": hex(cloudKey),
         "warning": "FACTICE : clés et phrase publiques, faites pour les tests. Ne jamais s'en servir.",
         "vaultKeyHex": hex(key),
         "phrase": phrase,

@@ -290,3 +290,32 @@ fn erreurs_et_debug_sans_secret() {
     let storage: VaultError = StorageError::Full.into();
     assert_eq!(storage.to_string(), "espace insuffisant sur l'appareil");
 }
+
+/// Une ligne de journal, un réglage : écrits dans la même transaction que le renouvellement.
+#[test]
+fn renouveler_les_cles_avec_autre_chose() {
+    let (mut engine, _) = memory();
+    populate(&mut engine);
+    let settings = Settings { id: Settings::ID, values: serde_json::Map::new() };
+    let generation = engine.generation();
+    let new = MasterKeys::random();
+    engine.rotate_master_with(&new, later(10), |tx| tx.put(&settings)).unwrap();
+    assert_eq!(engine.generation(), generation + 1);
+    assert_eq!(engine.get::<Settings>(Settings::ID).unwrap(), Some(settings));
+    engine.rotate_data_keys_with(later(20), |tx| tx.remove::<Settings>(Settings::ID).map(|_| ())).unwrap();
+    assert_eq!(engine.generation(), generation + 2);
+    assert_eq!(engine.get::<Settings>(Settings::ID).unwrap(), None);
+    engine.verify().unwrap();
+
+    // Refusé : ni les clés, ni le reste ne changent.
+    let before = dump(&engine);
+    let refused = engine.rotate_master_with(&MasterKeys::random(), later(30), |_| Err(VaultError::NotFound));
+    assert!(matches!(refused, Err(VaultError::NotFound)));
+    let refused = engine.rotate_data_keys_with(later(30), |_| Err(VaultError::NotFound));
+    assert!(matches!(refused, Err(VaultError::NotFound)));
+    assert_eq!(
+        (dump(&engine), engine.key_dates()),
+        (before, KeyDates { master: later(10), data: later(20) })
+    );
+    engine.verify().unwrap();
+}

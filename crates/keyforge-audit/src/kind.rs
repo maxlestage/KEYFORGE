@@ -3,10 +3,13 @@ use serde::{Deserialize, Serialize};
 
 /// Tous les types d'événements, dans l'ordre d'affichage. Un type ajouté au domaine empêche
 /// [`label`] de compiler : l'ajouter ici en même temps.
-pub const ALL_KINDS: [EventKind; 27] = [
+pub const ALL_KINDS: [EventKind; 37] = [
     EventKind::Unlocked,
     EventKind::UnlockFailed,
     EventKind::Locked,
+    EventKind::VaultCreated,
+    EventKind::VaultUpdated,
+    EventKind::VaultDeleted,
     EventKind::ItemCreated,
     EventKind::ItemUpdated,
     EventKind::ItemTrashed,
@@ -22,14 +25,21 @@ pub const ALL_KINDS: [EventKind; 27] = [
     EventKind::IdentityCreated,
     EventKind::IdentityRotated,
     EventKind::IdentityRevoked,
+    EventKind::IdentityDeleted,
     EventKind::ContactAdded,
+    EventKind::ContactUpdated,
     EventKind::ContactVerified,
     EventKind::ContactRevoked,
+    EventKind::ContactDeleted,
     EventKind::ShareSent,
     EventKind::ShareReceived,
     EventKind::ShareRejected,
+    EventKind::ProjectCreated,
+    EventKind::ProjectUpdated,
+    EventKind::ProjectDeleted,
     EventKind::KeysRotated,
     EventKind::SettingsChanged,
+    EventKind::JournalCleared,
     EventKind::IntegrityAlert,
 ];
 
@@ -39,7 +49,7 @@ pub const ALL_KINDS: [EventKind; 27] = [
 pub enum Category {
     /// Ouvertures et verrouillages.
     Access,
-    /// Vie des entrées.
+    /// Vie des coffres, des entrées et des projets.
     Items,
     /// Usage des secrets.
     Usage,
@@ -69,7 +79,13 @@ pub enum Severity {
 pub fn category(kind: EventKind) -> Category {
     match kind {
         EventKind::Unlocked | EventKind::UnlockFailed | EventKind::Locked => Category::Access,
-        EventKind::ItemCreated
+        EventKind::VaultCreated
+        | EventKind::VaultUpdated
+        | EventKind::VaultDeleted
+        | EventKind::ProjectCreated
+        | EventKind::ProjectUpdated
+        | EventKind::ProjectDeleted
+        | EventKind::ItemCreated
         | EventKind::ItemUpdated
         | EventKind::ItemTrashed
         | EventKind::ItemRestored
@@ -83,11 +99,17 @@ pub fn category(kind: EventKind) -> Category {
         EventKind::IdentityCreated
         | EventKind::IdentityRotated
         | EventKind::IdentityRevoked
+        | EventKind::IdentityDeleted
         | EventKind::ContactAdded
+        | EventKind::ContactUpdated
         | EventKind::ContactVerified
-        | EventKind::ContactRevoked => Category::Identity,
+        | EventKind::ContactRevoked
+        | EventKind::ContactDeleted => Category::Identity,
         EventKind::ShareSent | EventKind::ShareReceived | EventKind::ShareRejected => Category::Share,
-        EventKind::KeysRotated | EventKind::SettingsChanged | EventKind::IntegrityAlert => Category::Security,
+        EventKind::KeysRotated
+        | EventKind::SettingsChanged
+        | EventKind::JournalCleared
+        | EventKind::IntegrityAlert => Category::Security,
     }
 }
 
@@ -96,12 +118,17 @@ pub fn severity(kind: EventKind) -> Severity {
     match kind {
         EventKind::UnlockFailed | EventKind::ShareRejected | EventKind::IntegrityAlert => Severity::Warning,
         EventKind::ItemPurged
+        | EventKind::VaultDeleted
+        | EventKind::ProjectDeleted
         | EventKind::Exported
         | EventKind::BackupRestored
         | EventKind::IdentityRevoked
+        | EventKind::IdentityDeleted
+        | EventKind::ContactDeleted
         | EventKind::ContactRevoked
         | EventKind::KeysRotated
-        | EventKind::SettingsChanged => Severity::Notice,
+        | EventKind::SettingsChanged
+        | EventKind::JournalCleared => Severity::Notice,
         _ => Severity::Info,
     }
 }
@@ -109,9 +136,12 @@ pub fn severity(kind: EventKind) -> Severity {
 /// Le nom d'un événement, pour l'interface.
 pub fn label(kind: EventKind) -> &'static str {
     match kind {
-        EventKind::Unlocked => "Coffre ouvert",
+        EventKind::Unlocked => "KeyForge déverrouillé",
         EventKind::UnlockFailed => "Ouverture refusée",
-        EventKind::Locked => "Coffre verrouillé",
+        EventKind::Locked => "KeyForge verrouillé",
+        EventKind::VaultCreated => "Coffre créé",
+        EventKind::VaultUpdated => "Coffre modifié",
+        EventKind::VaultDeleted => "Coffre supprimé",
         EventKind::ItemCreated => "Entrée créée",
         EventKind::ItemUpdated => "Entrée modifiée",
         EventKind::ItemTrashed => "Entrée mise à la corbeille",
@@ -127,14 +157,21 @@ pub fn label(kind: EventKind) -> &'static str {
         EventKind::IdentityCreated => "Identité créée",
         EventKind::IdentityRotated => "Identité renouvelée",
         EventKind::IdentityRevoked => "Identité révoquée",
+        EventKind::IdentityDeleted => "Identité supprimée",
         EventKind::ContactAdded => "Contact ajouté",
+        EventKind::ContactUpdated => "Contact modifié",
         EventKind::ContactVerified => "Contact vérifié",
         EventKind::ContactRevoked => "Contact révoqué",
+        EventKind::ContactDeleted => "Contact supprimé",
         EventKind::ShareSent => "Secret envoyé",
         EventKind::ShareReceived => "Secret reçu",
         EventKind::ShareRejected => "Message refusé",
+        EventKind::ProjectCreated => "Projet créé",
+        EventKind::ProjectUpdated => "Projet modifié",
+        EventKind::ProjectDeleted => "Projet supprimé",
         EventKind::KeysRotated => "Clés du coffre renouvelées",
         EventKind::SettingsChanged => "Réglage de sécurité modifié",
+        EventKind::JournalCleared => "Journal effacé",
         EventKind::IntegrityAlert => "Anomalie d'intégrité",
     }
 }
@@ -173,5 +210,7 @@ mod tests {
             assert_eq!(severity(kind) == Severity::Warning, refusal);
         }
         assert_eq!(category(EventKind::Exported), Category::Backup);
+        // Un journal vidé pour cacher quelque chose le dit encore.
+        assert_eq!(severity(EventKind::JournalCleared), Severity::Notice);
     }
 }

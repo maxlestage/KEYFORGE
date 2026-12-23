@@ -5,7 +5,7 @@ use crate::{IntegrityFault, Result, VaultError};
 use keyforge_crypto::{Context, SymmetricKey};
 use keyforge_domain::{
     BackupRecord, Compartment, Contact, Event, FileRecord, Id, Identity, Item, KeyMaterial, Project, Record,
-    RecordKind, Revision, ShareSession, Vault,
+    RecordKind, Revision, Settings, ShareSession, Vault,
 };
 use keyforge_storage::MAX_VALUE;
 use std::io;
@@ -169,6 +169,7 @@ pub(crate) fn view(
         RecordKind::Backup => View::none(read!(BackupRecord)),
         RecordKind::File => View::none(read!(FileRecord)),
         RecordKind::Project => View::none(read!(Project)),
+        RecordKind::Settings => View::none(read!(Settings)),
     };
     Ok((kind, view))
 }

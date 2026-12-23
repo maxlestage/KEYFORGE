@@ -1,0 +1,264 @@
+use crate::testing::*;
+use crate::{ErrorCode, NewIdentityKind, Session, SshAlgorithm, signing_key_fingerprint};
+use keyforge_domain::{
+    EventKind, Id, Identity, IdentityRef, IdentityStatus, IdentityType, Item, KeyMaterial, Millis, Payload,
+    PublicKeyAlgorithm, SecretBytes, SecretString,
+};
+use keyforge_identity::ssh::{SshPrivateKey, SshPublicKey};
+use keyforge_testkit::NOW;
+use std::fs;
+
+const LOCKED_KEY: &str = include_str!("../../../keyforge-identity/tests/fixtures/ssh/ed25519_ctr");
+const RSA_KEY: &str = include_str!("../../../keyforge-identity/tests/fixtures/ssh/rsa");
+const CERTIFICATE: &[u8] = include_bytes!("../../../keyforge-identity/tests/fixtures/x509/p256.pem");
+const CERTIFICATE_KEY: &str = include_str!("../../../keyforge-identity/tests/fixtures/x509/p256.key");
+const OTHER_KEY: &str = include_str!("../../../keyforge-identity/tests/fixtures/x509/feuille.key");
+
+const WEEK: u64 = 7;
+
+fn days(days: u64) -> Millis {
+    NOW.plus_days(days)
+}
+
+fn last_event(session: &Session) -> (EventKind, Option<Id>) {
+    let last = session.journal().last().unwrap();
+    (last.kind, last.subject)
+}
+
+fn count<T: keyforge_domain::Record>(session: &Session) -> usize {
+    session.engine().unwrap().ids::<T>().len()
+}
+
+#[test]
+fn creer_chaque_type() {
+    let mut test = session();
+    for (kind, identity_type, algorithm) in [
+        (NewIdentityKind::Ssh(SshAlgorithm::Ed25519), IdentityType::Ssh, PublicKeyAlgorithm::Ed25519),
+        (NewIdentityKind::Ssh(SshAlgorithm::P256), IdentityType::Ssh, PublicKeyAlgorithm::P256),
+        (NewIdentityKind::Signing, IdentityType::Signing, PublicKeyAlgorithm::Ed25519),
+        (NewIdentityKind::Brocolis, IdentityType::Brocolis, PublicKeyAlgorithm::BrocolisBundle),
+    ] {
+        let id = test.session.create_identity(" iPhone ", kind, NOW).unwrap();
+        let summary = test.session.identity(id).unwrap();
+        assert_eq!((summary.name.as_str(), summary.identity_type), ("iPhone", identity_type));
+        assert_eq!((summary.algorithm, summary.has_private_key), (Some(algorithm), true));
+        assert_eq!(last_event(&test.session), (EventKind::IdentityCreated, Some(id)));
+        assert!(test.session.identity_share_text(id).unwrap().contains(&summary.fingerprint));
+        assert!(!test.session.identity_public_key(id).unwrap().is_empty());
+    }
+    assert_eq!(code(test.session.create_identity(" ", NewIdentityKind::Signing, NOW)), ErrorCode::Invalid);
+    let test = test.reopen(later(1));
+    assert_eq!(test.session.identities().unwrap().len(), 4);
+    assert_eq!(count::<KeyMaterial>(&test.session), 4);
+}
+
+#[test]
+fn importer_une_cle_ssh() {
+    let mut test = session();
+    let mut import = |key: &str, phrase: Option<&str>| {
+        let phrase = phrase.map(SecretString::from);
+        test.session.import_ssh_identity("Serveur", &key.into(), phrase.as_ref(), NOW)
+    };
+    assert_eq!(code(import(LOCKED_KEY, None)), ErrorCode::PassphraseRequired);
+    assert_eq!(code(import(LOCKED_KEY, Some("autre"))), ErrorCode::WrongPassphrase);
+    assert_eq!(code(import(RSA_KEY, None)), ErrorCode::Unsupported);
+    assert_eq!(code(import("rien", None)), ErrorCode::Damaged);
+    let id = import(LOCKED_KEY, Some("phrase de test")).unwrap();
+    assert_eq!(code(import(LOCKED_KEY, Some("phrase de test"))), ErrorCode::AlreadyExists);
+
+    // Rendue sous une autre phrase, c'est toujours la même clé.
+    let phrase = SecretString::from("nouvelle phrase");
+    let exported = test.session.export_identity_private_key(id, Some(&phrase), NOW).unwrap();
+    assert_eq!(last_event(&test.session), (EventKind::Exported, Some(id)));
+    assert!(SshPrivateKey::import(&exported, None).is_err());
+    let key = SshPrivateKey::import(&exported, Some(&phrase)).unwrap();
+    assert_eq!(key.fingerprint(), test.session.identity(id).unwrap().fingerprint);
+    let line = SshPublicKey::parse(&test.session.identity_public_key(id).unwrap()).unwrap();
+    assert_eq!((line.fingerprint, line.comment.as_str()), (key.fingerprint(), "Serveur"));
+    let empty = SecretString::default();
+    assert_eq!(
+        code(test.session.export_identity_private_key(id, Some(&empty), NOW)),
+        ErrorCode::WeakPassphrase
+    );
+}
+
+#[test]
+fn importer_un_certificat() {
+    let mut test = session();
+    let mut import = |key: Option<&str>| {
+        let key = key.map(SecretString::from);
+        test.session.import_certificate("Site", CERTIFICATE, key.as_ref(), NOW)
+    };
+    assert_eq!(code(import(Some(OTHER_KEY))), ErrorCode::Invalid);
+    let id = import(Some(CERTIFICATE_KEY)).unwrap();
+    assert_eq!(code(import(None)), ErrorCode::AlreadyExists);
+
+    let info = test.session.identity_certificate(id).unwrap();
+    let summary = test.session.identity(id).unwrap();
+    assert_eq!((&summary.fingerprint, summary.expires_at), (&info.sha256, Some(info.not_after)));
+    let exported = test.session.export_identity_private_key(id, None, NOW).unwrap();
+    assert_eq!(exported.expose(), CERTIFICATE_KEY);
+    assert_eq!(code(test.session.renew_identity(id, NOW)), ErrorCode::Refused);
+
+    // Sans sa clé, elle se consulte seulement.
+    test.session.delete_identity(id, NOW).unwrap();
+    let id = test.session.import_certificate("Site", CERTIFICATE, Some(&" ".into()), NOW).unwrap();
+    assert!(!test.session.identity(id).unwrap().has_private_key);
+    assert_eq!(code(test.session.export_identity_private_key(id, None, NOW)), ErrorCode::Refused);
+    let signer = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    assert_eq!(code(test.session.identity_certificate(signer)), ErrorCode::Refused);
+}
+
+#[test]
+fn exporter_les_autres_cles_privees() {
+    let mut test = session();
+    let signer = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let device = test.session.create_identity("iPhone", NewIdentityKind::Brocolis, NOW).unwrap();
+    let phrase = SecretString::from("phrase");
+    let lines = test.session.journal().len();
+    // Une phrase ignorée laisserait croire la clé protégée.
+    assert_eq!(
+        code(test.session.export_identity_private_key(signer, Some(&phrase), NOW)),
+        ErrorCode::Refused
+    );
+    assert_eq!(code(test.session.export_identity_private_key(device, None, NOW)), ErrorCode::Refused);
+    assert_eq!(test.session.journal().len(), lines);
+    let seed = test.session.export_identity_private_key(signer, None, NOW).unwrap();
+    assert_eq!(seed.len(), 64);
+    assert!(!format!("{:?} {:?}", test.session, test.session.identities()).contains(seed.expose()));
+}
+
+#[test]
+fn signer_et_verifier() {
+    let mut test = session();
+    let id = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let signature = test.session.sign_text(id, "bonjour", NOW).unwrap();
+    let verified = test.session.verify_text("bonjour", &signature).unwrap();
+    assert_eq!(verified.identity.unwrap().id, id);
+    let public = test.session.identity_public_key(id).unwrap();
+    assert_eq!(signing_key_fingerprint(&public).unwrap(), verified.fingerprint);
+    assert_eq!(code(test.session.verify_text("Bonjour", &signature)), ErrorCode::Damaged);
+    assert_eq!(code(test.session.verify_text("bonjour", "rien")), ErrorCode::Damaged);
+
+    let path = test.dir.path().join("contrat.pdf");
+    fs::write(&path, b"contenu").unwrap();
+    let of_file = test.session.sign_file(id, &path, NOW).unwrap();
+    assert!(test.session.verify_file(&path, &of_file).is_ok());
+    assert_eq!(code(test.session.verify_text("contenu", &of_file)), ErrorCode::Damaged);
+    fs::write(&path, b"contenu modifie").unwrap();
+    assert_eq!(code(test.session.verify_file(&path, &of_file)), ErrorCode::Damaged);
+    assert_eq!(code(test.session.sign_file(id, &test.dir.path().join("absent"), NOW)), ErrorCode::NotFound);
+
+    // Dans un autre coffre, la signature est juste mais ne désigne personne.
+    let other = session();
+    assert_eq!(other.session.verify_text("bonjour", &signature).unwrap().identity, None);
+
+    test.session.revoke_identity(id, "essai", NOW).unwrap();
+    assert_eq!(code(test.session.sign_text(id, "bonjour", NOW)), ErrorCode::NotUsable);
+    let verified = test.session.verify_text("bonjour", &signature).unwrap();
+    assert!(matches!(verified.identity.unwrap().status, IdentityStatus::Revoked { .. }));
+}
+
+#[test]
+fn renouveler_remplacer_revoquer() {
+    let mut test = session();
+    let old = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let new = test.session.renew_identity(old, later(1)).unwrap();
+    let status = IdentityStatus::Rotated { at: later(1), by: new };
+    assert_eq!(test.session.identity(old).unwrap().status, status);
+    assert_eq!(test.session.identity(new).unwrap().name, "Moi");
+    assert_eq!(code(test.session.renew_identity(old, NOW)), ErrorCode::NotUsable);
+    assert!(test.session.sign_text(new, "x", NOW).is_ok());
+    // Celles en service d'abord.
+    let order: Vec<Id> = test.session.identities().unwrap().iter().map(|i| i.id).collect();
+    assert_eq!(order, [new, old]);
+
+    let third = test.session.create_identity("Autre", NewIdentityKind::Signing, NOW).unwrap();
+    let ssh = NewIdentityKind::Ssh(SshAlgorithm::Ed25519);
+    let ssh = test.session.create_identity("SSH", ssh, NOW).unwrap();
+    assert_eq!(code(test.session.replace_identity(new, ssh, NOW)), ErrorCode::Refused);
+    assert_eq!(code(test.session.replace_identity(new, old, NOW)), ErrorCode::NotUsable);
+    test.session.replace_identity(new, third, NOW).unwrap();
+    assert_eq!(last_event(&test.session), (EventKind::IdentityRotated, Some(new)));
+
+    assert_eq!(code(test.session.revoke_identity(new, " ", NOW)), ErrorCode::Invalid);
+    test.session.revoke_identity(new, "divulguée", NOW).unwrap();
+    assert_eq!(code(test.session.revoke_identity(new, "encore", NOW)), ErrorCode::NotUsable);
+    assert_eq!(code(test.session.identity(Id::random())), ErrorCode::NotFound);
+}
+
+#[test]
+fn supprimer_efface_les_deux_moities() {
+    let mut test = session();
+    let id = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let kept = test.session.create_identity("Autre", NewIdentityKind::Signing, NOW).unwrap();
+    let home = test.home();
+    let entry = test.save(Item::new(home, "Clé", Payload::Identity(IdentityRef { identity: id }), NOW));
+    assert_eq!(code(test.session.delete_identity(id, NOW)), ErrorCode::Refused);
+    test.session.trash(&[entry], NOW).unwrap();
+    test.session.delete_identity(id, NOW).unwrap();
+    assert_eq!(last_event(&test.session), (EventKind::IdentityDeleted, Some(id)));
+    assert_eq!((count::<Identity>(&test.session), count::<KeyMaterial>(&test.session)), (1, 1));
+    assert_eq!(code(test.session.delete_identity(id, NOW)), ErrorCode::NotFound);
+    assert!(test.session.sign_text(kept, "x", NOW).is_ok());
+}
+
+#[test]
+fn les_cles_pre_signees_se_renouvellent_a_l_ouverture() {
+    let mut test = session();
+    let id = test.session.create_identity("iPhone", NewIdentityKind::Brocolis, NOW).unwrap();
+    let state = |session: &Session| {
+        let identity = session.identity_record(id).unwrap();
+        (session.identity_key(&identity).unwrap(), identity)
+    };
+    let first = state(&test.session);
+    let mut test = test.reopen(days(WEEK - 1));
+    assert_eq!(state(&test.session), first, "pas encore échues");
+
+    test = test.reopen(days(WEEK));
+    let second = state(&test.session);
+    assert_eq!(second.1.fingerprint, first.1.fingerprint);
+    assert_ne!((&second.0, &second.1.public_keys), (&first.0, &first.1.public_keys));
+    let rotations = |session: &Session| {
+        session
+            .journal()
+            .iter()
+            .filter(|e| (e.kind, e.subject) == (EventKind::IdentityRotated, Some(id)))
+            .count()
+    };
+    assert_eq!(rotations(&test.session), 1);
+    test = test.reopen(days(WEEK));
+    assert_eq!((rotations(&test.session), state(&test.session)), (1, second.clone()));
+
+    // À la demande, puis plus du tout une fois révoquée.
+    test.session.rotate_prekeys(id, days(WEEK)).unwrap();
+    assert_ne!(state(&test.session).1.public_keys, second.1.public_keys);
+    test.session.revoke_identity(id, "essai", days(WEEK)).unwrap();
+    let revoked = state(&test.session);
+    assert_eq!(code(test.session.rotate_prekeys(id, days(WEEK))), ErrorCode::NotUsable);
+    test = test.reopen(days(100));
+    assert_eq!(state(&test.session), revoked);
+    let signer = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    assert_eq!(code(test.session.rotate_prekeys(signer, NOW)), ErrorCode::Refused);
+}
+
+/// Un état illisible ne doit priver l'utilisateur ni de son coffre, ni de ses autres identités.
+#[test]
+fn une_cle_illisible_n_empeche_pas_l_ouverture() {
+    let mut test = session();
+    let broken = test.session.create_identity("Abîmée", NewIdentityKind::Brocolis, NOW).unwrap();
+    let good = test.session.create_identity("iPhone", NewIdentityKind::Brocolis, NOW).unwrap();
+    let identity = test.session.identity_record(broken).unwrap();
+    let key = test.session.identity_key(&identity).unwrap();
+    let key = KeyMaterial { secret: SecretBytes::from(&b"{}"[..]), ..key };
+    test.session
+        .change(NOW, |change| {
+            change.tx.put(&key)?;
+            change.log(EventKind::IdentityRotated, Some(broken), None)
+        })
+        .unwrap();
+    let before = test.session.identity_public_key(good).unwrap();
+    let test = test.reopen(days(WEEK));
+    assert_ne!(test.session.identity_public_key(good).unwrap(), before);
+    assert_eq!(test.session.identity_key(&identity).unwrap(), key, "laissée en place");
+}

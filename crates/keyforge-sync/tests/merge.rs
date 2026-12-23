@@ -1,0 +1,649 @@
+//! Les cas de fusion, un par un.
+
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+mod common;
+
+use common::{Device, Keychain, document, note, settle, text};
+use keyforge_domain::{Id, Item, Login, Millis, Payload, Project, Settings};
+use keyforge_sync::{Element, Kind, Legacy, Reason, SyncKey, SyncState, Write};
+use serde_json::json;
+
+const DAY: u64 = Millis::DAY;
+const YEAR: u64 = 365 * DAY;
+
+fn at(offset: u64) -> Millis {
+    Millis(1_798_761_600_000 + offset)
+}
+
+/// Deux appareils à jour, qui partagent un coffre et une entrée.
+fn pair() -> (SyncKey, [Device; 2], Keychain, Id, Id) {
+    let key = SyncKey::generate().unwrap();
+    let (mut a, b) = (Device::new(at(0)), Device::new(at(1)));
+    let vault = *a.vaults.keys().next().unwrap();
+    let item = a.add(note(vault, "v1", at(0)));
+    let mut cloud = Keychain::new();
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(10));
+    assert_eq!(devices[0].shared(), devices[1].shared());
+    (key, devices, cloud, vault, item)
+}
+
+fn exchange(from: &Device, to: &mut Device) {
+    to.keychain = from.keychain.clone();
+}
+
+fn reasons(plan: &keyforge_sync::Plan) -> Vec<Reason> {
+    plan.ignored.iter().map(|ignored| ignored.reason).collect()
+}
+
+#[test]
+fn deuxieme_fusion_sans_effet() {
+    let (key, [mut a, mut b], cloud, vault, _) = pair();
+    assert_eq!(a.vaults.len(), 1, "le coffre vide de l'arrivant ne traîne pas");
+    assert!(b.vaults.contains_key(&vault));
+    for device in [&mut a, &mut b] {
+        assert_eq!(device.keychain, cloud);
+        let plan = device.sync(&key, at(20));
+        assert!(plan.is_local_noop() && plan.is_remote_noop() && plan.ignored.is_empty());
+        assert_eq!(plan.state, device.plan(&key, at(30)).state);
+    }
+}
+
+#[test]
+fn la_plus_recente_gagne_et_l_autre_va_dans_l_historique() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    a.edit(item, "de a", at(100));
+    b.edit(item, "de b", at(200));
+    a.sync(&key, at(300));
+    exchange(&a, &mut b);
+    // b gagne : il garde aussi ce que a avait publié et qu'il n'avait jamais vu.
+    let plan = b.sync(&key, at(301));
+    assert_eq!(plan.publish.len(), 1);
+    assert_eq!(plan.history.iter().map(|r| text(&r.item)).collect::<Vec<_>>(), ["de a"]);
+    exchange(&b, &mut a);
+    let plan = a.sync(&key, at(302));
+    assert_eq!(text(&a.items[&item]), "de b");
+    assert_eq!(plan.history.iter().map(|r| text(&r.item)).collect::<Vec<_>>(), ["de a"]);
+    assert!(plan.is_remote_noop());
+}
+
+#[test]
+fn un_favori_ne_use_pas_l_historique() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    let own = a.items.get_mut(&item).unwrap();
+    (own.favorite, own.updated_at) = (true, at(100));
+    a.sync(&key, at(100));
+    exchange(&a, &mut b);
+    let plan = b.sync(&key, at(101));
+    assert!(b.items[&item].favorite && plan.history.is_empty());
+}
+
+#[test]
+fn egalite_de_dates() {
+    let (key, [mut a, mut b], mut cloud, _, item) = pair();
+    a.edit(item, "de a", at(100));
+    b.edit(item, "de b", at(100));
+    let mut reversed = [b.clone(), a.clone()];
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud.clone(), &key, at(200));
+    settle(&mut reversed, &mut cloud, &key, at(200));
+    let texts: Vec<_> = devices.iter().chain(&reversed).map(|d| text(&d.items[&item])).collect();
+    assert!(texts.iter().all(|t| *t == texts[0]), "{texts:?}");
+}
+
+#[test]
+fn suppression_contre_modification() {
+    // La modification précède : supprimée. Elle suit : gardée.
+    for (edited, survives) in [(100, false), (200, false), (201, true)] {
+        let (key, [mut a, mut b], mut cloud, _, item) = pair();
+        a.delete(item, at(200));
+        b.edit(item, "de b", at(edited));
+        let mut devices = [a, b];
+        settle(&mut devices, &mut cloud, &key, at(300));
+        for device in &devices {
+            assert_eq!(device.items.contains_key(&item), survives, "{edited}");
+        }
+    }
+}
+
+#[test]
+fn horloge_en_retard_ou_dans_le_futur() {
+    let (key, [mut a, mut b], mut cloud, _, item) = pair();
+    // a vit en 2099 ; b, à l'heure, modifie ensuite.
+    let far = Millis(4_070_908_800_000);
+    a.edit(item, "du futur", far);
+    a.sync(&key, far);
+    exchange(&a, &mut b);
+    b.sync(&key, at(100));
+    b.edit(item, "après", at(200));
+    b.sync(&key, at(200));
+    exchange(&b, &mut a);
+    a.sync(&key, far);
+    assert_eq!(text(&a.items[&item]), "après");
+    assert_eq!(a.items[&item].updated_at, at(200), "la date affichée reste la vraie");
+    // Et une suppression faite à l'heure l'emporte aussi.
+    b.delete(item, at(300));
+    cloud.clone_from(&b.keychain);
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(301));
+    assert!(devices.iter().all(|d| d.items.is_empty()));
+}
+
+#[test]
+fn coffre_supprime_ici_entree_ajoutee_la() {
+    let (key, [mut a, mut b], mut cloud, _, item) = pair();
+    let work = a.add_vault("Travail", at(50));
+    let old = a.add(note(work, "connue", at(50)));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(60));
+    [a, b] = devices;
+    // b ajoute une entrée avant que a ne supprime le coffre, mais a ne la voit pas.
+    let added = b.add(note(work, "inconnue", at(70)));
+    a.delete_vault(work, at(80));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(90));
+    for device in &devices {
+        assert!(device.vaults.contains_key(&work));
+        assert!(device.items.contains_key(&added) && device.items.contains_key(&item));
+        assert!(!device.items.contains_key(&old));
+    }
+    // Vidé, le coffre s'en va enfin.
+    devices[1].delete(added, at(100));
+    settle(&mut devices, &mut cloud, &key, at(110));
+    assert!(devices.iter().all(|d| !d.vaults.contains_key(&work)));
+}
+
+#[test]
+fn coffre_supprime_livre_avant_ses_entrees() {
+    let (key, [mut a, mut b], mut cloud, _, _) = pair();
+    let work = a.add_vault("Travail", at(50));
+    let item = a.add(note(work, "x", at(50)));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(60));
+    [a, b] = devices;
+    a.delete_vault(work, at(80));
+    a.sync(&key, at(80));
+    // Seule la trace du coffre arrive : b garde tout, et n'annonce rien de faux.
+    let name = key.element_name(work).unwrap();
+    b.keychain.insert(name.clone(), a.keychain[&name].clone());
+    let plan = b.sync(&key, at(90));
+    assert!(plan.is_local_noop() && plan.is_remote_noop());
+    assert!(b.items.contains_key(&item));
+    exchange(&a, &mut b);
+    let plan = b.sync(&key, at(91));
+    assert_eq!(plan.remove, [(Kind::Item, item), (Kind::Vault, work)]);
+    assert!(plan.is_remote_noop());
+}
+
+#[test]
+fn entree_livree_avant_son_coffre() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    let work = a.add_vault("Travail", at(50));
+    let added = a.add(note(work, "x", at(50)));
+    let own = a.items.get_mut(&item).unwrap();
+    (own.vault, own.updated_at) = (work, at(51));
+    a.sync(&key, at(60));
+    let name = key.element_name(work).unwrap();
+    exchange(&a, &mut b);
+    let vault = b.keychain.remove(&name).unwrap();
+    let before = b.state.clone();
+    let plan = b.sync(&key, at(70));
+    assert_eq!(b.state, before);
+    assert!(plan.is_local_noop() && plan.is_remote_noop());
+    assert_eq!(reasons(&plan), [Reason::VaultMissing, Reason::VaultMissing]);
+    b.keychain.insert(name, vault);
+    let plan = b.sync(&key, at(80));
+    assert!(plan.ignored.is_empty() && plan.is_remote_noop());
+    assert_eq!(b.items[&added].vault, work);
+    assert_eq!(b.items[&item].vault, work);
+}
+
+#[test]
+fn dernier_coffre_supprime_de_part_et_d_autre() {
+    let (key, [mut a, mut b], mut cloud, first, item) = pair();
+    let second = a.add_vault("Travail", at(50));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(60));
+    [a, b] = devices;
+    a.delete_vault(first, at(70));
+    b.delete(item, at(71));
+    b.delete_vault(second, at(80));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(90));
+    for device in &devices {
+        assert_eq!(device.vaults.keys().copied().collect::<Vec<_>>(), [second]);
+    }
+    // Un nouveau coffre le remplace partout.
+    let third = devices[0].add_vault("Neuf", at(100));
+    settle(&mut devices, &mut cloud, &key, at(110));
+    for device in &devices {
+        assert_eq!(device.vaults.keys().copied().collect::<Vec<_>>(), [third]);
+    }
+}
+
+#[test]
+fn deux_coffres_personnel_se_rejoignent() {
+    let key = SyncKey::generate().unwrap();
+    let (mut a, mut b) = (Device::new(at(5)), Device::new(at(0)));
+    let (va, vb) = (*a.vaults.keys().next().unwrap(), *b.vaults.keys().next().unwrap());
+    // Reprises du même coffre de KeyForge 1 : mêmes identifiants, mêmes dates.
+    for n in 0..20 {
+        let item = note(va, &format!("n{n}"), at(0));
+        b.add(Item { vault: vb, ..item.clone() });
+        a.add(item);
+    }
+    let only_a = a.add(note(va, "à a", at(1)));
+    let local = b.add(document(vb, at(1)));
+    let file = a.add(document(va, at(1)));
+    // Les deux publient avant de se voir.
+    a.sync(&key, at(10));
+    b.sync(&key, at(10));
+    let mut cloud = a.keychain.clone();
+    cloud.extend(b.keychain.clone());
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(20));
+    assert_eq!(devices[0].shared(), devices[1].shared());
+    for device in &devices {
+        assert_eq!(device.vaults.keys().copied().collect::<Vec<_>>(), [vb], "le plus ancien");
+        assert!(device.history.is_empty());
+    }
+    assert_eq!(devices[0].items.len(), 22);
+    assert!(devices[1].items.contains_key(&only_a) && devices[1].items.contains_key(&local));
+    assert_eq!(devices[0].items[&file].vault, vb, "le document suit, sans voyager");
+    // Un homonyme créé ensuite est voulu.
+    let twin = devices[0].add_vault("Personnel", at(30));
+    settle(&mut devices, &mut cloud, &key, at(40));
+    assert!(devices[1].vaults.contains_key(&twin) && devices[1].vaults.contains_key(&vb));
+}
+
+#[test]
+fn homonymes_d_un_meme_appareil() {
+    let key = SyncKey::generate().unwrap();
+    let mut a = Device::new(at(0));
+    a.add_vault("Personnel", at(1));
+    let mut devices = [a, Device::default()];
+    let mut cloud = Keychain::new();
+    settle(&mut devices, &mut cloud, &key, at(10));
+    assert_eq!(devices[1].vaults.len(), 2);
+}
+
+#[test]
+fn un_document_reste_mais_son_coffre_voyage() {
+    let (key, [mut a, mut b], mut cloud, _, _) = pair();
+    let papers = b.add_vault("Papiers", at(50));
+    let file = b.add(document(papers, at(50)));
+    let plan = b.sync(&key, at(60));
+    assert_eq!(plan.publish.len(), 1);
+    exchange(&b, &mut a);
+    a.sync(&key, at(61));
+    assert!(a.vaults.contains_key(&papers) && !a.items.contains_key(&file));
+    // a supprime ce coffre, vide à ses yeux : b y garde son document.
+    a.delete_vault(papers, at(70));
+    a.sync(&key, at(70));
+    a.sync(&key, at(70));
+    exchange(&a, &mut b);
+    let plan = b.sync(&key, at(71));
+    assert!(plan.is_local_noop() && plan.is_remote_noop());
+    assert!(b.items.contains_key(&file) && b.vaults.contains_key(&papers));
+    // Une entrée qui voyage y ramène le coffre chez tous, même la trace effacée d'iCloud.
+    let shared = b.add(note(papers, "x", at(80)));
+    b.keychain.remove(&key.element_name(papers).unwrap()).unwrap();
+    b.sync(&key, at(81));
+    cloud.clone_from(&b.keychain);
+    let mut devices = [a, b, Device::default()];
+    settle(&mut devices, &mut cloud, &key, at(90));
+    assert!(devices.iter().all(|d| d.items[&shared].vault == papers));
+    // Supprimer un document ne laisse aucune trace.
+    let before = devices[1].state.clone();
+    devices[1].delete(file, at(100));
+    assert_eq!(devices[1].state, before);
+}
+
+#[test]
+fn traces_oubliees_au_bout_d_un_an() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    let name = key.element_name(item).unwrap();
+    let absent = b.clone();
+    a.delete(item, at(100));
+    a.sync(&key, at(100));
+    exchange(&a, &mut b);
+    b.sync(&key, at(30 * DAY));
+    assert!(a.sync(&key, at(101)).is_remote_noop());
+    assert!(a.plan(&key, at(YEAR + 100)).is_remote_noop());
+    let plan = a.sync(&key, at(YEAR + 101));
+    assert_eq!(plan.unpublish, [name.as_str()]);
+    // b, qui l'a apprise plus tard, ne la remet pas.
+    exchange(&a, &mut b);
+    assert!(b.sync(&key, at(YEAR + 101)).is_remote_noop());
+    assert!(!b.keychain.contains_key(&name));
+    // Un appareil absent tout ce temps ramène l'entrée ; b s'en souvient encore et la supprime.
+    let mut late = absent.clone();
+    exchange(&a, &mut late);
+    assert_eq!(late.sync(&key, at(YEAR + 200)).publish.len(), 1);
+    exchange(&late, &mut b);
+    assert_eq!(b.sync(&key, at(YEAR + 201)).publish.len(), 1);
+    assert!(!b.items.contains_key(&item));
+    // Plus aucun appareil ne s'en souvient : elle revient, plutôt que d'être perdue.
+    b = Device { state: SyncState::new(), ..a.clone() };
+    exchange(&late, &mut b);
+    b.sync(&key, at(3 * YEAR));
+    assert!(b.items.contains_key(&item));
+}
+
+#[test]
+fn trace_publiee_un_an_apres() {
+    // Supprimée, puis l'appareil n'est plus ouvert pendant deux ans : la trace part quand même.
+    let (key, [mut a, mut b], _, _, item) = pair();
+    a.delete(item, at(100));
+    assert_eq!(a.sync(&key, at(2 * YEAR)).publish.len(), 1);
+    assert!(a.sync(&key, at(2 * YEAR)).is_remote_noop());
+    exchange(&a, &mut b);
+    assert_eq!(b.sync(&key, at(2 * YEAR)).remove, [(Kind::Item, item)]);
+}
+
+#[test]
+fn une_vieille_trace_agit_encore() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    a.delete(item, at(100));
+    a.sync(&key, at(100));
+    exchange(&a, &mut b);
+    assert_eq!(b.sync(&key, at(2 * YEAR)).remove, [(Kind::Item, item)]);
+}
+
+#[test]
+fn corbeille_videe_seule_contre_restauration() {
+    let (key, [mut a, mut b], mut cloud, _, item) = pair();
+    let own = a.items.get_mut(&item).unwrap();
+    (own.trashed_at, own.updated_at) = (Some(at(DAY)), at(DAY));
+    a.sync(&key, at(DAY));
+    exchange(&a, &mut b);
+    b.sync(&key, at(DAY + 1));
+    // b la ressort au 29e jour ; a, sans le savoir, vide sa corbeille au 31e.
+    let own = b.items.get_mut(&item).unwrap();
+    (own.trashed_at, own.updated_at) = (None, at(30 * DAY));
+    let trashed = a.items.remove(&item).unwrap();
+    a.state.expire_item(&trashed).unwrap();
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(33 * DAY));
+    assert!(devices.iter().all(|d| d.items[&item].trashed_at.is_none()));
+}
+
+#[test]
+fn coupure_avant_la_publication() {
+    let (key, [mut a, mut b], _, _, item) = pair();
+    a.edit(item, "v2", at(100));
+    let cut = a.plan(&key, at(100));
+    a.commit(&cut);
+    let retry = a.sync(&key, at(200));
+    assert!(retry.is_local_noop());
+    assert_eq!(retry.publish.len(), 1);
+    exchange(&a, &mut b);
+    b.sync(&key, at(201));
+    assert_eq!(text(&b.items[&item]), "v2");
+    // Coupé avant même la transaction : rien n'a changé.
+    a.edit(item, "v3", at(300));
+    let (first, second) = (a.plan(&key, at(300)), a.plan(&key, at(400)));
+    assert_eq!(first.state, second.state);
+}
+
+#[test]
+fn element_recopie_ou_remis_en_arriere() {
+    let (key, [mut a, mut b], _, vault, item) = pair();
+    let (item_name, vault_name) = (key.element_name(item).unwrap(), key.element_name(vault).unwrap());
+    let old = a.keychain[&item_name].clone();
+    a.edit(item, "v2", at(100));
+    a.sync(&key, at(100));
+    // L'ancienne version remise : recouverte, sans rien perdre ici.
+    a.keychain.insert(item_name.clone(), old);
+    let plan = a.sync(&key, at(200));
+    assert!(plan.is_local_noop());
+    assert_eq!(plan.publish.len(), 1);
+    // Recopié sous le nom d'un autre : ignoré, et laissé en place.
+    exchange(&a, &mut b);
+    let copy = b.keychain[&item_name].clone();
+    b.keychain.insert(vault_name.clone(), copy.clone());
+    b.vaults.get_mut(&vault).unwrap().name = "Maison".into();
+    let plan = b.sync(&key, at(300));
+    assert_eq!(plan.ignored.len(), 1);
+    assert_eq!((plan.ignored[0].id, plan.ignored[0].reason), (Some(vault), Reason::Altered));
+    assert_eq!(b.keychain[&vault_name], copy);
+    assert_eq!(text(&b.items[&item]), "v2");
+}
+
+#[test]
+fn illisible_n_est_ni_efface_ni_remplace() {
+    let (key, [mut a, _], _, _, item) = pair();
+    let name = key.element_name(item).unwrap();
+    let intact = a.keychain[&name].clone();
+    let other = SyncKey::generate().unwrap();
+    let foreign = Device::new(at(0)).plan(&other, at(0)).publish.remove(0);
+    let mut newer = intact.clone();
+    newer[0] = 2;
+    let mut altered = intact;
+    *altered.last_mut().unwrap() ^= 1;
+    let huge = vec![1; keyforge_sync::MAX_ELEMENT + 1];
+    let cases = [
+        (newer, Reason::Newer),
+        (altered, Reason::Altered),
+        (foreign.value, Reason::OtherKey),
+        (huge, Reason::TooLarge),
+        (vec![], Reason::Altered),
+        (vec![1; 12], Reason::OtherKey),
+    ];
+    a.edit(item, "v2", at(100));
+    for (value, reason) in cases {
+        let mut device = a.clone();
+        device.keychain.insert(name.clone(), value.clone());
+        device.sync(&key, at(150));
+        device.delete(item, at(200));
+        let plan = device.sync(&key, at(200));
+        assert_eq!(reasons(&plan), [reason]);
+        assert_eq!(plan.ignored[0].id, Some(item));
+        assert_eq!(device.keychain[&name], value);
+    }
+}
+
+#[test]
+fn nouvelle_cle_apres_une_coupure() {
+    let (_, [mut a, mut b], _, vault, item) = pair();
+    let gone = a.add(note(vault, "à effacer", at(20)));
+    b.items.insert(gone, a.items[&gone].clone());
+    a.delete(gone, at(50));
+    let key = SyncKey::generate().unwrap();
+    let mut cloud = Keychain::new();
+    let mut devices = [a, b, Device::default()];
+    settle(&mut devices, &mut cloud, &key, at(100));
+    assert_eq!(cloud.len(), 3);
+    for device in &devices {
+        assert!(device.items.contains_key(&item) && !device.items.contains_key(&gone));
+    }
+}
+
+#[test]
+fn trousseau_vide_et_enregistrement_manquant() {
+    let (key, [mut a, _], cloud, _, item) = pair();
+    a.keychain.clear();
+    let plan = a.sync(&key, at(100));
+    assert!(plan.is_local_noop());
+    assert_eq!(a.keychain.len(), cloud.len());
+    // Disparue sans trace, elle revient.
+    let lost = a.items.remove(&item).unwrap();
+    assert_eq!(a.sync(&key, at(200)).write, [Write::Item(lost)]);
+}
+
+#[test]
+fn restauree_apres_suppression() {
+    let (key, [mut a, b], mut cloud, _, item) = pair();
+    let copy = a.items[&item].clone();
+    a.delete(item, at(100));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(110));
+    devices[0].add(copy);
+    settle(&mut devices, &mut cloud, &key, at(120));
+    assert!(devices.iter().all(|d| d.items.contains_key(&item)));
+}
+
+#[test]
+fn projets_et_reglages() {
+    let (key, [mut a, mut b], _, _, _) = pair();
+    let project = Project {
+        id: Id::random(),
+        name: "Site".into(),
+        description: String::new(),
+        environments: vec!["production".into()],
+        created_at: at(20),
+        updated_at: at(20),
+    };
+    a.projects.insert(project.id, project.clone());
+    let settings = |value| match value {
+        serde_json::Value::Object(values) => Some(Settings { id: Settings::ID, values }),
+        _ => None,
+    };
+    a.settings = settings(json!({"privacy": {"mask": false, "lock": 0}, "face_id": true}));
+    b.settings = settings(json!({"face_id": false}));
+    a.sync(&key, at(30));
+    exchange(&a, &mut b);
+    b.sync(&key, at(31));
+    assert_eq!(b.projects[&project.id], project);
+    // Les réglages de l'appareil restent, les partagés arrivent, valeurs fausses comprises.
+    assert_eq!(b.settings, settings(json!({"privacy": {"mask": false, "lock": 0}, "face_id": false})));
+    // Un appareil qui arrive prend les réglages du compte.
+    let settings_of_c = settings(json!({"privacy": {"mask": true}}));
+    let mut c = Device { settings: settings_of_c, ..Device::default() };
+    exchange(&b, &mut c);
+    assert!(c.sync(&key, at(40)).is_remote_noop());
+    assert_eq!(c.settings, settings(json!({"privacy": {"mask": false, "lock": 0}})));
+    // Un changement l'emporte, puis la suppression du projet.
+    c.settings = settings(json!({"privacy": {"mask": true}, "theme": "nuit"}));
+    c.state.delete_project(&c.projects.remove(&project.id).unwrap(), at(50));
+    assert_eq!(c.sync(&key, at(50)).publish.len(), 2);
+    exchange(&c, &mut b);
+    b.sync(&key, at(51));
+    assert_eq!(b.settings, settings(json!({"privacy": {"mask": true}, "theme": "nuit", "face_id": false})));
+    assert!(b.projects.is_empty());
+}
+
+#[test]
+fn ancien_coffre_icloud() {
+    let (key, [mut a, _], _, vault, item) = pair();
+    let known = a.items[&item].clone();
+    let fresh = note(vault, "de l'ancien iPhone", at(500));
+    let edited = Item { updated_at: at(600), title: "changée".into(), ..known.clone() };
+    let items = [fresh.clone(), edited.clone()];
+    let legacy = Legacy { items: &items, deleted: &[] };
+    let plan = a.plan_with(&key, &legacy, at(700));
+    assert_eq!(plan.write.len(), 2);
+    assert_eq!((plan.history.len(), plan.publish.len()), (1, 2));
+    a.commit(&plan);
+    a.publish(&plan);
+    // Relu à chaque ouverture, il n'apporte plus rien ; converti autrement non plus.
+    let items = [fresh, Item { title: "convertie autrement".into(), ..edited }];
+    let legacy = Legacy { items: &items, deleted: &[] };
+    let plan = a.plan_with(&key, &legacy, at(800));
+    assert!(plan.is_local_noop() && plan.is_remote_noop());
+    // Ce qui est supprimé ici le reste, tant que l'ancien coffre le contient.
+    a.delete(item, at(900));
+    for year in 1..4 {
+        let plan = a.plan_with(&key, &legacy, at(900 + year * YEAR));
+        a.commit(&plan);
+        a.publish(&plan);
+        assert!(!a.items.contains_key(&item), "année {year}");
+        assert!(plan.unpublish.is_empty());
+    }
+    // Un élément illisible n'est pas remplacé, même par ce que l'ancien coffre apporte.
+    let other = [note(vault, "autre", at(1000))];
+    let mut unreadable = a.clone();
+    unreadable.keychain.insert(key.element_name(other[0].id).unwrap(), vec![2; 100]);
+    let plan = unreadable.plan_with(&key, &Legacy { items: &other, deleted: &[] }, at(1100));
+    assert_eq!((plan.write.len(), reasons(&plan)), (1, vec![Reason::Newer]));
+    assert!(plan.publish.is_empty());
+    // Une suppression faite sur un appareil resté à KeyForge 1.
+    let gone = *a.items.keys().next().unwrap();
+    let legacy = Legacy { items: &[], deleted: &[(gone, at(5000))] };
+    assert_eq!(a.plan_with(&key, &legacy, at(6000)).remove, [(Kind::Item, gone)]);
+}
+
+#[test]
+fn identifiant_deja_pris() {
+    let (key, [mut a, mut b], _, vault, item) = pair();
+    // Ici, la même entrée est devenue un document.
+    let file = Item { id: item, ..document(vault, at(50)) };
+    b.items.insert(item, file.clone());
+    a.edit(item, "v2", at(100));
+    a.sync(&key, at(100));
+    exchange(&a, &mut b);
+    let plan = b.sync(&key, at(110));
+    assert_eq!(reasons(&plan), [Reason::Conflict]);
+    assert!(plan.is_remote_noop());
+    assert_eq!(b.items[&item], file);
+}
+
+#[test]
+fn trop_grande_pour_voyager() {
+    let (key, [mut a, _], _, vault, _) = pair();
+    let big = a.add(note(vault, &"x".repeat(600 * 1024), at(50)));
+    let plan = a.sync(&key, at(60));
+    assert_eq!((plan.ignored[0].id, plan.ignored[0].reason), (Some(big), Reason::TooLarge));
+    assert!(plan.is_remote_noop() && a.items.contains_key(&big));
+}
+
+#[test]
+fn ce_que_voit_un_observateur() {
+    let (key, [mut a, _], _, vault, item) = pair();
+    let login = |password: &str| {
+        let payload = Payload::Login(Login {
+            username: "moi@exemple.fr".into(),
+            password: password.into(),
+            urls: vec!["https://banque.example/connexion".into()],
+            ..Login::default()
+        });
+        Item::new(vault, "Banque", payload, at(50))
+    };
+    a.add(login("court"));
+    a.add(login(&"long".repeat(40)));
+    a.delete(item, at(60));
+    let plan = a.sync(&key, at(70));
+    // Deux identifiants et une trace : même taille, rien de lisible.
+    assert_eq!(plan.publish.len(), 3);
+    for element in &plan.publish {
+        assert_eq!(element.value.len(), plan.publish[0].value.len());
+        assert_eq!(element.name.len(), 64);
+        let shown = String::from_utf8_lossy(&element.value);
+        assert!(!shown.contains("Banque") && !shown.contains("vault"));
+    }
+    let printed = format!("{:?} {key:?}", a.state);
+    assert!(!printed.contains("court") && printed.contains("[empreinte]") && printed.contains("[secret]"));
+}
+
+#[test]
+fn cle_et_etat_relus() {
+    let key = SyncKey::generate().unwrap();
+    let again = SyncKey::from_bytes(key.expose()).unwrap();
+    let id = Id::random();
+    assert_eq!(key, again);
+    assert_eq!(key.element_name(id), again.element_name(id));
+    assert_ne!(key.element_name(id), SyncKey::generate().unwrap().element_name(id));
+    assert!(!key.element_name(id).unwrap().contains(&id.to_string()[..8]));
+    assert!(SyncKey::from_bytes(&[0; 31]).is_err());
+    assert_eq!(SyncState::from_bytes(b"{\"format\":2}"), Err(keyforge_sync::SyncError::NewerState));
+    assert_eq!(SyncState::from_bytes(b"[]"), Err(keyforge_sync::SyncError::State));
+}
+
+#[test]
+fn elements_en_double() {
+    let (key, [mut a, b], _, _, item) = pair();
+    let name = key.element_name(item).unwrap();
+    let old = Element { name: name.clone(), value: a.keychain[&name].clone() };
+    a.edit(item, "v2", at(100));
+    a.sync(&key, at(100));
+    let new = Element { name: name.clone(), value: a.keychain[&name].clone() };
+    let vaults: Vec<_> = b.vaults.values().cloned().collect();
+    let items: Vec<_> = b.items.values().cloned().collect();
+    let local = keyforge_sync::Local { vaults: &vaults, items: &items, ..Default::default() };
+    for elements in [[old.clone(), new.clone()], [new, old]] {
+        let plan =
+            keyforge_sync::plan(&key, &b.state, &local, &Legacy::default(), &elements, at(200)).unwrap();
+        assert_eq!(plan.write.len(), 1);
+    }
+}

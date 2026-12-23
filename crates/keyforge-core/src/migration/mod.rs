@@ -1,0 +1,452 @@
+//! Reprise de KeyForge 1 : lire toutes les sources, fusionner, écrire en une transaction, relire.
+//!
+//! La reprise se rejoue autant de fois qu'il faut : après une coupure, et à chaque ouverture tant
+//! que l'ancien coffre iCloud existe, car un autre appareil peut encore y écrire. Le coffre retient
+//! donc chaque **version** déjà reprise ([`merge::Seen`]). Une version connue n'est plus jamais
+//! reprise, même si son entrée a été effacée depuis ; une version nouvelle l'est toujours, dans
+//! l'entrée ou dans son historique.
+
+mod check;
+mod merge;
+#[cfg(test)]
+mod tests;
+
+use crate::change::Change;
+use crate::{CoreError, ErrorCode, Result, Session};
+use keyforge_crypto::{CryptoError, SymmetricKey};
+use keyforge_domain::{
+    EventKind, Id, Identity, Item, KeyMaterial, Millis, Payload, Revision, SecretBytes, SecretString,
+};
+use keyforge_formats::{FormatError, ItemV1, Notice, Source, Target, VaultV1, decode_vault_v1};
+use keyforge_identity::{NewIdentity, brocolis, legacy};
+use keyforge_vault::HISTORY_MAX;
+use merge::{Fate, Seen};
+
+/// Le nom de l'identité reprise.
+const IDENTITY_NAME: &str = "KeyForge 1";
+
+/// Ce que KeyForge 1 a laissé dans le trousseau. `None` : l'élément **n'existe pas** ; un élément
+/// que le trousseau n'a pas pu lire doit arrêter l'appelant, pas devenir `None`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct V1Sources {
+    /// Le coffre de l'appareil : scellé, ou en clair (premières versions).
+    pub vault: Option<SecretBytes>,
+    /// Sa clé, rendue par la Secure Enclave si elle y était.
+    pub key: Option<SymmetricKey>,
+    /// Le coffre du trousseau iCloud.
+    pub cloud_vault: Option<SecretBytes>,
+    /// La clé du trousseau iCloud. Elle ouvre aussi le coffre de l'appareil, si celui-ci rejoignait
+    /// la synchronisation quand KeyForge 1 a été interrompu.
+    pub cloud_key: Option<SymmetricKey>,
+    /// L'identité post-quantique (le JSON d'un `BrocolisDevice`).
+    pub identity: Option<SecretBytes>,
+    /// Les réglages : un objet JSON, sous leurs noms de `UserDefaults`.
+    pub settings: Option<String>,
+}
+
+/// Ce que [`Session::migrate_v1`] a fait. Sans secret ni titre : il peut s'afficher et se garder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MigrationReport {
+    /// Les entrées lues dans le coffre de l'appareil.
+    pub read_local: usize,
+    /// Les entrées lues dans le coffre iCloud.
+    pub read_cloud: usize,
+    /// Les entrées créées.
+    pub created: usize,
+    /// Les entrées déjà là, remplacées par une version plus récente de KeyForge 1.
+    pub updated: usize,
+    /// Les entrées mises à la corbeille, parce que KeyForge 1 les a supprimées sur un autre appareil.
+    pub trashed: usize,
+    /// Les entrées laissées telles quelles : déjà reprises, ou plus récentes ici.
+    pub unchanged: usize,
+    /// Les entrées reprises auparavant, puis effacées ici par l'utilisateur : elles ne reviennent pas.
+    pub erased: usize,
+    /// Les entrées supprimées dans KeyForge 1, donc pas reprises.
+    pub deleted: usize,
+    /// Les versions plus anciennes, d'un des deux coffres, gardées dans l'historique.
+    pub history: usize,
+    /// Ce qui a changé de place ou de forme dans les entrées créées ou remplacées. Rien n'est
+    /// perdu : la donnée d'origine est dans l'entrée.
+    pub notices: Vec<Notice>,
+    /// L'identité post-quantique dans KeyForge 2, reprise à l'instant ou auparavant.
+    pub identity: Option<Id>,
+    /// Vrai si les réglages viennent d'être repris.
+    pub settings: bool,
+    /// Vrai si, relus depuis le disque, l'ancien coffre et l'ancienne identité sont entièrement dans
+    /// le nouveau. Sinon, ne rien effacer de KeyForge 1.
+    pub verified: bool,
+}
+
+/// Les sources, lues et prêtes à fusionner.
+struct Loaded {
+    local: VaultV1,
+    cloud: VaultV1,
+    identity: Option<NewIdentity>,
+    settings: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// Ce qui a été écrit, à relire.
+#[derive(Default)]
+struct Written {
+    /// Les entrées de KeyForge 1, avec leur entrée et, si elle est passée, sa version.
+    items: Vec<(Id, Option<Id>, ItemV1)>,
+    /// Les données qui n'étaient pas des entrées, gardées dans des notes.
+    notes: Vec<(Id, SecretString)>,
+}
+
+impl Session {
+    /// Reprend les données de KeyForge 1, en une transaction, puis les relit.
+    ///
+    /// - Les coffres de l'appareil et d'iCloud sont fusionnés comme le faisait KeyForge 1 : la
+    ///   modification la plus récente l'emporte, suppressions comprises. L'autre version va dans
+    ///   l'historique de l'entrée.
+    /// - Identifiants, dates, favoris et codes de validation sont gardés.
+    /// - Une source illisible arrête tout **avant la moindre écriture** ; le message la nomme. Pour
+    ///   continuer sans elle, si l'utilisateur l'accepte, rappeler sans la donner.
+    /// - Rejouer la reprise n'ajoute rien, n'écrase rien de plus récent et ne fait pas revenir ce
+    ///   que l'utilisateur a effacé depuis.
+    ///
+    /// Rien de KeyForge 1 n'est effacé ici. L'app ne le fait que si le rapport est
+    /// [`MigrationReport::verified`] **et** que le nouveau coffre a été rouvert avec succès lors d'un
+    /// autre lancement.
+    pub fn migrate_v1(&mut self, sources: &V1Sources, now: Millis) -> Result<MigrationReport> {
+        let Loaded { mut local, mut cloud, identity, settings } = load(sources, now)?;
+        let unknown = [core::mem::take(&mut local.unknown), core::mem::take(&mut cloud.unknown)].concat();
+        let mut report = MigrationReport {
+            read_local: local.items.len(),
+            read_cloud: cloud.items.len(),
+            ..MigrationReport::default()
+        };
+        let seen = Seen::load(&self.settings()?, self.engine()?.database());
+        let vaults = self.engine()?.vaults();
+        let home = vaults.first().map(|vault| vault.id).ok_or_else(CoreError::not_found)?;
+        let mut run = Run { seen, written: Written::default(), home, report: &mut report };
+        let fates = merge::merge(&local, &cloud);
+
+        let written = self.change(now, |change| {
+            let mut trashed = Vec::new();
+            for fate in &fates {
+                run.item(change, fate, &mut trashed)?;
+            }
+            run.notes(change, unknown)?;
+            if let Some(identity) = &identity {
+                run.identity(change, identity)?;
+            }
+            if let Some(old) = &settings
+                && change.adopt_v1_settings(old)?
+            {
+                run.report.settings = true;
+                change.log(EventKind::SettingsChanged, None, None)?;
+            }
+            run.finish(change, &trashed)
+        })?;
+        // Ce qui est écrit l'est : une relecture impossible se dit, sans faire croire à un échec.
+        report.verified = self.reread(&fates, &written, identity.as_ref()).unwrap_or(false);
+        Ok(report)
+    }
+
+    /// Relit le coffre depuis le disque et le compare à KeyForge 1.
+    fn reread(
+        &mut self,
+        fates: &[Fate<'_>],
+        written: &Written,
+        identity: Option<&NewIdentity>,
+    ) -> Result<bool> {
+        self.verify()?;
+        let engine = self.engine()?;
+        for (id, revision, source) in &written.items {
+            let item = match revision {
+                Some(revision) => match engine.get::<Revision>(*revision)? {
+                    Some(revision) => Some(revision.item),
+                    // Au-delà de la borne, les plus anciennes versions s'en vont, comme toujours.
+                    None if engine.revisions(*id)?.len() >= HISTORY_MAX => continue,
+                    None => None,
+                },
+                None => engine.get::<Item>(*id)?.filter(|item| check::same_state(item, source)),
+            };
+            if !item.is_some_and(|item| check::carries(&item, source)) {
+                return Ok(false);
+            }
+        }
+        for (id, json) in &written.notes {
+            if !engine.get::<Item>(*id)?.is_some_and(|item| check::is_note_of(&item, json.expose())) {
+                return Ok(false);
+            }
+        }
+        // Les entrées reprises auparavant, et que personne n'a touchées depuis.
+        for fate in fates.iter().filter(|fate| fate.deleted.is_none()) {
+            let Some(item) = fate.id.map(|id| engine.get::<Item>(id)).transpose()?.flatten() else {
+                continue;
+            };
+            let mut same_date =
+                fate.versions.iter().filter(|version| version.updated_at == Some(item.updated_at)).peekable();
+            if same_date.peek().is_some() && !same_date.any(|version| check::carries(&item, version)) {
+                return Ok(false);
+            }
+        }
+        let Some(source) = identity else { return Ok(true) };
+        let Some(found) = same_identity(engine.all::<Identity>()?, source) else {
+            // Effacée depuis par l'utilisateur.
+            return Ok(true);
+        };
+        let key =
+            found.private_keys.first().map(|key| engine.get::<KeyMaterial>(*key)).transpose()?.flatten();
+        Ok(key.is_some_and(|key| brocolis::open(&found, &key).is_ok()))
+    }
+}
+
+/// Une reprise en cours.
+struct Run<'r> {
+    seen: Seen,
+    written: Written,
+    home: Id,
+    report: &'r mut MigrationReport,
+}
+
+impl Run<'_> {
+    /// Applique à une entrée le résultat de la fusion.
+    fn item(&mut self, change: &mut Change<'_, '_>, fate: &Fate<'_>, trashed: &mut Vec<Id>) -> Result<()> {
+        let current = fate.id.and_then(|id| change.tx.item(id)).cloned();
+        if let (Some(id), Some(at)) = (fate.id, fate.deleted) {
+            // Une suppression ne compte qu'une fois : l'utilisateur a pu la défaire.
+            match &current {
+                Some(item) if item.updated_at <= at && item.trashed_at.is_none() => {
+                    if self.seen.insert(merge::deletion_token(id, at)) {
+                        change.tx.trash(id, change.now)?;
+                        trashed.push(id);
+                        self.report.trashed += 1;
+                    } else {
+                        self.report.unchanged += 1;
+                    }
+                }
+                Some(_) => self.report.unchanged += 1,
+                None => self.report.deleted += usize::from(!fate.versions.is_empty()),
+            }
+            for version in &fate.versions {
+                self.seen.insert(merge::version_token(version));
+            }
+            return Ok(());
+        }
+        let Some((winner, older)) = fate.versions.split_first() else { return Ok(()) };
+        let new = self.seen.insert(merge::version_token(winner));
+        let id = match current {
+            // Reprise auparavant. Absente, elle a été effacée ici par l'utilisateur ; sans
+            // identifiant, elle est sous un autre.
+            None if !new => {
+                let count =
+                    if fate.id.is_some() { &mut self.report.erased } else { &mut self.report.unchanged };
+                *count += 1;
+                return Ok(());
+            }
+            None => {
+                let item = self.convert(winner, change.now, true)?;
+                change.tx.put(&item)?;
+                self.report.created += 1;
+                self.written.items.push((item.id, None, (*winner).clone()));
+                item.id
+            }
+            Some(item) if new && winner.updated_at.is_some_and(|at| at > item.updated_at) => {
+                let updated = overlay(&item, self.convert(winner, change.now, true)?);
+                // L'ancien contenu passe dans l'historique ; puis la date d'origine est remise.
+                change.tx.save_item(updated.clone(), change.now)?;
+                change.tx.put(&updated)?;
+                self.report.updated += 1;
+                self.written.items.push((item.id, None, (*winner).clone()));
+                item.id
+            }
+            Some(item) => {
+                if new {
+                    self.older(change, item.id, winner)?;
+                }
+                self.report.unchanged += 1;
+                item.id
+            }
+        };
+        for version in older {
+            if self.seen.insert(merge::version_token(version)) {
+                self.older(change, id, version)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Garde une version plus ancienne dans l'historique, si l'entrée ne dit pas déjà la même chose.
+    fn older(&mut self, change: &mut Change<'_, '_>, id: Id, version: &ItemV1) -> Result<()> {
+        let current = change.tx.item(id).ok_or_else(CoreError::not_found)?;
+        if check::same(current, version) {
+            return Ok(());
+        }
+        let vault = current.vault;
+        let item = Item { id, vault, ..self.convert(version, change.now, false)? };
+        let revision = Revision { id: Id::random(), replaced_at: item.updated_at, item };
+        change.tx.put(&revision)?;
+        self.report.history += 1;
+        self.written.items.push((id, Some(revision.id), version.clone()));
+        Ok(())
+    }
+
+    /// Garde dans des notes ce qui n'était pas une entrée.
+    fn notes(&mut self, change: &mut Change<'_, '_>, unknown: Vec<SecretString>) -> Result<()> {
+        for json in unknown {
+            if !self.seen.insert(merge::text_token(json.expose())) {
+                continue;
+            }
+            let item = self.import(Vec::new(), vec![json.clone()], change.now, true)?;
+            change.tx.put(&item)?;
+            self.report.created += 1;
+            self.written.notes.push((item.id, json));
+        }
+        Ok(())
+    }
+
+    fn identity(&mut self, change: &mut Change<'_, '_>, new: &NewIdentity) -> Result<()> {
+        let known = same_identity(change.tx.all::<Identity>()?, new).map(|identity| identity.id);
+        let unseen = self.seen.insert(merge::text_token(&new.identity.fingerprint));
+        self.report.identity = known;
+        if known.is_none() && unseen {
+            change.tx.put(&new.identity)?;
+            change.tx.put(&new.material)?;
+            change.log(EventKind::IdentityCreated, Some(new.identity.id), None)?;
+            self.report.identity = Some(new.identity.id);
+        }
+        Ok(())
+    }
+
+    /// Range la mémoire des versions reprises, et journalise.
+    fn finish(self, change: &mut Change<'_, '_>, trashed: &[Id]) -> Result<Written> {
+        change.log_items(EventKind::ItemTrashed, trashed)?;
+        if self.seen.changed() {
+            self.seen.store(change)?;
+            let count = self.report.created + self.report.updated + self.report.history;
+            if count > 0 || !change.logged() {
+                change.log(EventKind::Imported, None, Some(count as u64))?;
+            }
+        }
+        Ok(self.written)
+    }
+
+    fn convert(&mut self, version: &ItemV1, now: Millis, notify: bool) -> Result<Item> {
+        self.import(vec![version.clone()], Vec::new(), now, notify)
+    }
+
+    /// Convertit une seule donnée de KeyForge 1. Ce qui n'a pas de place va dans un champ libre.
+    fn import(
+        &mut self,
+        items: Vec<ItemV1>,
+        unknown: Vec<SecretString>,
+        now: Millis,
+        notify: bool,
+    ) -> Result<Item> {
+        let vault = VaultV1 {
+            source: Source::KeyForge1Vault,
+            items,
+            deleted: Vec::new(),
+            exported_at: None,
+            unknown,
+        };
+        let mut import = vault.into_import(&Target { vault: self.home, now })?;
+        if notify {
+            self.report.notices.append(&mut import.report.notices);
+        }
+        import.items.pop().ok_or_else(|| {
+            CoreError::new(ErrorCode::Internal, "une entrée de KeyForge 1 n'a pas pu être convertie")
+        })
+    }
+}
+
+/// L'entrée actuelle, avec le contenu d'une version plus récente de KeyForge 1. Ce que l'ancienne
+/// app ne connaissait pas (coffre, étiquettes, dossier, champs, autres sites) reste.
+fn overlay(current: &Item, new: Item) -> Item {
+    let mut item = Item {
+        vault: current.vault,
+        created_at: current.created_at.min(new.created_at),
+        archived: current.archived,
+        expires_at: current.expires_at,
+        tags: current.tags.clone(),
+        folder: current.folder.clone(),
+        fields: current.fields.clone(),
+        ..new.clone()
+    };
+    item.fields.extend(new.fields.iter().filter(|field| !current.fields.contains(field)).cloned());
+    if let (Payload::Login(login), Payload::Login(old)) = (&mut item.payload, &current.payload) {
+        if login.password == old.password {
+            login.password_changed_at = old.password_changed_at;
+        } else {
+            login.password_changed_at = Some(new.updated_at);
+        }
+        if login.otp.is_none() {
+            login.otp.clone_from(&old.otp);
+        }
+        // L'ancienne app ne connaissait que le premier site.
+        let known = if login.urls.is_empty() { 0 } else { 1 };
+        login.urls.extend(old.urls.iter().skip(known).cloned());
+    }
+    // Trop de champs une fois réunis : la version de KeyForge 1 seule ; l'actuelle est dans
+    // l'historique.
+    if item.validate().is_ok() {
+        item
+    } else {
+        Item { vault: current.vault, created_at: item.created_at, ..new }
+    }
+}
+
+fn same_identity(known: Vec<Identity>, new: &NewIdentity) -> Option<Identity> {
+    known.into_iter().find(|identity| {
+        identity.identity_type == new.identity.identity_type
+            && identity.fingerprint == new.identity.fingerprint
+    })
+}
+
+/// Lit toutes les sources. La première illisible arrête tout, et l'erreur la nomme.
+fn load(sources: &V1Sources, now: Millis) -> Result<Loaded> {
+    let (key, cloud_key) = (sources.key.as_ref(), sources.cloud_key.as_ref());
+    Ok(Loaded {
+        local: load_vault(sources.vault.as_ref(), &[key, cloud_key])
+            .map_err(|error| named("le coffre de KeyForge 1 sur cet appareil", error))?,
+        // La clé commune est aussi gardée sur l'appareil.
+        cloud: load_vault(sources.cloud_vault.as_ref(), &[cloud_key, key])
+            .map_err(|error| named("le coffre iCloud de KeyForge 1", error))?,
+        identity: sources
+            .identity
+            .as_ref()
+            .map(|json| legacy::import_device(json, IDENTITY_NAME, now))
+            .transpose()
+            .map_err(|error| named("l'identité de KeyForge 1", error.into()))?
+            .map(|import| import.new),
+        settings: sources
+            .settings
+            .as_ref()
+            .map(|json| serde_json::from_str(json))
+            .transpose()
+            .map_err(|_| CoreError::new(ErrorCode::Damaged, "les réglages de KeyForge 1 sont illisibles"))?,
+    })
+}
+
+/// Lit un coffre avec la première clé qui l'ouvre.
+fn load_vault(data: Option<&SecretBytes>, keys: &[Option<&SymmetricKey>]) -> Result<VaultV1> {
+    let Some(data) = data else {
+        return Ok(VaultV1 {
+            source: Source::KeyForge1Vault,
+            items: Vec::new(),
+            deleted: Vec::new(),
+            exported_at: None,
+            unknown: Vec::new(),
+        });
+    };
+    // Sans clé d'abord : un coffre en clair se lit ainsi, et un coffre scellé dit qu'il en faut une.
+    let mut result = decode_vault_v1(data.expose(), None);
+    for key in keys.iter().flatten() {
+        if let Err(FormatError::KeyRequired | FormatError::Crypto(_)) = result {
+            result = decode_vault_v1(data.expose(), Some(key));
+        }
+    }
+    result.map_err(|error| match error {
+        // C'est une clé, pas une phrase.
+        FormatError::Crypto(CryptoError::Decryption) => CryptoError::Decryption.into(),
+        other => other.into(),
+    })
+}
+
+fn named(source: &str, error: CoreError) -> CoreError {
+    CoreError::new(error.code, format!("{source} ne se lit pas : {}", error.message))
+}

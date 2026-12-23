@@ -1,0 +1,23 @@
+[package]
+name = "keyforge-sync"
+description = "Synchronisation par le trousseau iCloud : éléments scellés et fusion, sans entrée-sortie."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyforge-domain.workspace = true
+keyforge-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+keyforge-testkit.workspace = true

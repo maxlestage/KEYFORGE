@@ -11,7 +11,7 @@ utilisateurs en dépend.
 
 | Fichier | Contenu |
 |---|---|
-| `secrets.json` | la clé des coffres scellés et la phrase des sauvegardes |
+| `secrets.json` | la clé des coffres scellés, celle de `merge-cloud`, et la phrase des sauvegardes |
 | `vault-v2.sealed.txt` | le coffre actuel (`VaultSeal.seal`) : tous les cas particuliers, et deux suppressions (`vault-v2.deleted.json`) |
 | `vault-50.sealed.txt` | le même format, cinquante entrées |
 | `vault-array.plain.json` | le coffre des toutes premières versions : une liste d'entrées, en clair |
@@ -21,6 +21,7 @@ utilisateurs en dépend.
 | `backup-array.txt` | une sauvegarde qui contient la simple liste des entrées |
 | `device.json` | une identité post-quantique (`BrocolisDevice`), qui a déjà ouvert `device-message-already-read.txt` |
 | `device-message.txt` | un message v4 chiffré pour elle, pas encore lu |
+| `merge-local.sealed.txt`, `merge-cloud.sealed.txt` | les coffres de deux appareils : 256 combinaisons de versions et de suppressions. `merge.expected.json` est ce que `VaultMerge.merge` en fait |
 | `*.expected.json` | ce que Swift relit lui-même, dates en millisecondes Unix ; `code` est le code de validation le 1er janvier 2027 à minuit UTC |
 
 Le coffre varié contient des accents, des emoji, des caractères de contrôle, des notes sur

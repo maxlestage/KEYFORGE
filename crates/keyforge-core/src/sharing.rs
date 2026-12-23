@@ -1,0 +1,621 @@
+//! Le partage par Brocolis : contacts, envois, réceptions, conversations.
+//!
+//! `keyforge-share` calcule, ce module écrit. L'ordre est tout ce qui compte ici :
+//!
+//! - **à l'envoi**, la conversation est dans la base avant que le message soit rendu : la
+//!   perdre ferait chiffrer deux messages par la même clé ;
+//! - **à la réception**, la clé (qui retient ce qu'elle a déjà lu) et la conversation sont
+//!   écrites ensemble avant que le contenu soit rendu, et relues avant le message suivant.
+//!
+//! Un message reçu ne s'ouvre donc qu'une fois : l'app doit montrer ou ranger aussitôt ce que
+//! [`Session::receive`] rend.
+
+use crate::{CoreError, ErrorCode, Result, Session};
+use keyforge_domain::{
+    Contact, ContactStatus, Document, EventKind, FileRecord, Id, Identity, IdentityStatus, IdentityType,
+    Item, KeyMaterial, Limits, Millis, Payload, PublicKeyAlgorithm, SecretString, ShareSession,
+};
+use keyforge_files::{BlobReader, BlobWriter, FilesError, NewFile, safe_file_name, write_atomically};
+use keyforge_identity::IdentityError;
+use keyforge_share::{
+    Body, Delivery, IdentityChange, PublicBundle, Sender, ShareError, SharedFile, SharedItem, Trust,
+};
+use keyforge_vault::fold;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use zeroize::Zeroizing;
+
+/// Le nombre de messages qu'un seul texte collé peut contenir.
+const MAX_MESSAGES: usize = 64;
+
+/// Un contact, tel que les listes le montrent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactSummary {
+    /// L'identifiant.
+    pub id: Id,
+    /// Le nom.
+    pub name: String,
+    /// L'empreinte de son identité, à comparer de vive voix.
+    pub fingerprint: String,
+    /// Jamais vérifié, vérifié ou révoqué.
+    pub status: ContactStatus,
+    /// Quand son empreinte a été vérifiée.
+    pub verified_at: Option<Millis>,
+    /// Quand son paquet de clés a été reçu. Trop ancien, il est à redemander.
+    pub bundle_at: Millis,
+    /// Le dernier message échangé.
+    pub last_message_at: Option<Millis>,
+    /// Création.
+    pub created_at: Millis,
+    /// Dernière modification.
+    pub updated_at: Millis,
+}
+
+/// Ce que dit un paquet de clés collé, avant d'en faire quoi que ce soit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleInfo {
+    /// L'empreinte de l'identité, à comparer de vive voix.
+    pub fingerprint: String,
+    /// L'empreinte de la seule clé d'échange : ce qu'un message révèle d'un expéditeur inconnu
+    /// ([`Sender::exchange_fingerprint`]).
+    pub exchange_fingerprint: String,
+    /// Le contact qui a déjà cette clé d'échange.
+    pub contact: Option<Id>,
+    /// L'identité de ce coffre qui a cette clé : c'est son propre paquet.
+    pub identity: Option<Id>,
+}
+
+/// Une conversation chiffrée en cours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareSessionSummary {
+    /// L'identifiant.
+    pub id: Id,
+    /// Le contact ; `None` pour un expéditeur inconnu.
+    pub contact: Option<Id>,
+    /// L'identité utilisée de ce côté.
+    pub identity: Id,
+    /// Le dernier message.
+    pub last_used_at: Millis,
+}
+
+/// Un message chiffré, à envoyer par n'importe quel canal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentMessage {
+    /// Le message (`[[BROCOLIS:v4:…]]`).
+    pub token: String,
+    /// Vrai si l'empreinte du destinataire n'a jamais été comparée : à dire.
+    pub recipient_unverified: bool,
+    /// Vrai si le paquet du destinataire est ancien : il pourrait ne pas savoir lire. Lui en
+    /// demander un neuf.
+    pub bundle_may_be_expired: bool,
+}
+
+/// Un fichier chiffré et le message qui l'ouvre, à envoyer tous les deux.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentFile {
+    /// Le message : la clé et la description du fichier.
+    pub message: SentMessage,
+    /// Le fichier chiffré. Son nom ne dit rien du contenu.
+    pub path: PathBuf,
+}
+
+/// Un message ouvert.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedMessage {
+    /// Un texte, une entrée ([`Session::accept_item`]) ou un fichier
+    /// ([`Session::accept_file`], [`Session::export_received_file`]).
+    pub body: Body,
+    /// Qui l'a écrit, et ce qu'on sait de lui.
+    pub sender: Sender,
+    /// L'identité à qui il était destiné.
+    pub identity: Id,
+}
+
+/// Contacts.
+impl Session {
+    /// Les contacts, par nom ; les révoqués à la fin.
+    pub fn contacts(&self) -> Result<Vec<ContactSummary>> {
+        let engine = self.engine()?;
+        let sessions = engine.all::<ShareSession>()?;
+        let mut contacts = engine.all::<Contact>()?;
+        contacts.sort_by_cached_key(|contact| {
+            (contact.status == ContactStatus::Revoked, fold(&contact.name), contact.created_at)
+        });
+        Ok(contacts.iter().map(|contact| summary(contact, &sessions)).collect())
+    }
+
+    /// Un contact.
+    pub fn contact(&self, id: Id) -> Result<ContactSummary> {
+        Ok(summary(&self.contact_record(id)?, &self.engine()?.all::<ShareSession>()?))
+    }
+
+    /// Lit un paquet de clés collé ou scanné, sans rien changer : de quoi montrer l'empreinte
+    /// et dire s'il est déjà connu.
+    pub fn read_bundle(&self, text: &str) -> Result<BundleInfo> {
+        let bundle = PublicBundle::parse(text)?;
+        let same = |bytes: &[u8]| {
+            PublicBundle::from_bytes(bytes).is_ok_and(|known| known.identity_key() == bundle.identity_key())
+        };
+        let engine = self.engine()?;
+        let contacts = engine.all::<Contact>()?;
+        let identities = engine.all::<Identity>()?;
+        let owns = |identity: &&Identity| {
+            let mut keys = identity.public_keys.iter();
+            keys.any(|key| key.algorithm == PublicKeyAlgorithm::BrocolisBundle && same(&key.bytes))
+        };
+        Ok(BundleInfo {
+            fingerprint: bundle.fingerprint(),
+            exchange_fingerprint: bundle.exchange_fingerprint(),
+            contact: contacts.iter().find(|contact| same(&contact.bundle)).map(|contact| contact.id),
+            identity: identities.iter().find(owns).map(|identity| identity.id),
+        })
+    }
+
+    /// Ajoute un contact depuis son paquet de clés, non vérifié. Les conversations que cet
+    /// expéditeur avait ouvertes quand il était inconnu lui sont rattachées.
+    pub fn add_contact(&mut self, name: &str, bundle: &str, now: Millis) -> Result<Id> {
+        let bundle = PublicBundle::parse(bundle)?;
+        let engine = self.engine()?;
+        let (contacts, sessions) = (engine.all::<Contact>()?, engine.all::<ShareSession>()?);
+        let added = keyforge_share::add_contact(name, &bundle, &contacts, &sessions, now)?;
+        self.change(now, |change| {
+            change.tx.put(&added.contact)?;
+            for session in &added.sessions {
+                change.tx.put(session)?;
+            }
+            change.log(EventKind::ContactAdded, Some(added.contact.id), None)
+        })?;
+        Ok(added.contact.id)
+    }
+
+    /// Renomme un contact.
+    pub fn rename_contact(&mut self, id: Id, name: &str, now: Millis) -> Result<()> {
+        let contact = self.contact_record(id)?;
+        if contact.name == name.trim() {
+            return Ok(());
+        }
+        let renamed = Contact { name: name.trim().to_owned(), updated_at: now, ..contact };
+        self.put_contact(&renamed, EventKind::ContactUpdated, now)
+    }
+
+    /// Marque un contact comme vérifié. `compared` est l'empreinte réellement comparée avec lui
+    /// (casse, espaces et tirets indifférents) ; une autre est refusée
+    /// ([`ErrorCode::FingerprintMismatch`]).
+    pub fn verify_contact(&mut self, id: Id, compared: &str, now: Millis) -> Result<()> {
+        let verified = keyforge_share::verify_contact(&self.contact_record(id)?, compared, now)?;
+        self.put_contact(&verified, EventKind::ContactVerified, now)
+    }
+
+    /// Révoque un contact : plus rien ne lui est envoyé, ses messages sont refusés.
+    pub fn revoke_contact(&mut self, id: Id, now: Millis) -> Result<()> {
+        let contact = self.contact_record(id)?;
+        if contact.status == ContactStatus::Revoked {
+            return Ok(());
+        }
+        self.put_contact(&keyforge_share::revoke_contact(&contact, now), EventKind::ContactRevoked, now)
+    }
+
+    /// Lève une révocation. Le contact redevient non vérifié.
+    pub fn reinstate_contact(&mut self, id: Id, now: Millis) -> Result<()> {
+        let contact = self.contact_record(id)?;
+        if contact.status != ContactStatus::Revoked {
+            return Ok(());
+        }
+        self.put_contact(&keyforge_share::reinstate_contact(&contact, now), EventKind::ContactUpdated, now)
+    }
+
+    /// Remplace le paquet de clés d'un contact ; rend vrai si son **identité** a changé.
+    ///
+    /// Avec [`IdentityChange::Refuse`], une autre identité est refusée
+    /// ([`ErrorCode::FingerprintMismatch`]) : nouvel appareil, ou usurpation. Avec
+    /// [`IdentityChange::Accept`], après avoir averti, le contact redevient non vérifié et ses
+    /// anciennes conversations sont effacées.
+    pub fn update_contact_bundle(
+        &mut self,
+        id: Id,
+        bundle: &str,
+        change: IdentityChange,
+        now: Millis,
+    ) -> Result<bool> {
+        let bundle = PublicBundle::parse(bundle)?;
+        let engine = self.engine()?;
+        let (contacts, sessions) = (engine.all::<Contact>()?, engine.all::<ShareSession>()?);
+        let contact = self.contact_record(id)?;
+        let updated = keyforge_share::update_bundle(&contact, &bundle, change, &contacts, &sessions, now)?;
+        self.change(now, |change| {
+            change.tx.put(&updated.contact)?;
+            for session in &updated.removed_sessions {
+                change.tx.remove::<ShareSession>(*session)?;
+            }
+            change.log(EventKind::ContactUpdated, Some(id), None)
+        })?;
+        Ok(updated.identity_changed)
+    }
+
+    /// Supprime un contact et ses conversations. Pour ne plus rien recevoir de lui, le
+    /// **révoquer** : une fois supprimé, il redevient un expéditeur inconnu.
+    pub fn delete_contact(&mut self, id: Id, now: Millis) -> Result<()> {
+        self.contact_record(id)?;
+        let sessions = self.engine()?.all::<ShareSession>()?;
+        self.change(now, |change| {
+            for session in sessions.iter().filter(|session| session.contact == id) {
+                change.tx.remove::<ShareSession>(session.id)?;
+            }
+            change.tx.remove::<Contact>(id)?;
+            change.log(EventKind::ContactDeleted, Some(id), None)
+        })
+    }
+
+    fn contact_record(&self, id: Id) -> Result<Contact> {
+        self.engine()?.get::<Contact>(id)?.ok_or_else(CoreError::not_found)
+    }
+
+    fn put_contact(&mut self, contact: &Contact, kind: EventKind, now: Millis) -> Result<()> {
+        self.change(now, |change| {
+            change.tx.put(contact)?;
+            change.log(kind, Some(contact.id), None)
+        })
+    }
+}
+
+/// Envois. `from` : une identité Brocolis en service ; `to` : un contact non révoqué.
+///
+/// [`Delivery::Standalone`] est obligatoire pour qui utilise KeyForge 1 ou le site : ils ne
+/// lisent que des messages autonomes.
+impl Session {
+    /// Chiffre un texte.
+    pub fn send_text(
+        &mut self,
+        from: Id,
+        to: Id,
+        text: &SecretString,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentMessage> {
+        self.send(from, to, &Body::Text(text.clone()), None, delivery, now)
+    }
+
+    /// Chiffre une copie d'une entrée, sans ce qui n'a de sens que dans ce coffre. Un document
+    /// passe par [`Session::send_document`]. L'accès au secret est inscrit au journal.
+    pub fn send_item(
+        &mut self,
+        from: Id,
+        to: Id,
+        item: Id,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentMessage> {
+        let body = Body::item(&self.item(item)?)?;
+        self.send(from, to, &body, Some(item), delivery, now)
+    }
+
+    /// Chiffre le fichier d'un document dans `directory`, sous une clé neuve, et le message qui
+    /// l'ouvre. En erreur, rien n'est laissé dans le dossier.
+    pub fn send_document(
+        &mut self,
+        from: Id,
+        to: Id,
+        item: Id,
+        directory: &Path,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentFile> {
+        let Payload::Document(document) = self.item(item)?.payload else {
+            return Err(CoreError::new(ErrorCode::Refused, "cette entrée n'est pas un document"));
+        };
+        let record = self.engine()?.get::<FileRecord>(document.file)?.ok_or_else(CoreError::not_found)?;
+        let mut blob = BlobSource { reader: self.blobs().open(&record)?, chunk: None, read: 0, error: None };
+        let sealed = seal_into(directory, &mut blob, &record.file_name, &record.mime);
+        // Un document endommagé n'est pas une erreur du disque : dire la vraie cause.
+        if let Some(error) = blob.error {
+            return Err(error.into());
+        }
+        self.send_sealed(from, to, sealed?, Some(item), delivery, now)
+    }
+
+    /// Chiffre un fichier extérieur au coffre, comme [`Session::send_document`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_file(
+        &mut self,
+        from: Id,
+        to: Id,
+        source: &Path,
+        mime: &str,
+        directory: &Path,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentFile> {
+        let name = safe_file_name(&source.file_name().unwrap_or_default().to_string_lossy());
+        let sealed = seal_into(directory, &mut File::open(source)?, &name, mime)?;
+        self.send_sealed(from, to, sealed, None, delivery, now)
+    }
+
+    fn send_sealed(
+        &mut self,
+        from: Id,
+        to: Id,
+        (file, path): (SharedFile, PathBuf),
+        item: Option<Id>,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentFile> {
+        match self.send(from, to, &Body::File(file), item, delivery, now) {
+            Ok(message) => Ok(SentFile { message, path }),
+            Err(error) => {
+                // Sans sa clé, partie avec le message, ce fichier n'est plus qu'un déchet.
+                let _ = fs::remove_file(&path);
+                Err(error)
+            }
+        }
+    }
+
+    fn send(
+        &mut self,
+        from: Id,
+        to: Id,
+        body: &Body,
+        item: Option<Id>,
+        delivery: Delivery,
+        now: Millis,
+    ) -> Result<SentMessage> {
+        let identity = self.identity_record(from)?;
+        if identity.identity_type != IdentityType::Brocolis {
+            return Err(IdentityError::WrongType.into());
+        }
+        if !identity.is_usable(now) {
+            return Err(IdentityError::NotUsable.into());
+        }
+        let key = self.identity_key(&identity)?;
+        let contact = self.contact_record(to)?;
+        let sessions = self.engine()?.all::<ShareSession>()?;
+        let sent = keyforge_share::send(&key, &contact, &sessions, body, delivery, now)?;
+        self.change(now, |change| {
+            if let Some(session) = &sent.session {
+                change.tx.put(session)?;
+            }
+            if let Some(item) = item {
+                change.log(EventKind::SecretAccessed, Some(item), None)?;
+            }
+            change.log(EventKind::ShareSent, Some(to), None)
+        })?;
+        Ok(SentMessage {
+            token: sent.token,
+            recipient_unverified: sent.recipient_unverified,
+            bundle_may_be_expired: sent.bundle_may_be_expired,
+        })
+    }
+}
+
+/// Réceptions.
+impl Session {
+    /// Ouvre les messages d'un texte collé, dans l'ordre : un résultat par message, un refus
+    /// n'empêchant pas les suivants. [`ErrorCode::Invalid`] s'il n'y en a aucun.
+    ///
+    /// Quand cette méthode rend un contenu, il est déjà marqué comme lu : le rouvrir sera
+    /// refusé ([`ErrorCode::Replay`]). Une identité remplacée lit encore, une identité révoquée
+    /// non. Un expéditeur inconnu ([`Trust::Unknown`]) ou non vérifié est à signaler.
+    pub fn receive(&mut self, text: &str, now: Millis) -> Result<Vec<Result<ReceivedMessage>>> {
+        let messages = keyforge_share::find_messages(text);
+        if messages.is_empty() {
+            return Err(ShareError::NoMessage.into());
+        }
+        if messages.len() > MAX_MESSAGES {
+            return Err(CoreError::new(ErrorCode::TooLarge, "trop de messages d'un coup"));
+        }
+        Ok(messages.into_iter().map(|message| self.receive_one(message, now)).collect())
+    }
+
+    fn receive_one(&mut self, message: &str, now: Millis) -> Result<ReceivedMessage> {
+        // Tout est relu à chaque message : le précédent a changé la clé et sa conversation.
+        let engine = self.engine()?;
+        let reads = |identity: &Identity| {
+            identity.identity_type == IdentityType::Brocolis
+                && !matches!(identity.status, IdentityStatus::Revoked { .. })
+        };
+        let readers: Vec<Id> =
+            engine.all::<Identity>()?.iter().filter(|i| reads(i)).map(|identity| identity.id).collect();
+        let mut keys = engine.all::<KeyMaterial>()?;
+        keys.retain(|key| readers.contains(&key.identity));
+        let (sessions, contacts) = (engine.all::<ShareSession>()?, engine.all::<Contact>()?);
+
+        let received = match keyforge_share::receive(message, &keys, &sessions, &contacts, now) {
+            Ok(received) => received,
+            Err(error) => {
+                let subject = if let ShareError::ContactRevoked(id) = error { Some(id) } else { None };
+                // Le refus est ce que l'appelant doit savoir ; sa trace est faite au mieux.
+                let _ = self.change(now, |change| change.log(EventKind::ShareRejected, subject, None));
+                return Err(error.into());
+            }
+        };
+        let subject = match received.sender.trust {
+            Trust::Verified(id) | Trust::Unverified(id) => Some(id),
+            Trust::Unknown | Trust::Myself => None,
+        };
+        self.change(now, |change| {
+            if let Some(key) = &received.key {
+                change.tx.put(key)?;
+            }
+            if let Some(session) = &received.session {
+                change.tx.put(session)?;
+            }
+            change.log(EventKind::ShareReceived, subject, None)
+        })?;
+        Ok(ReceivedMessage { body: received.body, sender: received.sender, identity: received.identity })
+    }
+
+    /// Range une entrée reçue dans un coffre ; rend son identifiant. Son contenu est gardé tel
+    /// que reçu, même un code de validation que KeyForge ne sait pas lire.
+    pub fn accept_item(&mut self, shared: &SharedItem, vault: Id, now: Millis) -> Result<Id> {
+        let item = shared.clone().into_item(vault, now)?;
+        self.change(now, |change| {
+            change.tx.put(&item)?;
+            change.log(EventKind::ItemCreated, Some(item.id), None)
+        })?;
+        Ok(item.id)
+    }
+
+    /// Déchiffre un fichier reçu et en fait un document du coffre ; rend l'identifiant de
+    /// l'entrée. `blob` est le fichier chiffré joint au message. Le clair n'est jamais écrit sur
+    /// le disque. S'il ne correspond pas au message, rien n'est gardé
+    /// ([`ErrorCode::Damaged`]).
+    pub fn accept_file(&mut self, file: &SharedFile, blob: &Path, vault: Id, now: Millis) -> Result<Id> {
+        self.engine()?.vault(vault).ok_or_else(CoreError::not_found)?;
+        let store = self.blobs().clone();
+        // L'identifiant est neuf : celui du message est choisi par l'expéditeur.
+        let new = NewFile::new(vault, &file.file_name, &file.mime, now);
+        let mut sink = BlobSink { writer: store.create(new)?, error: None };
+        let opened = keyforge_share::open_file(file, File::open(blob)?, &mut sink);
+        if let Some(error) = sink.error {
+            return Err(error.into());
+        }
+        opened?;
+        let record = sink.writer.finish()?;
+        let document = Document {
+            file: record.id,
+            file_name: record.file_name.clone(),
+            mime: record.mime.clone(),
+            size: record.size,
+        };
+        let item = Item::new(vault, record.file_name.clone(), Payload::Document(document), now);
+        let id = item.id;
+        let saved = self.change(now, |change| {
+            change.tx.put(&record)?;
+            change.save_item(item)
+        });
+        if saved.is_err() {
+            let _ = self.sweep();
+        }
+        saved.map(|_| id)
+    }
+
+    /// Déchiffre un fichier reçu dans `destination`, **en clair**, sans le mettre au coffre. Le
+    /// fichier n'y apparaît qu'entier et vérifié.
+    pub fn export_received_file(&self, file: &SharedFile, blob: &Path, destination: &Path) -> Result<()> {
+        write_atomically(destination, |output| {
+            Ok::<_, CoreError>(keyforge_share::open_file(file, File::open(blob)?, output)?)
+        })
+    }
+}
+
+/// Conversations.
+impl Session {
+    /// Les conversations en cours, de la plus récente à la plus ancienne.
+    pub fn share_sessions(&self) -> Result<Vec<ShareSessionSummary>> {
+        let engine = self.engine()?;
+        let contacts = engine.ids::<Contact>();
+        let mut sessions = engine.all::<ShareSession>()?;
+        sessions.sort_by_key(|session| core::cmp::Reverse(session.last_used_at));
+        let summary = |session: ShareSession| ShareSessionSummary {
+            id: session.id,
+            contact: Some(session.contact).filter(|contact| contacts.contains(contact)),
+            identity: session.identity,
+            last_used_at: session.last_used_at,
+        };
+        Ok(sessions.into_iter().map(summary).collect())
+    }
+
+    /// Met fin à une conversation : ses clés sont effacées, ses messages en route deviennent
+    /// illisibles, et le prochain envoi en ouvre une neuve.
+    pub fn end_share_session(&mut self, id: Id, now: Millis) -> Result<()> {
+        let session = self.engine()?.get::<ShareSession>(id)?.ok_or_else(CoreError::not_found)?;
+        let contact = self.engine()?.get::<Contact>(session.contact)?.map(|contact| contact.id);
+        self.change(now, |change| {
+            change.tx.remove::<ShareSession>(id)?;
+            change.log(EventKind::ContactUpdated, contact, None)
+        })
+    }
+}
+
+fn summary(contact: &Contact, sessions: &[ShareSession]) -> ContactSummary {
+    let own = sessions.iter().filter(|session| session.contact == contact.id);
+    ContactSummary {
+        id: contact.id,
+        name: contact.name.clone(),
+        fingerprint: contact.fingerprint.clone(),
+        status: contact.status,
+        verified_at: contact.verified_at,
+        bundle_at: contact.bundle_date(),
+        last_message_at: own.map(|session| session.last_used_at).max(),
+        created_at: contact.created_at,
+        updated_at: contact.updated_at,
+    }
+}
+
+/// Chiffre `reader` dans `directory`, sous un nom qui ne dit rien.
+fn seal_into(
+    directory: &Path,
+    reader: &mut impl Read,
+    name: &str,
+    mime: &str,
+) -> Result<(SharedFile, PathBuf)> {
+    // Un nom trop long pour un message n'empêche pas l'envoi.
+    let end = name.char_indices().map(|(at, c)| at + c.len_utf8()).take_while(|end| *end <= Limits::NAME);
+    let name = name.get(..end.last().unwrap_or_default()).unwrap_or_default();
+    let draft = directory.join(format!("{}.kfb", Id::random()));
+    let file = write_atomically(&draft, |output| {
+        Ok::<_, CoreError>(keyforge_share::seal_file(reader, output, name, mime)?)
+    })?;
+    // Le nom définitif reprend l'identifiant du fichier, connu seulement une fois chiffré.
+    let path = directory.join(file.blob_name());
+    if let Err(error) = fs::rename(&draft, &path) {
+        let _ = fs::remove_file(&draft);
+        return Err(error.into());
+    }
+    Ok((file, path))
+}
+
+/// Un fichier du coffre, lu comme un flux ordinaire. `error` garde la vraie cause d'un échec,
+/// que [`io::Error`] ne sait pas dire.
+struct BlobSource {
+    reader: BlobReader,
+    chunk: Option<Zeroizing<Vec<u8>>>,
+    read: usize,
+    error: Option<FilesError>,
+}
+
+impl Read for BlobSource {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let left = self.chunk.as_deref().and_then(|chunk| chunk.get(self.read..)).unwrap_or_default();
+            if !left.is_empty() {
+                let count = left.len().min(buffer.len());
+                for (to, from) in buffer.iter_mut().zip(left) {
+                    *to = *from;
+                }
+                self.read = self.read.saturating_add(count);
+                return Ok(count);
+            }
+            match self.reader.next_chunk() {
+                Ok(None) => return Ok(0),
+                Ok(chunk) => (self.chunk, self.read) = (chunk, 0),
+                Err(error) => {
+                    self.error = Some(error);
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+            }
+        }
+    }
+}
+
+/// Le pendant de [`BlobSource`], pour écrire dans le coffre.
+struct BlobSink<'a> {
+    writer: BlobWriter<'a>,
+    error: Option<FilesError>,
+}
+
+impl Write for BlobSink<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        match self.writer.write(data) {
+            Ok(()) => Ok(data.len()),
+            Err(error) => {
+                self.error = Some(error);
+                Err(io::ErrorKind::Other.into())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

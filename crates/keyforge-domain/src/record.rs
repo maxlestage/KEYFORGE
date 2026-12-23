@@ -29,6 +29,8 @@ pub enum RecordKind {
     File = 10,
     /// Un projet de développement.
     Project = 11,
+    /// Les réglages.
+    Settings = 12,
 }
 
 impl RecordKind {
@@ -46,6 +48,7 @@ impl RecordKind {
             9 => RecordKind::Backup,
             10 => RecordKind::File,
             11 => RecordKind::Project,
+            12 => RecordKind::Settings,
             _ => return None,
         })
     }
@@ -374,6 +377,12 @@ pub enum EventKind {
     UnlockFailed,
     /// Coffre verrouillé.
     Locked,
+    /// Coffre créé.
+    VaultCreated,
+    /// Coffre modifié.
+    VaultUpdated,
+    /// Coffre supprimé, avec ses entrées.
+    VaultDeleted,
     /// Entrée créée.
     ItemCreated,
     /// Entrée modifiée.
@@ -404,22 +413,36 @@ pub enum EventKind {
     IdentityRotated,
     /// Identité révoquée.
     IdentityRevoked,
+    /// Identité supprimée, avec ses clés.
+    IdentityDeleted,
     /// Contact ajouté.
     ContactAdded,
+    /// Contact modifié (nom, paquet de clés).
+    ContactUpdated,
     /// Contact vérifié.
     ContactVerified,
     /// Contact révoqué.
     ContactRevoked,
+    /// Contact supprimé.
+    ContactDeleted,
     /// Secret envoyé.
     ShareSent,
     /// Secret reçu.
     ShareReceived,
     /// Message refusé (altéré, rejoué, inconnu).
     ShareRejected,
+    /// Projet créé.
+    ProjectCreated,
+    /// Projet modifié.
+    ProjectUpdated,
+    /// Projet supprimé.
+    ProjectDeleted,
     /// Clés du coffre renouvelées.
     KeysRotated,
     /// Réglage de sécurité modifié.
     SettingsChanged,
+    /// Journal effacé par l'utilisateur.
+    JournalCleared,
     /// Anomalie d'intégrité détectée.
     IntegrityAlert,
 }
@@ -549,6 +572,30 @@ impl Project {
     }
 }
 
+/// Les réglages : un objet JSON, sans secret, dont `keyforge-core` connaît le sens. Un seul
+/// enregistrement par base, d'identifiant fixe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Toujours [`Settings::ID`].
+    pub id: Id,
+    /// Les réglages, par nom.
+    pub values: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Settings {
+    /// L'identifiant de l'unique enregistrement des réglages.
+    pub const ID: Id = Id::from_bytes(*b"keyforge:reglage");
+
+    /// Vérifie les règles métier.
+    pub fn validate(&self) -> Result<()> {
+        if self.id != Self::ID {
+            return Err(DomainError::Invalid("réglages"));
+        }
+        let size = serde_json::to_vec(&self.values).map_err(|_| DomainError::Invalid("réglages"))?.len();
+        if size > Limits::NOTE { Err(DomainError::TooLong("réglages")) } else { Ok(()) }
+    }
+}
+
 record!(Vault, Vault, |_v| Compartment::System);
 record!(Item, Item, |i| Compartment::Vault(i.vault));
 record!(Revision, Revision, |r| Compartment::Vault(r.item.vault));
@@ -560,6 +607,7 @@ record!(Event, Event, |_e| Compartment::System);
 record!(BackupRecord, Backup, |_b| Compartment::System);
 record!(FileRecord, File, |f| Compartment::Vault(f.vault));
 record!(Project, Project, |_p| Compartment::System);
+record!(Settings, Settings, |_s| Compartment::System);
 
 #[cfg(test)]
 mod tests {
@@ -567,11 +615,21 @@ mod tests {
 
     #[test]
     fn valeurs_de_type_stables() {
-        for value in 1..=11u8 {
+        for value in 1..=12u8 {
             assert_eq!(RecordKind::from_u8(value).map(|k| k as u8), Some(value));
         }
         assert_eq!(RecordKind::from_u8(0), None);
-        assert_eq!(RecordKind::from_u8(12), None);
+        assert_eq!(RecordKind::from_u8(13), None);
+    }
+
+    #[test]
+    fn un_seul_enregistrement_de_reglages() {
+        let mut settings = Settings { id: Settings::ID, values: serde_json::Map::new() };
+        assert!(settings.validate().is_ok());
+        settings.values.insert("x".into(), "y".repeat(Limits::NOTE).into());
+        assert_eq!(settings.validate(), Err(DomainError::TooLong("réglages")));
+        let other = Settings { id: Id::random(), values: serde_json::Map::new() };
+        assert_eq!(other.validate(), Err(DomainError::Invalid("réglages")));
     }
 
     #[test]

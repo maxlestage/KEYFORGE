@@ -33,7 +33,7 @@ pub struct Existing {
     /// Les enregistrements, historique et réglages compris.
     pub records: Backup,
     /// Les identifiants des enregistrements que [`Backup`] ne porte pas (journal, sessions,
-    /// traces de sauvegarde) : aucun élément restauré ne prendra leur place.
+    /// traces de sauvegarde, réglages) : aucun élément restauré ne prendra leur place.
     pub other_ids: HashSet<Id>,
     /// Les fichiers dont l'exemplaire du disque est absent ou endommagé
     /// ([`BlobStore::verify`]) : la sauvegarde les répare.
@@ -304,8 +304,9 @@ impl RestorePlan {
                 RecordKind::Contact => target.remove::<Contact>(*id)?,
                 RecordKind::File => target.remove::<FileRecord>(*id)?,
                 RecordKind::Project => target.remove::<Project>(*id)?,
-                // Une sauvegarde ne les porte pas : un plan ne les efface jamais.
-                RecordKind::ShareSession | RecordKind::Event | RecordKind::Backup => {}
+                // Une sauvegarde ne les porte pas comme enregistrements : un plan ne les efface
+                // jamais. Les réglages, eux, sont dans `settings`.
+                RecordKind::ShareSession | RecordKind::Event | RecordKind::Backup | RecordKind::Settings => {}
             }
         }
         // Les versions après l'effacement des autres : l'historique est borné, et celles qui
