@@ -2,7 +2,7 @@
 
 use crate::key::KeyId;
 use crate::scope::{Kind, item_travels};
-use crate::version::{Body, Grave, Print, Tree, Version, after};
+use crate::version::{Body, Grave, Print, Tree, Version, after, plausible};
 use crate::{Result, SyncError, SyncKey};
 use keyforge_domain::{Id, Item, Millis, Project, Vault};
 use serde::{Deserialize, Serialize};
@@ -18,12 +18,17 @@ const MAX_STATE: usize = 32 * 1024 * 1024;
 /// iCloud : une trace pas encore publiée n'expire pas.
 pub(crate) const GRAVE_LIFETIME: u64 = 365 * Millis::DAY;
 
+/// Ce qu'une trace vieillit au plus d'une fusion à la suivante. Une horloge fausse un instant n'en
+/// efface donc aucune ; un appareil rarement ouvert les garde plus longtemps.
+const MAX_AGING: u64 = 30 * Millis::DAY;
+
 /// L'état local de la synchronisation : pour chaque enregistrement, la dernière version dont cet
 /// appareil a convenu, et les traces de suppression.
 ///
 /// Il fait partie de la base : l'écrire **dans la même transaction** que les enregistrements,
 /// scellé comme eux (il contient des noms de coffres et des empreintes de contenus). Le perdre
 /// n'est pas dangereux, sauf pour les suppressions pas encore publiées, qui seraient oubliées.
+/// Sans rien à fusionner, il change au plus une fois par jour : l'âge des traces.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
     format: u32,
@@ -31,6 +36,10 @@ pub struct SyncState {
     pub(crate) device: Id,
     /// La clé de la dernière synchronisation.
     pub(crate) key: Option<KeyId>,
+    /// L'horloge de la dernière fusion, à un jour près : de quoi mesurer l'âge des traces sans
+    /// récrire l'état à chaque fois.
+    #[serde(default)]
+    clock: Option<Millis>,
     pub(crate) known: BTreeMap<Id, Known>,
 }
 
@@ -58,11 +67,11 @@ pub(crate) enum Fate {
         /// Le coffre est supprimé, mais gardé ici tant qu'il sert.
         #[serde(default)]
         kept: bool,
-        /// Depuis quand, à l'horloge de cet appareil, la trace est vue dans iCloud sous la clé
-        /// courante. Si elle n'y est plus, elle a fait son temps : la republier ferait un
-        /// va-et-vient avec l'appareil qui l'efface.
+        /// Depuis combien de temps cet appareil a vu la trace dans iCloud, sous la clé courante. Si
+        /// elle n'y est plus, elle a fait son temps : la republier ferait un va-et-vient avec
+        /// l'appareil qui l'efface.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shared: Option<Millis>,
+        shared: Option<u64>,
     },
 }
 
@@ -75,7 +84,7 @@ impl Default for SyncState {
 impl SyncState {
     /// L'état d'un appareil qui n'a jamais synchronisé.
     pub fn new() -> Self {
-        SyncState { format: FORMAT, device: Id::random(), key: None, known: BTreeMap::new() }
+        SyncState { format: FORMAT, device: Id::random(), key: None, clock: None, known: BTreeMap::new() }
     }
 
     /// Les octets à ranger, scellés, dans la base.
@@ -139,12 +148,13 @@ impl SyncState {
 
     fn bury(&mut self, id: Id, kind: Kind, vault: Option<Vault>, at: Millis) {
         let fate = Fate::Deleted { vault, into: None, kept: false, shared: None };
-        self.known.insert(id, Known { at: crate::version::bounded(at), kind, fate });
+        self.known.insert(id, Known { at, kind, fate });
     }
 
     /// La date d'un changement fait ici : `date`, ou juste après la dernière version connue si
     /// l'horloge de cet appareil retarde sur celle qui l'a datée.
     fn next_date(&self, id: Id, date: Millis) -> Millis {
+        let date = plausible(date);
         self.known.get(&id).map_or(date, |known| date.max(after(known.at)))
     }
 
@@ -155,7 +165,7 @@ impl SyncState {
         let mut version = Version::new(date, body)?;
         version.at = match self.known.get(&id) {
             Some(Known { at, fate: Fate::Live { print, .. }, .. }) if *print == version.print => *at,
-            _ => crate::version::bounded(self.next_date(id, date)),
+            _ => self.next_date(id, date),
         };
         Ok(version)
     }
@@ -172,8 +182,18 @@ impl SyncState {
     }
 
     /// L'état suivant, sans encore aucun enregistrement.
-    pub(crate) fn next(&self, key: &SyncKey) -> Self {
-        SyncState { format: FORMAT, device: self.device, key: Some(key.id), known: BTreeMap::new() }
+    pub(crate) fn next(&self, key: &SyncKey, now: Millis) -> Self {
+        let clock = self.clock.filter(|last| last.0.abs_diff(now.0) < Millis::DAY).or(Some(now));
+        SyncState { format: FORMAT, device: self.device, key: Some(key.id), clock, known: BTreeMap::new() }
+    }
+
+    /// Le temps passé depuis la dernière fusion, compté dans `next` et borné : une horloge qui
+    /// saute ne fait pas vieillir les traces d'un coup, une horloge qui recule ne les fige pas.
+    pub(crate) fn aging(&self, next: &SyncState) -> u64 {
+        match (self.clock, next.clock) {
+            (Some(last), Some(now)) => now.since(last).min(MAX_AGING),
+            _ => 0,
+        }
     }
 
     /// Vrai si l'appareil n'a encore jamais synchronisé avec cette clé.

@@ -5,9 +5,9 @@
 
 mod common;
 
-use common::{Device, Keychain, document, note, settle, text};
+use common::{Device, Keychain, document, note, text};
 use keyforge_domain::{Id, Item, Millis, Settings};
-use keyforge_sync::{SyncKey, item_travels};
+use keyforge_sync::{Legacy, Plan, SyncKey, item_travels};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,9 +40,22 @@ enum Action {
     Pull(u64),
     /// Une version ancienne d'un élément réapparaît.
     Replay(Pick),
+    Trash(Pick),
+    Restore(Pick),
+    /// La corbeille se vide seule.
+    Expire,
+    /// Le trousseau perd tout : compte changé, puis revenu.
+    Wipe,
+    /// Coupée, puis réactivée sous une autre clé.
+    NewKey,
+    /// Une entrée modifiée ou ajoutée sur un appareil resté à KeyForge 1.
+    OldEdit(Pick),
+    OldDelete(Pick),
+    /// L'appareil est restauré depuis une ancienne copie de sa base, état compris.
+    Rollback(Pick),
 }
 
-fn action(longest_jump: i64) -> impl Strategy<Value = Action> {
+fn action(longest_jump: i64, rollback: bool) -> impl Strategy<Value = Action> {
     use Action::*;
     prop_oneof![
         3 => any::<Pick>().prop_map(Create),
@@ -61,8 +74,18 @@ fn action(longest_jump: i64) -> impl Strategy<Value = Action> {
         4 => prop_oneof![1 => Just(u64::MAX), 1 => any::<u64>()].prop_map(Push),
         4 => prop_oneof![1 => Just(u64::MAX), 1 => any::<u64>()].prop_map(Pull),
         1 => any::<Pick>().prop_map(Replay),
+        2 => any::<Pick>().prop_map(Trash),
+        1 => any::<Pick>().prop_map(Restore),
+        1 => Just(Expire),
+        1 => prop_oneof![Just(Wipe), Just(NewKey)],
+        2 => any::<Pick>().prop_map(OldEdit),
+        1 => any::<Pick>().prop_map(OldDelete),
+        2 => any::<Pick>().prop_map(move |copy| if rollback { Rollback(copy) } else { Abandon }),
     ]
 }
+
+/// L'ancien coffre iCloud : texte et date de chaque entrée, et suppressions.
+type OldVault = (BTreeMap<Id, (String, Millis)>, BTreeMap<Id, Millis>);
 
 struct World {
     key: SyncKey,
@@ -82,10 +105,15 @@ struct World {
     /// confondus.
     last_edit: BTreeMap<Id, u64>,
     last_deletion: BTreeMap<Id, u64>,
+    /// L'ancien coffre iCloud, s'il existe.
+    old: Option<OldVault>,
+    /// Les anciennes copies de chaque base.
+    copies: Vec<Vec<Device>>,
 }
 
 impl World {
-    fn new(devices: usize, clocks: &[i64], shared: usize) -> Self {
+    fn new(clocks: &[i64], shared: usize, old: bool) -> Self {
+        let devices = clocks.len();
         let mut world = World {
             key: SyncKey::generate().unwrap(),
             devices: (0..devices).map(|n| Device::new(Millis(T0 + n as u64))).collect(),
@@ -98,6 +126,8 @@ impl World {
             deleted: BTreeSet::new(),
             last_edit: BTreeMap::new(),
             last_deletion: BTreeMap::new(),
+            old: old.then(Default::default),
+            copies: vec![Vec::new(); devices],
         };
         // Les mêmes entrées, reprises de KeyForge 1 sur chaque appareil, chacun dans son coffre.
         for n in 0..shared {
@@ -129,6 +159,7 @@ impl World {
 
     fn run(&mut self, d: usize, action: &Action) {
         self.tick += 1;
+        self.copies[d].push(self.devices[d].clone());
         let now = self.now(d);
         let content = format!("texte {}", self.tick);
         let device = &mut self.devices[d];
@@ -193,7 +224,7 @@ impl World {
             }
             Action::Jump(days) => self.clocks[d] += days * Millis::DAY as i64,
             Action::Sync(cut) => self.sync(d, *cut),
-            Action::Abandon => drop(device.plan(&self.key, now)),
+            Action::Abandon => drop(plan(&self.old, device, &self.key, now)),
             Action::Push(mask) => {
                 let sent = select(&self.pending[d], *mask);
                 self.pending[d].retain(|name, _| !sent.contains_key(name));
@@ -210,13 +241,64 @@ impl World {
                 device.keychain.insert(name, value);
             }
             Action::Replay(_) => {}
+            Action::Trash(item) | Action::Restore(item) => {
+                if let Some(id) = pick(item, &items) {
+                    let item = device.items.get_mut(&id).unwrap();
+                    item.trashed_at = matches!(action, Action::Trash(_)).then_some(now);
+                    item.updated_at = now;
+                    self.last_edit.entry(id).and_modify(|last| *last = now.0.max(*last));
+                }
+            }
+            Action::Expire => {
+                for id in items {
+                    if device.items[&id].trashed_at.is_none() {
+                        continue;
+                    }
+                    device.state.expire_item(&device.items.remove(&id).unwrap()).unwrap();
+                    device.history.retain(|_, revision| revision.item.id != id);
+                    self.deleted.insert(id);
+                }
+            }
+            Action::Wipe | Action::NewKey => {
+                if matches!(action, Action::NewKey) {
+                    self.key = SyncKey::generate().unwrap();
+                }
+                self.devices.iter_mut().for_each(|device| device.keychain.clear());
+                self.pending.iter_mut().for_each(Keychain::clear);
+                self.cloud.clear();
+                self.log.clear();
+            }
+            Action::OldEdit(item) => {
+                let Some((old, _)) = &mut self.old else { return };
+                let mut ids: Vec<Id> = old.keys().copied().collect();
+                ids.push(Id::random());
+                let (id, at) = (*item.get(&ids), Millis(T0 + self.tick * 1000));
+                old.insert(id, (content, at));
+                self.written.entry(id).or_default();
+                let last = self.last_edit.entry(id).or_default();
+                *last = at.0.max(*last);
+            }
+            Action::OldDelete(item) => {
+                let Some((old, gone)) = &mut self.old else { return };
+                let ids: Vec<Id> = old.keys().copied().collect();
+                if let Some(id) = pick(item, &ids) {
+                    old.remove(&id);
+                    gone.insert(id, Millis(T0 + self.tick * 1000));
+                    self.deleted.insert(id);
+                }
+            }
+            Action::Rollback(copy) => {
+                let copy = copy.get(&self.copies[d]).clone();
+                let keychain = std::mem::take(&mut self.devices[d].keychain);
+                self.devices[d] = Device { keychain, ..copy };
+            }
         }
     }
 
     fn sync(&mut self, d: usize, cut: Option<u8>) {
         let now = self.now(d);
         let device = &mut self.devices[d];
-        let mut plan = device.plan(&self.key, now);
+        let mut plan = plan(&self.old, device, &self.key, now);
         device.commit(&plan);
         if let Some(cut) = cut {
             plan.publish.truncate(cut.into());
@@ -226,9 +308,9 @@ impl World {
         let sent = plan.publish.iter().map(|element| (element.name.clone(), element.value.clone()));
         self.pending[d].extend(sent);
         // Aussitôt refaite, elle ne change plus rien ici ; entière, elle ne publie plus rien.
-        let again = device.plan(&self.key, now);
-        assert!(again.is_local_noop());
-        assert!(cut.is_some() || again.is_remote_noop());
+        let again = self::plan(&self.old, device, &self.key, now);
+        assert!(again.write.is_empty() && again.remove.is_empty());
+        assert!(cut.is_some() || (again.is_remote_noop() && again.history.is_empty()));
     }
 
     fn settle(&mut self) {
@@ -242,7 +324,21 @@ impl World {
             self.cloud = self.devices[d].keychain.clone();
         }
         let now = Millis(T0 + self.tick * 1000);
-        settle(&mut self.devices, &mut self.cloud, &self.key, now);
+        for _ in 0..8 {
+            let mut quiet = true;
+            for device in &mut self.devices {
+                device.keychain = self.cloud.clone();
+                let plan = plan(&self.old, device, &self.key, now);
+                device.commit(&plan);
+                device.publish(&plan);
+                quiet &= plan.is_local_noop() && plan.is_remote_noop();
+                self.cloud = device.keychain.clone();
+            }
+            if quiet {
+                return;
+            }
+        }
+        panic!("les appareils ne convergent pas");
     }
 
     fn check_convergence(&self) {
@@ -253,7 +349,7 @@ impl World {
         for device in &self.devices {
             assert_eq!(device.shared().1, self.devices[0].shared().1);
             assert_eq!(theme(device), theme(&self.devices[0]));
-            assert!(device.plan(&self.key, now).ignored.is_empty());
+            assert!(plan(&self.old, device, &self.key, now).ignored.is_empty());
         }
         // Les coffres aussi, sauf ceux que seul un document retient, et le dernier recours d'un
         // appareil qui n'en aurait plus d'autre.
@@ -294,6 +390,16 @@ impl World {
     }
 }
 
+/// Une fusion, avec l'ancien coffre iCloud converti vers le premier coffre d'ici.
+fn plan(old: &Option<OldVault>, device: &Device, key: &SyncKey, now: Millis) -> Plan {
+    let Some((items, deleted)) = old else { return device.plan(key, now) };
+    let vault = *device.vaults.keys().next().unwrap();
+    let items: Vec<_> =
+        items.iter().map(|(id, (content, at))| Item { id: *id, ..note(vault, content, *at) }).collect();
+    let deleted: Vec<_> = deleted.iter().map(|(id, at)| (*id, *at)).collect();
+    device.plan_with(key, &Legacy { items: &items, deleted: &deleted }, now)
+}
+
 fn select(keychain: &Keychain, mask: u64) -> Keychain {
     let chosen = keychain.iter().enumerate().filter(|(n, _)| mask >> (n % 64) & 1 == 1);
     chosen.map(|(_, (name, value))| (name.clone(), value.clone())).collect()
@@ -309,14 +415,15 @@ fn config() -> ProptestConfig {
 proptest! {
     #![proptest_config(config())]
 
-    /// Horloges fausses de plusieurs années, qui sautent de quelques mois.
+    /// Horloges fausses, et qui sautent, de plusieurs années.
     #[test]
     fn convergence_sans_perte(
         clocks in prop::collection::vec(prop_oneof![Just(0i64), -20_000..20_000i64], 2..5),
         shared in 0usize..4,
-        actions in prop::collection::vec((any::<Pick>(), action(20)), 0..60),
+        old in any::<bool>(),
+        actions in prop::collection::vec((any::<Pick>(), action(2_000, false)), 0..60),
     ) {
-        let mut world = World::new(clocks.len(), &clocks, shared);
+        let mut world = World::new(&clocks, shared, old);
         for (device, action) in &actions {
             world.run(device.index(clocks.len()), action);
         }
@@ -326,19 +433,19 @@ proptest! {
         world.check_deletions();
     }
 
-    /// Des sauts de plusieurs années font oublier des traces trop tôt : une entrée supprimée peut
-    /// revenir, mais les appareils convergent, sans va-et-vient et sans perte.
+    /// Un appareil restauré d'une ancienne copie a pu perdre ce que lui seul avait ; il ne sème pas
+    /// le désordre pour autant.
     #[test]
-    fn convergence_malgre_des_sauts_d_annees(
-        devices in 2usize..4,
-        actions in prop::collection::vec((any::<Pick>(), action(2_000)), 0..60),
+    fn convergence_malgre_des_retours_en_arriere(
+        clocks in prop::collection::vec(prop_oneof![Just(0i64), -20_000..20_000i64], 2..5),
+        old in any::<bool>(),
+        actions in prop::collection::vec((any::<Pick>(), action(2_000, true)), 0..60),
     ) {
-        let mut world = World::new(devices, &vec![0; devices], 2);
+        let mut world = World::new(&clocks, 2, old);
         for (device, action) in &actions {
-            world.run(device.index(devices), action);
+            world.run(device.index(clocks.len()), action);
         }
         world.settle();
         world.check_convergence();
-        world.check_no_loss();
     }
 }

@@ -12,8 +12,17 @@ use zeroize::Zeroize;
 /// La dernière date acceptée, le 31 décembre 9999. Au-delà, ce n'est plus une horloge fausse.
 pub(crate) const MAX_DATE: u64 = 253_402_300_799_999;
 
-pub(crate) fn bounded(date: Millis) -> Millis {
+/// La dernière date qu'un enregistrement ou une horloge peut imposer, un siècle plus tôt : même
+/// après une date absurde, il reste de quoi dater les changements suivants.
+const LAST_CLOCK: u64 = MAX_DATE - 36_525 * Millis::DAY;
+
+fn bounded(date: Millis) -> Millis {
     Millis(date.0.min(MAX_DATE))
+}
+
+/// La date que porte un enregistrement, ou l'horloge, ramenée à une date possible.
+pub(crate) fn plausible(date: Millis) -> Millis {
+    Millis(date.0.min(LAST_CLOCK))
 }
 
 /// Juste après `date`.
@@ -326,6 +335,8 @@ mod tests {
     fn dates_bornees() {
         assert_eq!(after(Millis(u64::MAX)), Millis(MAX_DATE));
         assert_eq!(after(Millis(5)), Millis(6));
+        let last = plausible(Millis(u64::MAX));
+        assert!(last < after(last) && after(last) < Millis(MAX_DATE));
     }
 
     proptest! {

@@ -300,6 +300,15 @@ rien refaire.
   fixe, le même sur tous les appareils. Une suppression l'emporte sur ce qui la précède, jamais sur ce
   qui la suit, et sa trace vit un an. Le contenu local remplacé va dans l'historique de l'entrée : rien
   n'est perdu sans recours. Fusionner deux fois ne change rien, dans n'importe quel ordre.
+- **Élément** : `version (1) ‖ numéro de clé (8) ‖ sceau`, clair complété à une puissance de deux d'au
+  moins 1 Kio ; 512 Kio au plus, au-delà l'enregistrement reste local et c'est signalé. Le trousseau
+  laisse voir le nombre d'éléments, le moment des changements et leur taille arrondie.
+- **Traces** : oubliées un an après avoir été vues dans iCloud ; leur âge avance de 30 jours au plus par
+  fusion, pour qu'une horloge fausse un instant ne les efface pas.
+- **Coffres homonymes** nés sur deux appareils : réunis, le plus ancien garde son identité. Une entrée
+  qui ne fait que renvoyer vers une identité locale ne voyage pas.
+- **Suppression apprise de KeyForge 1** : elle met à la corbeille, jamais d'effacement direct.
+- **Appareil neuf** : synchroniser d'abord, restaurer une sauvegarde ensuite.
 - **Un élément illisible ou d'une version plus récente** est ignoré, signalé, jamais effacé ni
   remplacé.
 - **Un trousseau vide n'est pas une suppression** : seule une trace de suppression supprime.

@@ -3,9 +3,9 @@
 use crate::element::{self, Element};
 use crate::scope::{Kind, item_travels};
 use crate::state::{Fate, GRAVE_LIFETIME, Known, SyncState};
-use crate::version::{Body, Grave, Version, after};
+use crate::version::{Body, Grave, Version, after, plausible};
 use crate::{Result, SyncError, SyncKey};
-use keyforge_domain::{Id, Item, Millis, Project, Revision, Settings, Vault};
+use keyforge_domain::{Id, Item, Millis, Payload, Project, Revision, Settings, Vault};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Le nombre maximal d'éléments lus dans le trousseau.
@@ -30,7 +30,9 @@ pub struct Local<'a> {
 /// L'ancien élément iCloud de KeyForge 1, relu à chaque ouverture tant qu'il existe.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Legacy<'a> {
-    /// Ses entrées, converties sous leurs identifiants d'origine, dans un coffre d'ici.
+    /// Ses entrées, converties sous leurs identifiants d'origine, dans un coffre d'ici. Ce que
+    /// KeyForge 1 ne connaissait pas (coffre, étiquettes, dossier, champs, archivage…) est repris
+    /// de l'entrée d'ici ou d'iCloud, si elle existe.
     pub items: &'a [Item],
     /// Ses suppressions.
     pub deleted: &'a [(Id, Millis)],
@@ -322,14 +324,30 @@ impl<'a> Merge<'a> {
     /// reconverties à chaque ouverture, et la même date veut dire « déjà repris ».
     fn read_legacy(&mut self, legacy: &Legacy<'_>) -> Result<()> {
         for item in legacy.items.iter().filter(|item| item_travels(item)) {
-            let version = Version::new(item.updated_at, Body::Item(item.clone()))?;
-            if self.accepts(item.id, version.at, true) {
-                self.current.insert(item.id, version);
+            let at = plausible(item.updated_at);
+            if !self.accepts(item.id, at, true) {
+                continue;
             }
+            let item = match self.current.get(&item.id).and_then(Version::item) {
+                Some(known) => overlay(known, item),
+                None => item.clone(),
+            };
+            if item.validate().is_err() {
+                // La base la refuserait, et toute la transaction avec.
+                let name = self.key.element_name(item.id)?;
+                self.ignore(name, Some(item.id), Reason::Invalid);
+                continue;
+            }
+            // Le coffre d'office écarté par `spare_vault` sert, finalement.
+            if let Some(vault) = self.vaults.get(&item.vault).filter(|_| self.vault(item.vault).is_none()) {
+                let birth = self.first.then_some(self.state.device);
+                self.hold(Body::Vault { vault: (*vault).clone(), birth }, vault.updated_at)?;
+            }
+            self.current.insert(item.id, Version::new(at, Body::Item(item))?);
         }
         for (id, at) in legacy.deleted {
             let grave = Grave { id: *id, kind: Kind::Item, vault: None, into: None };
-            let version = Version::new(*at, Body::Deleted(grave))?;
+            let version = Version::new(plausible(*at), Body::Deleted(grave))?;
             // Une trace l'emporte à égalité, mais ne sert à rien si l'entrée est inconnue ici.
             let live = self
                 .current
@@ -463,7 +481,7 @@ impl<'a> Merge<'a> {
             write: Vec::new(),
             history: Vec::new(),
             remove: Vec::new(),
-            state: self.state.next(self.key),
+            state: self.state.next(self.key, self.now),
             publish: Vec::new(),
             unpublish: Vec::new(),
             ignored: Vec::new(),
@@ -486,6 +504,7 @@ impl<'a> Merge<'a> {
             }
         }
         let revived: BTreeSet<Id> = legacy.items.iter().map(|item| item.id).collect();
+        let aging = self.state.aging(&out.state);
         let mut publish = Vec::new();
         for (id, version) in &self.current {
             if waiting.contains(id) || out.state.known.contains_key(id) {
@@ -494,10 +513,10 @@ impl<'a> Merge<'a> {
             self.apply(version, kept.contains(id), &mut out)?;
             let remote = self.remote.get(id);
             let is_there = remote.is_some_and(|remote| remote.same(version));
-            let known = self.remember(version, kept.contains(id), remote);
+            let known = self.remember(version, kept.contains(id), remote, aging);
             let useful = kept.contains(id) || revived.contains(id);
-            if let Fate::Deleted { shared: Some(since), .. } = known.fate
-                && self.now.since(since) >= GRAVE_LIFETIME
+            if let Fate::Deleted { shared: Some(age), .. } = known.fate
+                && age >= GRAVE_LIFETIME
                 && !useful
             {
                 if is_there && !self.blocked.contains(id) {
@@ -596,39 +615,74 @@ impl<'a> Merge<'a> {
     /// l'autre appareil n'est peut-être plus là pour la garder dans son propre historique.
     fn overwritten(&self, version: &Version) -> Option<&Item> {
         let remote = self.remote.get(&version.body.id())?;
-        let known = self.state.known.get(&version.body.id()).map(|known| known.at);
-        let unseen = known.is_none_or(|known| known < remote.at);
+        let unseen = match self.state.known.get(&version.body.id()) {
+            // Deux changements à la même date : après une horloge en avance, c'est courant.
+            Some(Known { at, fate: Fate::Live { print, .. }, .. }) if *at == remote.at => {
+                *print != remote.print
+            }
+            known => known.is_none_or(|known| known.at < remote.at),
+        };
         remote.item().filter(|_| unseen && remote.rank() < version.rank())
     }
 
     /// Ce que l'état retient de la version convenue.
-    fn remember(&self, version: &Version, kept: bool, remote: Option<&Version>) -> Known {
+    fn remember(&self, version: &Version, kept: bool, remote: Option<&Version>, aging: u64) -> Known {
         let old = self.state.known.get(&version.body.id());
         let fate = match &version.body {
             Body::Deleted(grave) => {
-                let known_since = match old {
+                let age = match old {
                     Some(Known { at, fate: Fate::Deleted { shared, .. }, .. })
                         if *at == version.at && !self.first =>
                     {
-                        *shared
+                        shared.map(|age| age.saturating_add(aging))
                     }
                     _ => None,
                 };
-                let since = match remote {
-                    // Même si l'horloge a reculé depuis.
-                    Some(remote) if remote.same(version) => Some(known_since.unwrap_or(self.now)),
+                let shared = match remote {
+                    Some(remote) if remote.same(version) => Some(age.unwrap_or(0)),
                     // L'enregistrement est revenu : la trace repart, pour un an de plus.
                     Some(_) => None,
-                    None => known_since,
-                }
-                .map(|since| since.min(self.now));
-                Fate::Deleted { vault: grave.vault.clone(), into: grave.into, kept, shared: since }
+                    None => age,
+                };
+                Fate::Deleted { vault: grave.vault.clone(), into: grave.into, kept, shared }
             }
             Body::Vault { birth, .. } => Fate::Live { print: version.print, birth: *birth },
             _ => Fate::Live { print: version.print, birth: None },
         };
         Known { at: version.at, kind: version.body.kind(), fate }
     }
+}
+
+/// Une entrée telle que KeyForge 1 vient de la modifier, avec ce qu'il n'en connaissait pas : son
+/// coffre, son archivage, ses étiquettes, son dossier, ses champs, ses autres sites.
+fn overlay(known: &Item, new: &Item) -> Item {
+    let mut item = Item {
+        vault: known.vault,
+        archived: known.archived,
+        expires_at: known.expires_at,
+        created_at: known.created_at,
+        tags: known.tags.clone(),
+        folder: known.folder.clone(),
+        fields: known.fields.clone(),
+        ..new.clone()
+    };
+    item.fields.extend(new.fields.iter().filter(|field| !known.fields.contains(field)).cloned());
+    if let (Payload::Login(login), Payload::Login(old)) = (&mut item.payload, &known.payload) {
+        if login.password == old.password {
+            login.password_changed_at = old.password_changed_at;
+        }
+        if login.otp.is_none() {
+            login.otp.clone_from(&old.otp);
+        }
+        // Il ne montrait que le premier site.
+        for url in old.urls.iter().skip(1) {
+            if !login.urls.contains(url) {
+                login.urls.push(url.clone());
+            }
+        }
+    }
+    // Trop de champs une fois réunis : la version de KeyForge 1 seule. L'autre va dans l'historique.
+    if item.validate().is_ok() { item } else { Item { vault: known.vault, ..new.clone() } }
 }
 
 fn keep_newest(versions: &mut BTreeMap<Id, Version>, version: Version) {

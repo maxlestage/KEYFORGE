@@ -73,8 +73,9 @@
 //!
 //! - **Horloges.** La date d'une version est celle de l'enregistrement, sauf si le changement
 //!   suit une version que cet appareil connaissait déjà : il est alors daté après elle, même
-//!   si l'horloge retarde. Un appareil à l'heure de 2099 ne bloque donc personne. Cette date vit
-//!   dans l'état et dans l'élément ; `updated_at` n'est jamais réécrit.
+//!   si l'horloge retarde. Un appareil à l'heure de 2099 ne bloque donc personne, et une date
+//!   absurde est ramenée à une date qui laisse la place de la suivante. Cette date vit dans l'état
+//!   et dans l'élément ; `updated_at` n'est jamais réécrit.
 //! - **Coffre supprimé ici, entrée ajoutée là.** La trace d'un coffre n'emporte aucune entrée. Tant
 //!   qu'une entrée y vit, le coffre reste (ou revient) sur tous les appareils ; il part quand il est
 //!   vide. S'il ne reste aucun coffre, tous gardent le même.
@@ -84,17 +85,27 @@
 //! - **Livraison incomplète.** Une entrée arrivée avant son coffre attend
 //!   ([`Reason::VaultMissing`]). Rien n'est publié à sa place.
 //! - **Traces.** Chaque appareil oublie une trace un an après l'avoir vue dans le trousseau, et l'en
-//!   efface. Un appareil absent plus longtemps ramène donc ce qu'il avait gardé : mieux
-//!   vaut une entrée à supprimer deux fois qu'une entrée perdue.
+//!   efface. D'une fusion à la suivante elle vieillit de trente jours au plus : une horloge fausse
+//!   un instant n'en efface aucune. Un appareil absent plus longtemps ramène donc ce qu'il avait
+//!   gardé : mieux vaut une entrée à supprimer deux fois qu'une entrée perdue.
+//! - **Sauvegarde restaurée.** Sur un appareil qui synchronisait, ce qu'elle ramène est un choix fait
+//!   ici, donc plus récent que la suppression connue. Sur un appareil neuf, les suppressions du
+//!   compte l'emportent : synchroniser d'abord, restaurer ensuite.
+//! - **KeyForge 1.** L'ancienne app ne voyait qu'une partie d'une entrée : la modifier là-bas ne
+//!   touche ni son coffre, ni ses étiquettes, ni ses champs, ni ses autres sites.
 //! - **Historique.** Le contenu remplacé d'une entrée est dans [`Plan::history`], comme celui qu'un
 //!   autre appareil avait publié et qui va être recouvert sans avoir été vu ici.
 //!
 //! # Ce que voit un observateur du trousseau
 //!
-//! Le nombre d'éléments, le moment où chacun change, et sa taille à la puissance de deux
-//! supérieure, 1 Kio au moins : un identifiant, une passkey et une trace de suppression se
-//! ressemblent. Le nom est le même tant que vit la clé, et ne dit rien de l'identifiant. Un
-//! élément recopié sous un autre nom ne s'ouvre pas. Un élément remis dans une version plus
+//! Le nombre d'éléments (coffres, projets, entrées, réglages et suppressions de l'année, sans les
+//! distinguer), le moment où chacun change, donc ceux qui changent ensemble, et sa taille à la
+//! puissance de deux supérieure, 1 Kio au moins : un identifiant, une passkey et une trace de
+//! suppression se ressemblent, une longue note ou un certificat se remarquent. Le nom est le même
+//! tant que vit la clé, et ne dit rien de l'identifiant ; le numéro de la clé, en clair, dit
+//! seulement quels éléments en partagent une.
+//!
+//! Un élément recopié sous un autre nom ne s'ouvre pas. Un élément remis dans une version plus
 //! ancienne s'ouvre, mais perd contre ce que les appareils ont déjà vu, et l'un d'eux le
 //! recouvre ; seul un appareil neuf s'y tromperait, jusqu'à la synchronisation d'un autre.
 //!

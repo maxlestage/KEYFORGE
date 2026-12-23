@@ -310,7 +310,10 @@ fn traces_oubliees_au_bout_d_un_an() {
     exchange(&a, &mut b);
     b.sync(&key, at(30 * DAY));
     assert!(a.sync(&key, at(101)).is_remote_noop());
-    assert!(a.plan(&key, at(YEAR + 100)).is_remote_noop());
+    // Ouvert chaque mois, il la garde un an.
+    for month in 1..=12 {
+        assert!(a.sync(&key, at(100 + month * 30 * DAY)).is_remote_noop());
+    }
     let plan = a.sync(&key, at(YEAR + 101));
     assert_eq!(plan.unpublish, [name.as_str()]);
     // b, qui l'a apprise plus tard, ne la remet pas.
@@ -544,11 +547,11 @@ fn ancien_coffre_icloud() {
     assert!(plan.is_local_noop() && plan.is_remote_noop());
     // Ce qui est supprimé ici le reste, tant que l'ancien coffre le contient.
     a.delete(item, at(900));
-    for year in 1..4 {
-        let plan = a.plan_with(&key, &legacy, at(900 + year * YEAR));
+    for month in 1..40 {
+        let plan = a.plan_with(&key, &legacy, at(900 + month * 30 * DAY));
         a.commit(&plan);
         a.publish(&plan);
-        assert!(!a.items.contains_key(&item), "année {year}");
+        assert!(!a.items.contains_key(&item), "mois {month}");
         assert!(plan.unpublish.is_empty());
     }
     // Un élément illisible n'est pas remplacé, même par ce que l'ancien coffre apporte.
@@ -646,4 +649,124 @@ fn elements_en_double() {
             keyforge_sync::plan(&key, &b.state, &local, &Legacy::default(), &elements, at(200)).unwrap();
         assert_eq!(plan.write.len(), 1);
     }
+}
+
+/// Une date absurde (un import, une base restaurée) ne fige pas l'entrée : on peut toujours la
+/// modifier, la supprimer et la recréer.
+#[test]
+fn date_sans_borne() {
+    let (key, [mut a, mut b], mut cloud, _, item) = pair();
+    a.edit(item, "absurde", Millis(u64::MAX));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(100));
+    [a, b] = devices;
+    for n in 0..10 {
+        let content = format!("v{n}");
+        b.edit(item, &content, at(200 + n));
+        let mut devices = [b, a];
+        settle(&mut devices, &mut cloud, &key, at(200 + n));
+        [b, a] = devices;
+        assert_eq!((text(&a.items[&item]), text(&b.items[&item])), (&*content, &*content));
+    }
+    let copy = a.items[&item].clone();
+    a.delete(item, at(300));
+    let mut devices = [a, b];
+    settle(&mut devices, &mut cloud, &key, at(300));
+    assert!(devices.iter().all(|d| d.items.is_empty()));
+    devices[0].add(copy);
+    settle(&mut devices, &mut cloud, &key, at(400));
+    assert!(devices.iter().all(|d| d.items.contains_key(&item)));
+}
+
+/// Une horloge fausse le temps d'une fusion n'efface aucune trace : sinon l'appareil hors ligne
+/// ce jour-là ferait revenir tout ce qui a été supprimé.
+#[test]
+fn horloge_fausse_un_instant_garde_les_traces() {
+    for wrong in [Millis(0), Millis(4_070_908_800_000)] {
+        let (key, [mut a, mut late], _, _, item) = pair();
+        a.delete(item, at(DAY));
+        for now in [at(DAY), wrong, at(2 * DAY), at(3 * DAY)] {
+            assert!(a.sync(&key, now).unpublish.is_empty());
+        }
+        assert!(a.keychain.contains_key(&key.element_name(item).unwrap()));
+        exchange(&a, &mut late);
+        assert_eq!(late.sync(&key, at(3 * DAY)).remove, [(Kind::Item, item)]);
+    }
+}
+
+/// À égalité de dates aussi, ce qu'un autre appareil avait publié et qui va être recouvert est
+/// gardé : cet appareil n'est peut-être plus là pour le faire.
+#[test]
+fn egalite_de_dates_garde_ce_qui_est_recouvert() {
+    let (key, [a, b], _, _, item) = pair();
+    let mut covered = 0;
+    for n in 0..16 {
+        let (mut a, mut b) = (a.clone(), b.clone());
+        a.edit(item, &format!("de a {n}"), at(100));
+        b.edit(item, &format!("de b {n}"), at(100));
+        b.sync(&key, at(100)); // hors ligne : b retient sa version
+        a.sync(&key, at(100));
+        exchange(&a, &mut b);
+        let plan = b.sync(&key, at(101));
+        if text(&b.items[&item]).starts_with("de b") {
+            covered += 1;
+            let kept: Vec<_> = plan.history.iter().map(|r| text(&r.item)).collect();
+            assert_eq!(kept, [format!("de a {n}")]);
+            assert!(b.plan(&key, at(102)).history.is_empty(), "une seule fois");
+        }
+    }
+    assert!(covered > 0);
+}
+
+/// L'appareil mis à jour rejoint le compte avec son coffre d'office : les entrées de l'ancien
+/// coffre iCloud y ont été converties, et arrivent dès la première fusion.
+#[test]
+fn ancien_coffre_et_coffre_d_office() {
+    let (key, [a, _], _, vault, _) = pair();
+    let mut c = Device::new(at(50));
+    let home = *c.vaults.keys().next().unwrap();
+    let old = [note(home, "de l'ancien iPhone", at(40))];
+    exchange(&a, &mut c);
+    let plan = c.plan_with(&key, &Legacy { items: &old, deleted: &[] }, at(60));
+    assert!(plan.ignored.is_empty());
+    c.commit(&plan);
+    assert_eq!(c.items[&old[0].id].vault, vault, "les deux « Personnel » se joignent");
+    assert_eq!(c.vaults.len(), 1);
+}
+
+/// L'ancienne app ne connaît ni coffre, ni étiquette, ni dossier : y modifier une entrée ne la
+/// déplace pas et ne les efface pas.
+#[test]
+fn modifiee_dans_keyforge_1() {
+    let (key, [mut a, _], _, vault, _) = pair();
+    let work = a.add_vault("Travail", at(20));
+    let login = |password: &str, urls: &[&str], otp: Option<&str>| {
+        Payload::Login(Login {
+            password: password.into(),
+            urls: urls.iter().map(|url| (*url).to_owned()).collect(),
+            otp: otp.map(Into::into),
+            ..Login::default()
+        })
+    };
+    let mut item = Item::new(work, "Banque", login("ancien", &["a.fr", "b.fr"], Some("otpauth://x")), at(20));
+    item.tags = vec!["argent".into()];
+    item.folder = "Comptes".into();
+    let id = a.add(item);
+    a.sync(&key, at(30));
+    let edited =
+        Item { id, updated_at: at(40), ..Item::new(vault, "Banque", login("neuf", &["c.fr"], None), at(20)) };
+    let invalid = Item { title: String::new(), ..note(vault, "x", at(40)) };
+    let old = [edited, invalid.clone()];
+    let plan = a.plan_with(&key, &Legacy { items: &old, deleted: &[] }, at(50));
+    assert_eq!(plan.history.len(), 1);
+    // Ce que la base refuserait ferait échouer toute la transaction.
+    assert_eq!(
+        (plan.ignored.len(), plan.ignored[0].id, plan.ignored[0].reason),
+        (1, Some(invalid.id), Reason::Invalid)
+    );
+    a.commit(&plan);
+    assert!(!a.items.contains_key(&invalid.id));
+    let item = &a.items[&id];
+    assert_eq!((item.vault, &*item.folder, &item.tags[..]), (work, "Comptes", &["argent".to_owned()][..]));
+    assert_eq!(item.payload, login("neuf", &["c.fr", "b.fr"], Some("otpauth://x")));
 }
