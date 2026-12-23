@@ -94,6 +94,21 @@ jobs:
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
           exit $status
 
+      # Les écrans dessinés par ScreenshotTests, en clair et en sombre.
+      - name: Extract the screenshots
+        if: always()
+        run: |
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/KeyForge.xcresult" \
+            --output-path "$RUNNER_TEMP/captures" || true
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: KeyForge-captures
+          path: ${{ runner.temp }}/captures
+          if-no-files-found: ignore
+
       - name: Upload the test results
         if: failure()
         uses: actions/upload-artifact@v5
