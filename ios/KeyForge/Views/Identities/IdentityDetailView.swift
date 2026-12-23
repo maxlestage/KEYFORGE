@@ -1,0 +1,340 @@
+import SwiftUI
+
+/// La fiche d'une identité : ce qui se partage, ce qu'elle permet, et sa fin. La clé privée n'est jamais
+/// lue ici.
+struct IdentityDetailView: View {
+    /// Tout ce que montre la fiche : rien de secret.
+    private struct Card: Equatable, Sendable {
+        var identity: IdentitySummary
+        var publicKey: String
+        var shareText: String
+        /// L'empreinte de la clé d'échange, d'une identité Brocolis.
+        var exchangeFingerprint: String?
+        var certificate: CertificateDetails?
+        /// Celles qui peuvent la remplacer.
+        var successors: [IdentitySummary]
+        /// Le nom de celle qui l'a remplacée.
+        var successor: String?
+    }
+
+    private enum Sheet: Identifiable {
+        case sign, exportKey, replace, revoke
+        var id: Self { self }
+    }
+
+    let id: UUID
+    /// Montre une autre identité à la place : celle qui la remplace.
+    let follow: (UUID) -> Void
+    /// La fiche n'a plus d'objet.
+    let close: () -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @State private var card: Card?
+    @State private var problem: String?
+    @State private var sheet: Sheet?
+    /// Celle qui la remplace, à montrer une fois la feuille fermée.
+    @State private var next: UUID?
+    @State private var isConfirmingRenewal = false
+    @State private var isConfirmingDeletion = false
+
+    var body: some View {
+        Group {
+            if let card {
+                page(card)
+            } else if let problem {
+                ErrorLine(message: problem).padding(20).forgeColumn()
+            } else {
+                ProgressView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: vault.version) { await load() }
+    }
+
+    private func page(_ card: Card) -> some View {
+        let identity = card.identity
+        return ForgePage {
+            header(card).entrance()
+            keys(card).forgeCard().entrance(delay: 0.06)
+            if let certificate = card.certificate { details(certificate).entrance(delay: 0.1) }
+            uses(identity)
+            management(card)
+        }
+        .sheet(item: $sheet, onDismiss: {
+            if let next { follow(next) }
+        }) { sheet in
+            switch sheet {
+            case .sign: SignView(identity: identity)
+            case .exportKey: ExportPrivateKeyView(identity: identity)
+            case .replace: ReplaceIdentityView(identity: identity, successors: card.successors) { next = $0 }
+            case .revoke: RevokeIdentityView(identity: identity)
+            }
+        }
+        .confirmationDialog(
+            "Remplacer « \(identity.name) » par une neuve ?", isPresented: $isConfirmingRenewal, titleVisibility: .visible
+        ) {
+            Button("Créer la nouvelle", role: .destructive) { renew(identity) }
+        } message: {
+            Text(identity.identityType.renewalWarning)
+        }
+        .confirmationDialog(
+            "Supprimer « \(identity.name) » ?", isPresented: $isConfirmingDeletion, titleVisibility: .visible
+        ) {
+            Button("Supprimer et effacer sa clé privée", role: .destructive) { delete(identity) }
+        } message: {
+            Text(identity.identityType.deletionWarning)
+        }
+    }
+
+    // MARK: Ce qu'elle est
+
+    private func header(_ card: Card) -> some View {
+        let identity = card.identity, state = identity.state()
+        return VStack(spacing: 10) {
+            Image(systemName: identity.identityType.symbol)
+                .font(.largeTitle.weight(.heavy))
+                .foregroundStyle(Color.onAccent)
+                .frame(width: 84, height: 84)
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.ember))
+                .shadow(color: .ember.opacity(0.45), radius: 18)
+                .accessibilityHidden(true)
+            Text(identity.name)
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            Text(identity.kindLabel)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color.textSecondary)
+            Label(state.label, systemImage: state.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(state.color)
+            switch state {
+            case .inService:
+                if let date = identity.expiresAt { note("Expire le \(date.formatted(date: .long, time: .omitted))") }
+            case .expired(let date):
+                note("Depuis le \(date.formatted(date: .long, time: .omitted)). Elle ne doit plus servir.")
+            case .replaced(let date, let successor):
+                note("Le \(date.formatted(date: .long, time: .omitted)). Ne partagez plus cette clé.")
+                if let name = card.successor {
+                    Button {
+                        follow(successor)
+                    } label: {
+                        Label("Voir la nouvelle : \(name)", systemImage: "arrow.forward.circle").wideLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.ember)
+                }
+            case .revoked(let date, let reason):
+                note("Le \(date.formatted(date: .long, time: .omitted)) : \(reason)")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(Color.textSecondary)
+    }
+
+    private func keys(_ card: Card) -> some View {
+        let identity = card.identity, isBundle = identity.identityType == .brocolis
+        return VStack(spacing: 16) {
+            // Un certificat entier ne tient pas dans un QR code.
+            if identity.identityType != .certificate {
+                QRCodeCard(text: card.publicKey, title: isBundle ? "Paquet de clés" : "Clé publique")
+            }
+            FactRow(title: "Empreinte", value: identity.fingerprint, symbol: "touchid", isCode: true)
+            if let exchange = card.exchangeFingerprint {
+                FactRow(title: "Clé d'échange", value: exchange, symbol: "key.horizontal.fill", isCode: true)
+            }
+            PublicTextBlock(text: card.publicKey, name: isBundle ? "Paquet de clés" : "Clé publique")
+            AdaptiveRow {
+                ShareLink(item: isBundle ? card.publicKey : card.shareText) {
+                    Label("Partager", systemImage: "square.and.arrow.up").wideLabel()
+                }
+                .buttonStyle(.bordered)
+                .tint(.ember)
+                CopyPublicButton(text: card.publicKey, done: isBundle ? "Paquet de clés copié" : "Clé publique copiée")
+            }
+            ForgeNote(identity.identityType.sharingNote)
+        }
+    }
+
+    private func details(_ certificate: CertificateDetails) -> some View {
+        ForgeSection(title: "Le certificat", symbol: "checkmark.seal.fill") {
+            FactRow(title: "Sujet", value: certificate.subject, symbol: "person.text.rectangle.fill")
+            FactRow(title: "Émetteur", value: certificate.issuer, symbol: "building.columns.fill")
+            if !certificate.alternativeNames.isEmpty {
+                FactRow(title: "Noms", value: certificate.alternativeNames.joined(separator: "\n"), symbol: "globe")
+            }
+            FactRow(
+                title: "Valable du", value: certificate.notBefore.formatted(date: .long, time: .omitted), symbol: "calendar"
+            )
+            FactRow(title: "Au", value: certificate.notAfter.formatted(date: .long, time: .omitted), symbol: "calendar.badge.clock")
+            FactRow(title: "Clé", value: certificate.key, symbol: "key.fill")
+            if certificate.isAuthority {
+                FactRow(title: "Usage", value: "Autorité : il peut en signer d'autres", symbol: "building.columns")
+            }
+            FactRow(title: "Signé par lui-même", value: certificate.selfSigned.label, symbol: "signature")
+            FactRow(title: "Numéro de série", value: certificate.serial, symbol: "number", isCode: true)
+            FactRow(title: "SHA-1", value: certificate.sha1, symbol: "touchid", isCode: true)
+            ForgeNote("KeyForge lit ce que dit le certificat, sans vérifier l'autorité qui l'a émis. L'empreinte SHA-1 ne sert qu'à comparer avec d'anciens outils.")
+        }
+    }
+
+    // MARK: Ce qu'elle permet
+
+    @ViewBuilder
+    private func uses(_ identity: IdentitySummary) -> some View {
+        let canSign = identity.identityType == .signing && identity.state() == .inService && identity.hasPrivateKey
+        let isSender = identity.identityType == .brocolis && identity.isActive
+        if canSign || isSender || identity.canExportPrivateKey {
+            VStack(alignment: .leading, spacing: 12) {
+                if canSign {
+                    ActionRow(
+                        title: "Signer un texte ou un fichier", symbol: "signature",
+                        detail: "Chacun pourra vérifier qu'il vient de vous, et qu'il n'a pas changé."
+                    ) { sheet = .sign }
+                }
+                if isSender {
+                    ActionRow(
+                        title: "Renouveler le paquet de clés", symbol: "arrow.clockwise",
+                        detail: "KeyForge le fait chaque semaine. L'empreinte ne change pas, et les paquets récents se lisent encore."
+                    ) {
+                        toasts.perform("Paquet de clés renouvelé") { try await vault.change(.none) { try $0.rotatePrekeys(id: identity.id) } }
+                    }
+                }
+                if identity.canExportPrivateKey {
+                    ActionRow(
+                        title: "Exporter la clé privée de « \(identity.name) »", symbol: "key.fill",
+                        detail: "Qui l'obtient peut se faire passer pour vous."
+                    ) { sheet = .exportKey }
+                }
+            }
+            .forgeCard()
+        }
+        if identity.identityType == .brocolis {
+            ForgeNote("Sa clé privée ne s'exporte pas : deux copies du même appareil se liraient l'une l'autre. Elle ne voyage que dans une sauvegarde complète.")
+        } else if !identity.hasPrivateKey {
+            ForgeNote("KeyForge n'a que la partie publique de ce certificat.")
+        }
+    }
+
+    // MARK: Sa fin
+
+    private func management(_ card: Card) -> some View {
+        let identity = card.identity
+        return ForgeSection(title: "Remplacer ou retirer", symbol: "arrow.triangle.2.circlepath") {
+            if identity.canRenew {
+                ActionRow(
+                    title: "Remplacer par une neuve", symbol: "arrow.triangle.2.circlepath",
+                    detail: "Même nom, même type, clés neuves."
+                ) { isConfirmingRenewal = true }
+            }
+            if !card.successors.isEmpty {
+                ActionRow(
+                    title: "Remplacer par une autre", symbol: "arrow.left.arrow.right",
+                    detail: "Une identité déjà dans KeyForge prend sa place."
+                ) { sheet = .replace }
+            } else if identity.identityType == .certificate, identity.isActive {
+                ForgeNote("Pour le remplacer, importez d'abord le nouveau certificat : il sera proposé ici.")
+            }
+            if identity.isActive || identity.state().isReplaced {
+                ActionRow(
+                    title: "Révoquer", symbol: "nosign", detail: "Pour toujours : elle ne doit plus servir.",
+                    isDestructive: true
+                ) { sheet = .revoke }
+            }
+            ActionRow(
+                title: "Supprimer", symbol: "trash", detail: "L'efface de KeyForge, avec sa clé privée.",
+                isDestructive: true
+            ) { isConfirmingDeletion = true }
+        }
+    }
+
+    // MARK: Faire
+
+    private func load() async {
+        guard vault.isOpen else { return }
+        let id = id
+        do {
+            let found = try await vault.read { session in
+                let identity = try session.identity(id: id), all = try session.identities()
+                let publicKey = try session.identityPublicKey(id: id)
+                var card = Card(
+                    identity: identity, publicKey: publicKey, shareText: try session.identityShareText(id: id),
+                    successors: identity.successors(in: all)
+                )
+                if identity.identityType == .brocolis {
+                    card.exchangeFingerprint = try session.readBundle(text: publicKey).exchangeFingerprint
+                }
+                if identity.identityType == .certificate { card.certificate = try session.identityCertificate(id: id) }
+                if case .rotated(_, let by) = identity.status { card.successor = all.first { $0.id == by }?.name }
+                return card
+            }
+            guard !Task.isCancelled else { return }
+            withAnimation(card == nil ? nil : .snappy) { (card, problem) = (found, nil) }
+        } catch let error as KeyForgeError where error.code == .notFound && card != nil {
+            // Elle vient d'être supprimée : la fiche se ferme.
+        } catch {
+            if vault.isOpen, !Task.isCancelled { (card, problem) = (nil, error.localizedDescription) }
+        }
+    }
+
+    private func renew(_ identity: IdentitySummary) {
+        Task {
+            guard await vault.authorize(.delete, reason: "Remplacez « \(identity.name) »") else { return }
+            toasts.perform("Nouvelle identité créée", symbol: identity.identityType.symbol) {
+                follow(try await vault.change(.none) { try $0.renewIdentity(id: identity.id) })
+            }
+        }
+    }
+
+    private func delete(_ identity: IdentitySummary) {
+        Task {
+            guard await vault.authorize(.delete, reason: "Supprimez « \(identity.name) »") else { return }
+            toasts.perform("Identité supprimée", symbol: "trash.fill") {
+                try await vault.change(.none) { try $0.deleteIdentity(id: identity.id) }
+                close()
+            }
+        }
+    }
+}
+
+private extension IdentityState {
+    var isReplaced: Bool {
+        if case .replaced = self { true } else { false }
+    }
+}
+
+private extension IdentityType {
+    /// À qui donner la partie publique.
+    var sharingNote: String {
+        switch self {
+        case .brocolis: "Rien de secret ici. Donnez ce paquet à qui veut vous écrire, puis comparez l'empreinte de vive voix."
+        case .ssh: "Rien de secret ici. Ajoutez cette ligne au fichier ~/.ssh/authorized_keys du serveur, ou à votre compte GitHub ou GitLab."
+        case .signing: "Rien de secret ici. Donnez cette clé, ou son empreinte, à qui doit vérifier vos signatures."
+        case .certificate: "Rien de secret ici : c'est le certificat que vos serveurs présentent."
+        }
+    }
+
+    var renewalWarning: String {
+        switch self {
+        case .brocolis: "Vos contacts devront recevoir votre nouveau paquet et comparer la nouvelle empreinte. Les messages déjà envoyés à l'ancienne identité s'ouvriront encore."
+        case .ssh: "Installez la nouvelle clé publique sur vos serveurs avant d'y retirer l'ancienne, qui reste ici."
+        case .signing: "Donnez la nouvelle empreinte à qui vérifie vos signatures. Celles déjà faites restent justes."
+        case .certificate: ""
+        }
+    }
+
+    var deletionWarning: String {
+        switch self {
+        case .brocolis: "Les messages qui lui sont destinés ne pourront plus s'ouvrir, et ses conversations s'effacent. Seule une sauvegarde la ramènerait."
+        case .ssh: "Vous ne pourrez plus vous connecter avec cette clé. Seule une sauvegarde la ramènerait."
+        case .signing: "Vous ne pourrez plus signer avec cette clé. Seule une sauvegarde la ramènerait."
+        case .certificate: "Le certificat et sa clé privée s'effacent. Seule une sauvegarde les ramènerait."
+        }
+    }
+}

@@ -18,6 +18,17 @@
 				<string>CA92.1</string>
 			</array>
 		</dict>
+		<!-- Le cœur lit la taille des fichiers du coffre et des sauvegardes, dans le dossier de l'app. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+				<!-- L'avancement d'une comparaison à la liste de fuites que l'utilisateur a choisie. -->
+				<string>3B52.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

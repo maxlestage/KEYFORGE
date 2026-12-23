@@ -9,5 +9,9 @@ cargo test --locked --workspace
 scripts/verifier-hors-ligne.sh
 rustup target add aarch64-apple-ios-sim >/dev/null 2>&1 || true
 cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios-sim
+scripts/generer-licences.sh --verifier
 scripts/generer-bindings.sh --verifier
-if command -v swiftc >/dev/null; then scripts/tester-pont-swift.sh; fi
+if command -v swiftc >/dev/null; then
+  scripts/tester-pont-swift.sh
+  scripts/tester-session-swift.sh
+fi

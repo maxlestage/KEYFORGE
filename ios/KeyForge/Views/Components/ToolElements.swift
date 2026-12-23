@@ -1,0 +1,435 @@
+import SwiftUI
+
+// Les éléments communs des écrans : lire le coffre, ranger des cartes, dire une remarque ou un échec, saisir
+// un secret.
+
+// MARK: - Lire le coffre
+
+/// Lit une valeur dans le coffre ouvert, la relit à chaque changement, et la montre. Une valeur qui
+/// n'existe plus se dit ; un échec se réessaie. Changer ce que `read` lit demande un autre `id`.
+struct VaultReader<Value: Sendable, Content: View>: View {
+    let read: @Sendable (KeyForgeSession) throws -> Value
+    @ViewBuilder let content: (Value) -> Content
+    @Environment(VaultStore.self) private var vault
+    @State private var value: Value?
+    @State private var problem: (any Error)?
+    @State private var attempt = 0
+
+    private struct Version: Equatable {
+        var revision: Int
+        var attempt: Int
+        var isOpen: Bool
+    }
+
+    var body: some View {
+        Group {
+            if let value {
+                content(value)
+            } else if let problem {
+                failure(problem)
+            } else {
+                ProgressView().controlSize(.large).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task(id: Version(revision: vault.revision, attempt: attempt, isOpen: vault.isOpen)) { await load() }
+    }
+
+    private func load() async {
+        guard vault.isOpen else { return }
+        do {
+            let found = try await vault.read(read)
+            guard !Task.isCancelled else { return }
+            (value, problem) = (found, nil)
+        } catch {
+            // Un changement de plus, ou un verrouillage : une autre lecture suit.
+            guard vault.isOpen, !Task.isCancelled else { return }
+            (value, problem) = (nil, error)
+        }
+    }
+
+    private func failure(_ error: any Error) -> some View {
+        let isGone = (error as? KeyForgeError)?.code == .notFound
+        return ContentUnavailableView {
+            Label(isGone ? "Introuvable" : "Lecture impossible", systemImage: isGone ? "questionmark.folder" : "exclamationmark.triangle")
+        } description: {
+            Text(error.localizedDescription).formNote()
+        } actions: {
+            if !isGone { Button("Réessayer") { attempt += 1 }.buttonStyle(.bordered).tint(.ember) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension ToastCenter {
+    /// Fait un geste, et le dit ; un échec s'affiche. `isFelt` : le succès se sent aussi sous le doigt.
+    func perform(
+        _ done: String? = nil, symbol: String = "checkmark.circle.fill", isFelt: Bool = true,
+        _ body: @escaping @MainActor () async throws -> Void
+    ) {
+        Task {
+            do {
+                try await body()
+                if isFelt { Haptics.success() }
+                if let done { show(done, symbol: symbol) }
+            } catch {
+                show(error)
+            }
+        }
+    }
+}
+
+// MARK: - Mise en page
+
+/// Des cartes en colonnes quand la largeur le permet, en une seule sinon, et toujours en une seule aux
+/// tailles de texte d'accessibilité.
+struct CardGrid<Content: View>: View {
+    var minimum: CGFloat = 320
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let columns = typeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [GridItem(.adaptive(minimum: minimum), spacing: 14, alignment: .top)]
+        LazyVGrid(columns: columns, spacing: 14) { content }
+    }
+}
+
+/// Un écran d'outil : ses cartes défilent, au plus sur deux ou trois colonnes.
+struct ToolScroll<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) { content }
+                .padding(20)
+                .frame(maxWidth: 1080)
+                .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+}
+
+extension View {
+    /// Un écran poussé dans la navigation : fond, titre, coffre à ouvrir s'il s'est refermé.
+    func toolScreen(_ title: String) -> some View {
+        VaultGate(opensAtOnce: true) { self }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ForgeBackground(intensity: 0.5))
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Une feuille d'outil, avec de quoi la fermer.
+    func toolSheet(_ title: String, close: String = "Fermer") -> some View {
+        ToolSheet(title: title, close: close, content: self)
+    }
+}
+
+private struct ToolSheet<Content: View>: View {
+    let title: String
+    let close: String
+    let content: Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            content
+                .toolScreen(title)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(close) { dismiss() }
+                    }
+                }
+        }
+        .presentationDragIndicator(.visible)
+    }
+}
+
+// MARK: - Cartes et lignes
+
+/// Une carte à toucher : ce qu'elle ouvre, en deux lignes.
+struct ToolCard: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    var tint: Color = .ember
+    /// Un état à signaler sous le détail.
+    var note: String?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            SymbolBadge(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).foregroundStyle(Color.textPrimary)
+                Text(detail).font(.subheadline).foregroundStyle(Color.textSecondary)
+                if let note { Text(note).font(.footnote.weight(.semibold)).foregroundStyle(tint) }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(Color.textSecondary)
+                .accessibilityHidden(true)
+        }
+        .forgeCard(padding: 16)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Le symbole d'une carte, dans sa pastille. Aux tailles d'accessibilité, il laisse la place au texte.
+struct SymbolBadge: View {
+    let symbol: String
+    var tint: Color = .ember
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if !typeSize.isAccessibilitySize {
+            Image(systemName: symbol)
+                .font(.headline)
+                .foregroundStyle(tint)
+                .frame(width: 44, height: 44)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(tint.opacity(0.14)))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Une carte et son titre.
+struct ForgeSection<Content: View>: View {
+    let title: String
+    let symbol: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionTitle(title: title, symbol: symbol)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forgeCard()
+    }
+}
+
+/// Une remarque ou un état, dans une carte ou un formulaire : un symbole de couleur, un texte lisible.
+struct RemarkLine: View {
+    private let text: String
+    private let symbol: String
+    private let color: Color
+
+    init(_ text: String, symbol: String = "info.circle.fill", color: Color = .gold) {
+        (self.text, self.symbol, self.color) = (text, symbol, color)
+    }
+
+    /// Ce qui est en jeu, sans gravité excessive.
+    static func warning(_ text: String, symbol: String = "exclamationmark.triangle.fill") -> RemarkLine {
+        RemarkLine(text, symbol: symbol, color: .warning)
+    }
+
+    var body: some View {
+        Label {
+            Text(text).foregroundStyle(Color.textPrimary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(color)
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Un échec, dans une carte ou une feuille.
+struct ErrorLine: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.octagon.fill")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Color.failure)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// Un nom de variable ou un texte technique : à chasse fixe. Trop long, il passe à la ligne après un
+/// « _ » plutôt qu'au milieu d'un mot.
+struct CodeName: View {
+    let name: String
+    var font: Font = .system(.body, design: .monospaced)
+
+    var body: some View {
+        Text(name.replacingOccurrences(of: "_", with: "_\u{200B}"))
+            .font(font.weight(.semibold))
+            .foregroundStyle(Color.textPrimary)
+            .accessibilityLabel(name)
+    }
+}
+
+/// Une liste de noms sous un titre, repliée : une comparaison, un aperçu d'import.
+struct NameList: View {
+    let title: String
+    let names: [String]
+    let symbol: String
+    let tint: Color
+    var note: String?
+    @State private var isOpen = false
+
+    var body: some View {
+        if !names.isEmpty {
+            DisclosureGroup(isExpanded: $isOpen) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let note { Text(note).font(.footnote).foregroundStyle(Color.textSecondary) }
+                    ForEach(Array(names.enumerated()), id: \.offset) { _, name in
+                        CodeName(name: name, font: .system(.footnote, design: .monospaced))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            } label: {
+                Label {
+                    Text("\(title) : \(names.count)").foregroundStyle(Color.textPrimary)
+                } icon: {
+                    Image(systemName: symbol).foregroundStyle(tint)
+                }
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .frame(minHeight: 44)
+            }
+        }
+    }
+}
+
+// MARK: - Saisir un secret
+
+/// Un champ secret, masqué ou montré.
+struct SecretInput: View {
+    let title: String
+    @Binding var text: String
+    let keyboard: UIKeyboardType
+    /// Accepte plusieurs lignes. Sinon la touche Retour en ajouterait une au mot de passe, sans se voir.
+    let allowsLines: Bool
+    @State private var isShown: Bool
+
+    init(
+        title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
+        isShown: Bool = false
+    ) {
+        (self.title, self.keyboard, self.allowsLines) = (title, keyboard, allowsLines)
+        _text = text
+        _isShown = State(initialValue: isShown)
+    }
+
+    var body: some View {
+        HStack {
+            Group {
+                if isShown, allowsLines {
+                    TextField(title, text: $text, prompt: .hint(title), axis: .vertical).lineLimit(1...6)
+                } else if isShown {
+                    TextField(title, text: $text, prompt: .hint(title))
+                } else if text.contains("\n") {
+                    // Un champ masqué n'a qu'une ligne : y taper effacerait les autres.
+                    Text("Plusieurs lignes, masquées").foregroundStyle(Color.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    SecureField(title, text: $text, prompt: .hint(title))
+                }
+            }
+            .font(.system(.body, design: .monospaced))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(keyboard)
+            Button { isShown.toggle() } label: {
+                Image(systemName: isShown ? "eye.slash" : "eye")
+                    .contentTransition(.symbolEffect(.replace))
+                    .tapTarget()
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(isShown ? "Masquer : \(title)" : "Afficher : \(title)")
+        }
+    }
+}
+
+extension View {
+    /// Un champ dans une carte : un creux, 44 points de haut au moins.
+    func inWell() -> some View {
+        padding(12).frame(minHeight: 44).background(Color.well, in: RoundedRectangle(cornerRadius: 14))
+    }
+}
+
+/// Le coffre d'arrivée, s'il y en a plusieurs.
+struct VaultPicker: View {
+    var title = "Coffre"
+    @Binding var selection: UUID?
+    @Environment(VaultStore.self) private var vault
+
+    var body: some View {
+        Group {
+            if vault.vaults.count > 1 {
+                Picker(selection: $selection) {
+                    ForEach(vault.vaults) { Text($0.details.name).tag(Optional($0.id)) }
+                } label: {
+                    Label(title, systemImage: "lock.shield.fill")
+                }
+            }
+        }
+        .onAppear { selection = selection ?? vault.vaults.first?.id }
+    }
+}
+
+// MARK: - Un fichier en clair
+
+/// Un fichier qui contient des secrets sans protection : de quoi le partager, et l'effacer. Il s'efface
+/// de toute façon avec cet écran, et le cœur l'efface en se fermant.
+struct PlaintextFileCard: View {
+    let file: URL
+    /// Ce que le fichier contient : « 12 entrées ».
+    let contents: String
+    var remarks: [String] = []
+    let onErased: () -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Fichier en clair", systemImage: "lock.open.fill")
+                .font(.headline)
+                .foregroundStyle(Color.danger)
+            Text("\(contents) en toutes lettres : quiconque ouvre ce fichier peut tout lire. Rangez-le là où il doit servir, puis supprimez-le de partout.")
+                .font(.subheadline)
+                .foregroundStyle(Color.textPrimary)
+            ForEach(remarks, id: \.self) { RemarkLine($0) }
+            ShareLink(item: file, preview: SharePreview(file.lastPathComponent, image: Image(systemName: "doc.plaintext.fill"))) {
+                Label("Enregistrer ou partager", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(EmberButtonStyle())
+            Button(role: .destructive) {
+                toasts.perform("Fichier effacé de KeyForge", symbol: "trash.fill") {
+                    try await vault.read { try $0.clearExports() }
+                    onErased()
+                }
+            } label: {
+                Label("Effacer le fichier", systemImage: "trash").wideLabel()
+            }
+            .buttonStyle(.bordered)
+            .tint(.danger)
+            Text("La copie gardée par KeyForge s'efface en fermant cet écran. Celle que vous avez partagée reste où vous l'avez mise.")
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forgeCard()
+        // Le cœur vient de se fermer, et le fichier avec lui.
+        .onChange(of: vault.phase) { _, phase in if phase != .open { onErased() } }
+        .onDisappear {
+            // Verrouillé, le cœur l'a déjà effacé.
+            Task { try? await vault.read { try $0.clearExports() } }
+        }
+    }
+}
+
+extension PickedFile {
+    /// Attend le fichier, hors du fil principal et hors de la file du coffre.
+    func waitForDownload() async throws {
+        try await Task.detached { try self.download() }.value
+    }
+}

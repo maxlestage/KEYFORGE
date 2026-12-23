@@ -41,6 +41,29 @@ struct AutoFillExchange: Sendable {
         try items.store(data, in: Self.snapshotAccount)
     }
 
+    // MARK: Mettre de côté
+
+    /// Garde l'instantané d'un coffre qui ne s'ouvre pas, avant que celui du coffre neuf ne l'écrase :
+    /// c'est peut-être la dernière copie lisible de ses mots de passe.
+    func keepAside() throws {
+        guard let snapshot = try snapshot() else { return }
+        for account in try aside() where try items.read(account) == snapshot { return }
+        try items.store(snapshot, in: Self.snapshotAccount + Self.asideMark + UUID().uuidString)
+    }
+
+    func hasAside() throws -> Bool { try !aside().isEmpty }
+
+    /// Efface les instantanés mis de côté, avec leur coffre, à la demande de l'utilisateur.
+    func eraseAside() throws {
+        for account in try aside() { try items.delete(account) }
+    }
+
+    private func aside() throws -> [String] {
+        try items.accounts().filter { $0.hasPrefix(Self.snapshotAccount + Self.asideMark) }
+    }
+
+    private static let asideMark = ".aside-"
+
     // MARK: Dépôts
 
     /// Les identifiants des dépôts présents, triés. Un élément au nom inconnu est laissé là.

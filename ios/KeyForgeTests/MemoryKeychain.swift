@@ -12,8 +12,11 @@ final class MemoryKeychain: KeychainAccess, @unchecked Sendable {
         var writesLeft: Int?
         /// Un seul appel échoue, lecture comprise, puis tout remarche : le ménage a lieu.
         var callsBeforeError: Int?
+        /// Appelée avant chaque geste : de quoi compter les appels, et y couper l'app.
+        var beforeCall: (() throws -> Void)?
 
         func call() throws {
+            try beforeCall?()
             guard let left = callsBeforeError else { return }
             callsBeforeError = left > 0 ? left - 1 : nil
             if left == 0 { throw Failure() }
@@ -91,4 +94,9 @@ extension XCTestCase {
         }
         return items
     }
+}
+
+/// Des octets quelconques, pour les clés de test.
+func randomBytes(_ count: Int) -> [UInt8] {
+    (0..<count).map { _ in .random(in: 0...255) }
 }

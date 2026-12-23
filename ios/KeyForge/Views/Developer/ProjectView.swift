@@ -1,0 +1,249 @@
+import SwiftUI
+
+/// Un projet : ses environnements, leur comparaison, et de quoi le modifier.
+struct ProjectView: View {
+    let id: UUID
+
+    var body: some View {
+        VaultReader { [id] in try $0.project(id) } content: { ProjectSheet(project: $0) }
+            .toolScreen("Projet")
+    }
+}
+
+private struct ProjectSheet: View {
+    let project: ProjectSummary
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var isEditing = false
+    @State private var isAdding = false
+    @State private var newName = ""
+    @State private var isConfirmingDeletion = false
+
+    var body: some View {
+        ToolScroll {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(project.name).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                if !project.description.isEmpty {
+                    Text(project.description).font(.subheadline).foregroundStyle(Color.textSecondary)
+                }
+                Text(project.contents).font(.footnote).foregroundStyle(Color.textSecondary)
+            }
+            if let pair = project.firstComparison {
+                NavigationLink {
+                    CompareEnvironmentsView(project: project, left: pair.left, right: pair.right)
+                } label: {
+                    ToolCard(
+                        title: "Comparer deux environnements",
+                        detail: "Ce qui manque d'un côté, ce qui diffère, ce qui ne devrait pas être identique.",
+                        symbol: "arrow.left.arrow.right", tint: .gold
+                    )
+                }
+                .buttonStyle(PressableStyle())
+            }
+            SectionTitle(title: "Environnements", symbol: "square.stack.3d.up.fill")
+            CardGrid {
+                ForEach(project.environments, id: \.name) { environment in
+                    NavigationLink {
+                        EnvironmentView(project: project.id, name: environment.name)
+                    } label: {
+                        ToolCard(
+                            title: environment.name, detail: counted(environment.secrets, "secret", "secrets"),
+                            symbol: "square.stack.3d.up.fill"
+                        )
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            Button {
+                (newName, isAdding) = ("", true)
+            } label: {
+                Label("Ajouter un environnement", systemImage: "plus").wideLabel()
+            }
+            .buttonStyle(.bordered)
+            .tint(.ember)
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { isEditing = true } label: { Label("Modifier", systemImage: "pencil") }
+                    Button(role: .destructive) { isConfirmingDeletion = true } label: {
+                        Label("Supprimer le projet", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Actions du projet")
+            }
+        }
+        .sheet(isPresented: $isEditing) { ProjectEditView(project: project) }
+        .alert("Nouvel environnement", isPresented: $isAdding) {
+            TextField("Nom", text: $newName).textInputAutocapitalization(.never)
+            Button("Annuler", role: .cancel) {}
+            Button("Ajouter") { addEnvironment() }
+        } message: {
+            Text("Par exemple : recette, préproduction.")
+        }
+        .confirmationDialog("Supprimer « \(project.name) » ?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
+            Button("Supprimer le projet", role: .destructive) { delete() }
+        } message: {
+            Text(project.secretCount == 0
+                ? "Ses environnements disparaissent avec lui."
+                : "Ses environnements disparaissent. \(counted(project.secretCount, "secret reste", "secrets restent")) dans le coffre, sans projet.")
+        }
+    }
+
+    private func addEnvironment() {
+        let name = newName, id = project.id
+        toasts.perform("Environnement ajouté") {
+            try await vault.change(.shared) { try $0.addEnvironment(project: id, name: name) }
+        }
+    }
+
+    private func delete() {
+        let id = project.id
+        toasts.perform("Projet supprimé", symbol: "trash.fill") {
+            // Refermé d'abord : sinon l'écran dirait un instant que le projet est introuvable.
+            dismiss()
+            try await vault.change { _ = try $0.deleteProject(id: id) }
+        }
+    }
+}
+
+// MARK: - Comparer
+
+/// Deux environnements côte à côte, par noms de variables : aucune valeur n'est montrée.
+struct CompareEnvironmentsView: View {
+    let project: ProjectSummary
+    @State private var left: String
+    @State private var right: String
+
+    init(project: ProjectSummary, left: String, right: String) {
+        self.project = project
+        _left = State(initialValue: left)
+        _right = State(initialValue: right)
+    }
+
+    var body: some View {
+        ToolScroll {
+            AdaptiveRow {
+                picker("Premier environnement", $left)
+                Button {
+                    withAnimation(.snappy) { (left, right) = (right, left) }
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Échanger les deux environnements")
+                picker("Second environnement", $right)
+            }
+            .forgeCard(padding: 12)
+            if left == right {
+                RemarkLine("Choisissez deux environnements différents.")
+            } else {
+                VaultReader { [id = project.id, left, right] in
+                    try $0.compareEnvironments(project: id, left: left, right: right)
+                } content: {
+                    ComparisonResult(project: project.id, left: left, right: right, comparison: $0)
+                }
+                .id([left, right])
+            }
+        }
+        .toolScreen("Comparer")
+    }
+
+    private func picker(_ title: String, _ selection: Binding<String>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(project.environments, id: \.name) { Text($0.name).tag($0.name) }
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct ComparisonResult: View {
+    let project: UUID
+    let left: String
+    let right: String
+    let comparison: EnvironmentComparison
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @State private var kind = TestSecretKind.apiKey
+    @State private var home: UUID?
+    @State private var isConfirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if comparison.isEmpty {
+                RemarkLine("Ces deux environnements sont vides.")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if comparison.missingLeft.isEmpty, comparison.missingRight.isEmpty {
+                        RemarkLine("Les deux définissent les mêmes variables.", symbol: "checkmark.circle.fill", color: .success)
+                            .padding(.bottom, 6)
+                    }
+                    NameList(
+                        title: "Manquent dans « \(right) »", names: comparison.missingRight,
+                        symbol: "minus.circle.fill", tint: .danger
+                    )
+                    NameList(
+                        title: "Manquent dans « \(left) »", names: comparison.missingLeft,
+                        symbol: "minus.circle.fill", tint: .danger
+                    )
+                    NameList(
+                        title: "Même valeur des deux côtés", names: comparison.identical,
+                        symbol: "equal.circle.fill", tint: .warning,
+                        note: "Un secret partagé entre un essai et la production expose la seconde si le premier fuit."
+                    )
+                    NameList(
+                        title: "Valeurs différentes", names: comparison.different,
+                        symbol: "checkmark.circle.fill", tint: .success
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .forgeCard()
+            }
+            if !comparison.missingRight.isEmpty { fill }
+        }
+    }
+
+    /// Des secrets de test pour ce qui manque : aucune valeur n'est copiée.
+    private var fill: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Compléter « \(right) »", systemImage: "testtube.2").font(.headline)
+            Text("KeyForge y crée un secret de test, neuf et reconnaissable (test_only_…), pour chaque variable manquante. Rien n'est copié depuis « \(left) ».")
+                .font(.subheadline)
+                .foregroundStyle(Color.textSecondary)
+            Picker("Genre", selection: $kind) {
+                ForEach(TestSecretKind.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .frame(minHeight: 44)
+            VaultPicker(selection: $home)
+            Button { isConfirming = true } label: {
+                Label("Créer \(counted(comparison.missingRight.count, "secret de test", "secrets de test"))", systemImage: "plus").wideLabel()
+            }
+            .buttonStyle(.bordered)
+            .tint(.ember)
+            .disabled(home == nil)
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forgeCard()
+        .confirmationDialog("Créer des secrets de test ?", isPresented: $isConfirming, titleVisibility: .visible) {
+            Button("Créer dans « \(right) »") { create() }
+        } message: {
+            Text("Aucun service ne les acceptera : ils servent aux essais, pas à la production.")
+        }
+    }
+
+    private func create() {
+        guard let home else { return }
+        let (project, left, right, kind) = (project, left, right, kind)
+        toasts.perform {
+            let count = try await vault.change {
+                try $0.fillWithTestSecrets(project: project, source: left, target: right, vault: home, kind: kind)
+            }
+            toasts.show(counted(count, "secret de test créé", "secrets de test créés"))
+        }
+    }
+}

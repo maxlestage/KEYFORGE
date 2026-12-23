@@ -1,25 +1,19 @@
 import AuthenticationServices
 import SwiftUI
 
-/// L'extension de remplissage automatique : iOS l'appelle quand un champ d'identifiant,
-/// de mot de passe ou de code de validation demande KeyForge (Safari, les apps, la barre
-/// QuickType). Elle lit
-/// le coffre partagé avec l'app, toujours après Face ID / Touch ID / le code.
+/// L'extension de remplissage automatique : iOS l'appelle quand un champ d'identifiant, de mot de
+/// passe ou de code de validation demande KeyForge, ou quand un site propose une passkey (Safari, les
+/// apps, la barre au-dessus du clavier).
+///
+/// Ce contrôleur traduit les demandes d'iOS et lui rend les réponses ; `AutoFillModel` fait le reste.
+/// Il ne répond jamais sans que le propriétaire soit là.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private let model = AutoFillModel()
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(Color.ink)
-
-        model.onSelect = { [weak self] item in self?.complete(with: item) }
-        model.onSelectCode = { [weak self] code in self?.complete(withCode: code) }
-        model.onCancel = { [weak self] in self?.cancel(.userCanceled) }
-        model.onInsert = { [weak self] text in self?.insert(text) }
-        model.onSaved = { [weak self] in self?.completeSave() }
-        model.onConfigured = { [weak self] in
-            self?.extensionContext.completeExtensionConfigurationRequest()
-        }
+        model.onAnswer = { [weak self] in self?.complete($0) }
 
         let host = UIHostingController(rootView: AutoFillRootView(model: model))
         host.view.backgroundColor = .clear
@@ -35,36 +29,88 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         host.didMove(toParent: self)
     }
 
-    // MARK: Ce qu'iOS demande
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        model.close()
+    }
+
+    // MARK: Remplir
 
     /// La liste des identifiants, ceux du site en tête.
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        model.start(.list(serviceIdentifiers.map(\.identifier)))
+        model.start(.list(place(serviceIdentifiers), nil))
     }
 
-    /// Jamais sans Face ID : iOS ouvre alors l'interface ci-dessous.
+    /// La même, quand le site accepte aussi une passkey.
+    override func prepareCredentialList(
+        for serviceIdentifiers: [ASCredentialServiceIdentifier],
+        requestParameters: ASPasskeyCredentialRequestParameters
+    ) {
+        model.start(.list(place(serviceIdentifiers), PasskeyDemand(
+            relyingParty: requestParameters.relyingPartyIdentifier,
+            clientDataHash: requestParameters.clientDataHash,
+            allowed: requestParameters.allowedCredentials,
+            requiresVerification: requestParameters.userVerificationPreference == .required
+        )))
+    }
+
+    /// Les codes de validation, ceux du site en tête (iOS 18 et plus récent).
+    @available(iOS 18.0, *)
+    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        model.start(.codes(place(serviceIdentifiers)))
+    }
+
+    /// Jamais sans le propriétaire, pour un mot de passe comme pour une passkey : iOS ouvre alors
+    /// l'interface ci-dessous.
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
         cancel(.userInteractionRequired)
     }
 
-    /// Les codes de validation (2FA) du coffre, ceux du site en tête (iOS 18 et plus récent).
-    @available(iOS 18.0, *)
-    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        model.start(.codes(serviceIdentifiers.map(\.identifier)))
-    }
-
-    /// Une entrée précise, touchée dans la barre QuickType : un identifiant ou un code.
+    /// Une entrée précise, touchée au-dessus du clavier ou dans la feuille de connexion d'iOS.
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
-        if #available(iOS 18.0, *), credentialRequest.type == .oneTimeCode {
-            model.start(.singleCode(credentialRequest.credentialIdentity.recordIdentifier))
+        let identity = credentialRequest.credentialIdentity
+        if let request = credentialRequest as? ASPasskeyCredentialRequest,
+           let passkey = identity as? ASPasskeyCredentialIdentity {
+            model.start(.signIn(passkey.credentialID, PasskeyDemand(
+                relyingParty: passkey.relyingPartyIdentifier,
+                clientDataHash: request.clientDataHash,
+                requiresVerification: request.userVerificationPreference == .required
+            )))
             return
         }
-        let record = (credentialRequest.credentialIdentity as? ASPasswordCredentialIdentity)?.recordIdentifier
-        model.start(.single(record))
+        let place = place([identity.serviceIdentifier])
+        if #available(iOS 18.0, *), credentialRequest.type == .oneTimeCode {
+            model.start(.singleCode(identity.recordIdentifier, place))
+        } else {
+            model.start(.single(identity.recordIdentifier, place))
+        }
     }
 
-    /// « Remplissage automatique → Mots de passe » dans n'importe quel champ : insérer un
-    /// secret forgé par KeyForge (iOS 18 et plus récent).
+    // MARK: Créer une passkey
+
+    override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        guard let request = registrationRequest as? ASPasskeyCredentialRequest,
+              let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity
+        else { return cancel(.failed) }
+        var excluded: [Data] = []
+        if #available(iOS 18.0, *) {
+            excluded = (request.excludedCredentials ?? []).map(\.credentialID)
+        }
+        model.start(.create(PasskeyCreation(
+            request: PasskeyRequest(
+                relyingParty: identity.relyingPartyIdentifier, username: identity.userName,
+                userHandle: identity.userHandle, algorithms: request.supportedAlgorithms.map { Int64($0.rawValue) },
+                excluded: excluded
+            ),
+            clientDataHash: request.clientDataHash,
+            requiresVerification: request.userVerificationPreference == .required
+        )))
+    }
+
+    // MARK: Insérer, configurer
+
+    /// « Remplissage automatique → Mots de passe » dans n'importe quel champ : insérer un secret forgé
+    /// par KeyForge (iOS 18 et plus récent).
     @available(iOS 18.0, *)
     override func prepareInterfaceForUserChoosingTextToInsert() {
         model.start(.insertText)
@@ -78,69 +124,101 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: Enregistrer (iOS 26.2 et plus récent)
 
     #if compiler(>=6.2.3)
-    /// Après une inscription ou un changement de mot de passe, iOS propose d'enregistrer
-    /// l'identifiant dans KeyForge. Sans interface quand c'est possible ; sinon iOS
-    /// ouvre la confirmation ci-dessous, après Face ID.
+    /// Après une inscription ou un changement de mot de passe, iOS propose d'enregistrer l'identifiant
+    /// dans KeyForge. Sans interface quand c'est possible ; sinon iOS ouvre la confirmation ci-dessous.
     @available(iOS 26.2, *)
     override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
         let event = savePasswordRequest.event
-        if model.saveSilently(draft(of: savePasswordRequest), mayOverwrite: event == .userInitiated) {
-            extensionContext.completeSavePasswordRequest(completionHandler: nil)
-        } else if event == .generatedPasswordFilled {
-            // Le formulaire n'est pas encore validé : pas d'interface maintenant, iOS
-            // redemande l'enregistrement quand il l'est.
-            cancel(.failed)
-        } else {
-            cancel(.userInteractionRequired)
+        let request = saveRequest(savePasswordRequest)
+        Task {
+            if await model.saveSilently(request, mayReplace: event == .userInitiated) {
+                extensionContext.completeSavePasswordRequest(completionHandler: nil)
+            } else {
+                // Un mot de passe proposé, dans un formulaire pas encore validé : pas d'interface
+                // maintenant, iOS redemande l'enregistrement quand il l'est.
+                cancel(event == .generatedPasswordFilled ? .failed : .userInteractionRequired)
+            }
         }
     }
 
     @available(iOS 26.2, *)
     override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
-        model.start(.save(draft(of: savePasswordRequest)))
+        model.start(.save(saveRequest(savePasswordRequest), place([savePasswordRequest.serviceIdentifier])))
     }
 
     @available(iOS 26.2, *)
-    private func draft(of request: ASSavePasswordRequest) -> SaveDraft {
-        SaveDraft(
-            service: request.serviceIdentifier.identifier,
-            user: request.credential.user,
-            password: request.credential.password,
-            title: request.title
+    private func saveRequest(_ request: ASSavePasswordRequest) -> SaveRequest {
+        let place = place([request.serviceIdentifier])
+        return SaveRequest(
+            service: place.sites.first ?? "", username: request.credential.user,
+            password: SecretString(request.credential.password), title: request.title ?? place.app
         )
     }
     #endif
 
-    // MARK: Réponses
-
-    private func completeSave() {
+    /// Les domaines et adresses seulement. L'identifiant d'une app ressemble à un nom de domaine, que
+    /// n'importe qui peut acheter : il ne sert jamais à choisir un mot de passe.
+    private func place(_ identifiers: [ASCredentialServiceIdentifier]) -> AutofillPlace {
+        var place = AutofillPlace(
+            sites: identifiers.filter { $0.type == .domain || $0.type == .URL }.map(\.identifier)
+        )
         #if compiler(>=6.2.3)
-        if #available(iOS 26.2, *) {
-            extensionContext.completeSavePasswordRequest(completionHandler: nil)
-            return
+        if #available(iOS 26.2, *), place.sites.isEmpty {
+            place.app = identifiers.lazy.compactMap(\.displayName).first
         }
         #endif
-        cancel(.userCanceled)
+        return place
     }
 
-    private func complete(with item: VaultItem) {
-        let credential = ASPasswordCredential(user: AutoFillMatch.user(of: item), password: item.password)
-        extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
-    }
+    // MARK: Réponses
 
-    private func complete(withCode code: String) {
-        if #available(iOS 18.0, *) {
-            extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
-        } else {
+    private func complete(_ answer: AutofillAnswer) {
+        let context = extensionContext
+        switch answer {
+        case .password(let credential):
+            context.completeRequest(
+                withSelectedCredential: ASPasswordCredential(user: credential.user, password: credential.password.value),
+                completionHandler: nil
+            )
+        case .code(let code):
+            guard #available(iOS 18.0, *) else { return cancel(.failed) }
+            context.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code.value), completionHandler: nil)
+        case .text(let text):
+            guard #available(iOS 18.0, *) else { return cancel(.failed) }
+            context.completeRequest(withTextToInsert: text.value, completionHandler: nil)
+        case .signedIn(let assertion, let demand):
+            context.completeAssertionRequest(
+                using: ASPasskeyAssertionCredential(
+                    userHandle: assertion.userHandle.value, relyingParty: demand.relyingParty,
+                    signature: assertion.signature, clientDataHash: demand.clientDataHash,
+                    authenticatorData: assertion.authenticatorData, credentialID: assertion.credentialId
+                ),
+                completionHandler: nil
+            )
+        case .created(let passkey, let creation):
+            context.completeRegistrationRequest(
+                using: ASPasskeyRegistrationCredential(
+                    relyingParty: creation.request.relyingParty, clientDataHash: creation.clientDataHash,
+                    credentialID: passkey.credentialId, attestationObject: passkey.attestationObject
+                ),
+                completionHandler: nil
+            )
+        case .saved:
+            #if compiler(>=6.2.3)
+            if #available(iOS 26.2, *) {
+                return context.completeSavePasswordRequest(completionHandler: nil)
+            }
+            #endif
+            cancel(.failed)
+        case .configured:
+            context.completeExtensionConfigurationRequest()
+        case .cancelled:
             cancel(.userCanceled)
-        }
-    }
-
-    private func insert(_ text: String) {
-        if #available(iOS 18.0, *) {
-            extensionContext.completeRequest(withTextToInsert: text, completionHandler: nil)
-        } else {
-            cancel(.userCanceled)
+        case .alreadyKnown:
+            guard #available(iOS 18.0, *) else { return cancel(.failed) }
+            cancel(.matchedExcludedCredential)
+        case .passkeyGone:
+            cancel(.credentialIdentityNotFound)
         }
     }
 

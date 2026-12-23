@@ -69,7 +69,8 @@ extension KeyForgeError: LocalizedError {
         switch self { case .Core(_, let message): message }
     }
 
-    public var errorDescription: String? { message }
+    /// La même phrase, telle qu'un écran la montre : avec sa majuscule.
+    public var errorDescription: String? { message.prefix(1).uppercased() + message.dropFirst() }
 }
 
 // Pour `ForEach` et `List`.

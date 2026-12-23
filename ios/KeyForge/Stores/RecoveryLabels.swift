@@ -1,0 +1,230 @@
+import Foundation
+
+// Ce que les écrans de Récupération disent du cœur, et ce qu'ils décident sans rien dessiner.
+
+/// La sauvegarde à faire.
+struct BackupPlan: Equatable, Sendable {
+    enum Extent: CaseIterable, Identifiable, Sendable {
+        case complete, chosen, archive
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .complete: "Complète"
+            case .chosen: "Choisie"
+            case .archive: "Archive"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .complete: "Coffres, codes, fichiers joints, identités, contacts, projets et réglages, sans les versions passées."
+            case .chosen: "Les coffres et les éléments que vous choisissez, avec ce qu'il leur faut pour être restaurés seuls."
+            case .archive: "Tout, avec l'historique de chaque entrée. Le fichier est plus gros."
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .complete: "shippingbox.fill"
+            case .chosen: "checklist"
+            case .archive: "archivebox.fill"
+            }
+        }
+    }
+
+    var extent = Extent.complete
+    var selection = BackupSelection()
+    /// La phrase demande plus de calcul, donc coûte plus cher à deviner.
+    var isReinforced = false
+
+    /// Faux : rien n'est choisi, le cœur refuserait.
+    var hasContent: Bool { extent != .chosen || selection != BackupSelection() }
+
+    func request(withoutDamagedFiles: Bool) -> BackupRequest {
+        let scope: BackupScope = switch extent {
+        case .complete: .complete
+        case .chosen: .selective(selection)
+        case .archive: .archive
+        }
+        return BackupRequest(
+            scope: scope, cost: isReinforced ? .high : .standard, withoutDamagedFiles: withoutDamagedFiles
+        )
+    }
+}
+
+extension BackupSelection {
+    /// « 2 coffres, 1 contact et les réglages ».
+    var summary: String {
+        var parts: [String] = []
+        func add(_ count: Int, _ one: String, _ many: String) {
+            if count > 0 { parts.append(counted(count, one, many)) }
+        }
+        add(vaults.count, "coffre", "coffres")
+        add(items.count, "entrée", "entrées")
+        add(identities.count, "identité", "identités")
+        add(contacts.count, "contact", "contacts")
+        add(projects.count, "projet", "projets")
+        if settings { parts.append("les réglages") }
+        guard let last = parts.last else { return "Rien n'est choisi" }
+        return parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " et " + last
+    }
+}
+
+extension BackupMode {
+    var label: String {
+        switch self {
+        case .complete: "Sauvegarde complète"
+        case .selective: "Sauvegarde choisie"
+        case .archive: "Archive"
+        }
+    }
+}
+
+extension BackupRecord {
+    /// « 48 entrées · 1,2 Mo ».
+    var contents: String {
+        counted(Int(clamping: items), "entrée", "entrées") + " · " + fileSize(size)
+    }
+}
+
+/// « 1,2 Mo ».
+func fileSize(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .file)) }
+
+extension BackupPreview {
+    /// Ce que la sauvegarde contient, une ligne par genre présent.
+    var lines: [(label: String, symbol: String)] {
+        var lines: [(String, String)] = []
+        func add(_ count: UInt64, _ one: String, _ many: String, _ symbol: String) {
+            if count > 0 { lines.append((counted(Int(clamping: count), one, many), symbol)) }
+        }
+        add(UInt64(vaults.count), "coffre", "coffres", "lock.shield.fill")
+        add(items, "entrée", "entrées", "key.fill")
+        add(trashed, "entrée à la corbeille", "entrées à la corbeille", "trash.fill")
+        add(revisions, "version passée", "versions passées", "clock.arrow.circlepath")
+        add(files, "fichier joint", "fichiers joints", "doc.fill")
+        add(identities, "identité", "identités", "person.text.rectangle.fill")
+        add(contacts, "contact", "contacts", "person.2.fill")
+        add(projects, "projet", "projets", "curlybraces")
+        if hasSettings { lines.append(("Les réglages", "gearshape.fill")) }
+        add(UInt64(missing.count), "renvoi vers un élément absent", "renvois vers des éléments absents", "questionmark.circle.fill")
+        return lines
+    }
+}
+
+// MARK: - Importer
+
+/// Une colonne d'un CSV que l'utilisateur désigne.
+enum CsvField: CaseIterable, Identifiable {
+    case title, url, username, password, otp, notes, folder, tags, favorite
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .title: "Titre"
+        case .url: "Site web"
+        case .username: "Identifiant"
+        case .password: "Mot de passe"
+        case .otp: "Code de validation"
+        case .notes: "Notes"
+        case .folder: "Dossier"
+        case .tags: "Étiquettes"
+        case .favorite: "Favori"
+        }
+    }
+
+    var column: WritableKeyPath<CsvColumnMap, Int?> {
+        switch self {
+        case .title: \.title
+        case .url: \.url
+        case .username: \.username
+        case .password: \.password
+        case .otp: \.otp
+        case .notes: \.notes
+        case .folder: \.folder
+        case .tags: \.tags
+        case .favorite: \.favorite
+        }
+    }
+}
+
+extension CsvColumns {
+    /// Le nom d'une colonne. Sans en-tête, la première ligne est une entrée : ses secrets ne se montrent
+    /// pas ici.
+    func name(_ index: Int, hasHeader: Bool) -> String {
+        let name = hasHeader && names.indices.contains(index)
+            ? names[index].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return name.isEmpty ? "Colonne \(index + 1)" : name
+    }
+}
+
+extension CsvColumnMap {
+    /// Désigne une colonne. Une colonne ne sert qu'une fois.
+    mutating func assign(_ index: Int?, to field: CsvField) {
+        if let index {
+            for other in CsvField.allCases where self[keyPath: other.column] == index {
+                self[keyPath: other.column] = nil
+            }
+        }
+        self[keyPath: field.column] = index
+    }
+
+    /// Vrai si le cœur a de quoi faire des entrées.
+    var isUsable: Bool { CsvField.allCases.contains { self[keyPath: $0.column] != nil } }
+}
+
+extension ImportPreview {
+    func entries(_ status: ImportStatus) -> [ImportLine] { lines.filter { $0.status == status } }
+
+    /// Le nombre d'entrées qui entreraient.
+    func count(keepingDuplicates: Bool) -> Int {
+        entries(.new).count + (keepingDuplicates ? entries(.duplicate).count : 0)
+    }
+}
+
+extension ImportOutcome {
+    /// « 12 entrées importées, 3 doublons écartés ».
+    var summary: String {
+        var parts = [counted(created.count, "entrée importée", "entrées importées")]
+        if duplicates > 0 { parts.append(counted(duplicates, "doublon écarté", "doublons écartés")) }
+        if incomplete > 0 { parts.append(counted(incomplete, "entrée incomplète laissée", "entrées incomplètes laissées")) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Exporter
+
+extension PlaintextFormat {
+    var title: String {
+        switch self {
+        case .csv: "CSV"
+        case .json: "JSON"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .csv: "Le format de l'app Mots de passe d'Apple, que tous les gestionnaires lisent. Ce qui n'y a pas de colonne va dans les notes."
+        case .json: "Le format de KeyForge : tout le contenu des entrées, sauf les fichiers joints."
+        }
+    }
+}
+
+extension PlaintextExport {
+    /// Ce qu'il faut savoir du fichier avant de s'en servir.
+    var remarks: [String] {
+        var lines: [String] = []
+        if !flattened.isEmpty {
+            lines.append("\(counted(flattened.count, "entrée a une partie de son contenu dans", "entrées ont une partie de leur contenu dans")) les notes, faute de colonne.")
+        }
+        if !documents.isEmpty {
+            lines.append("\(counted(documents.count, "document y figure sans son fichier", "documents y figurent sans leur fichier")).")
+        }
+        if !formulaLike.isEmpty {
+            lines.append("\(counted(formulaLike.count, "entrée commence", "entrées commencent")) comme une formule : n'ouvrez pas ce fichier dans un tableur.")
+        }
+        return lines
+    }
+}

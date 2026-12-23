@@ -166,9 +166,9 @@ final class ThemeContrastTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertEqual(AppSettings(defaults: defaults, cloud: nil).appearance, .system)
-        let settings = AppSettings(defaults: defaults, cloud: nil)
+        XCTAssertEqual(AppSettings(defaults: defaults).appearance, .system)
+        let settings = AppSettings(defaults: defaults)
         settings.appearance = .light
-        XCTAssertEqual(AppSettings(defaults: defaults, cloud: nil).appearance, .light)
+        XCTAssertEqual(AppSettings(defaults: defaults).appearance, .light)
     }
 }

@@ -1,0 +1,322 @@
+import XCTest
+@testable import KeyForge
+
+/// Ce que les écrans décident sans rien dessiner : l'éditeur, la fiche, le générateur, l'envoi, le
+/// transfert. Contre le vrai cœur.
+final class ScreenLogicTests: XCTestCase {
+    // MARK: Éditeur
+
+    private let vault = UUID()
+
+    private func entry(_ login: Login) -> Item {
+        var item = newItem(vault: vault, title: "Banque", payload: .login(login))
+        item.notes = "note"
+        item.tags = ["travail"]
+        item.folder = "A/B"
+        item.fields = [CustomField(label: "Agence", value: "0042")]
+        item.expiresAt = Date(timeIntervalSince1970: 1_900_000_000)
+        return item
+    }
+
+    func testUntouchedDraftChangesNothing() throws {
+        let item = entry(Login(username: " ada ", password: "é", urls: ["a.fr", "b.fr"], otp: "illisible"))
+        let draft = try XCTUnwrap(LoginDraft(item))
+        var saved = item
+        XCTAssertTrue(draft.apply(to: &saved, since: draft))
+        XCTAssertEqual(saved, item)
+        XCTAssertTrue(draft.canBeSaved(since: draft), "un ancien code illisible n'empêche pas d'enregistrer")
+    }
+
+    /// Un autre appareil a changé l'entrée pendant la saisie : seuls les champs touchés ici sont écrits.
+    func testOnlyEditedFieldsAreWritten() throws {
+        let item = entry(Login(username: "ada", password: "ancien", urls: ["a.fr"], otp: "JBSWY3DPEHPK3PXP"))
+        let original = try XCTUnwrap(LoginDraft(item))
+        var draft = original
+        draft.password = "neuf"
+        draft.urls = ["a.fr", "  ", " b.fr "]
+
+        var fresh = item
+        fresh.title = "Ma banque"
+        fresh.tags = ["travail", "famille"]
+        fresh.payload = .login(Login(username: "ada@b.fr", password: "ancien", urls: ["a.fr"], otp: "ABCDEFGHABCDEFGH"))
+        XCTAssertTrue(draft.apply(to: &fresh, since: original))
+        XCTAssertEqual(fresh.title, "Ma banque")
+        XCTAssertEqual(fresh.tags, ["travail", "famille"])
+        XCTAssertEqual(fresh.fields, item.fields)
+        XCTAssertEqual(fresh.payload, .login(Login(
+            username: "ada@b.fr", password: "neuf", urls: ["a.fr", "b.fr"], otp: "ABCDEFGHABCDEFGH"
+        )))
+    }
+
+    /// Pour Swift, « é » d'un caractère ou de deux est le même texte ; pour un site, non.
+    func testPasswordsAreComparedByteByByte() throws {
+        let original = try XCTUnwrap(LoginDraft(entry(Login(password: "\u{E9}"))))
+        var draft = original
+        draft.password = "e\u{301}"
+        XCTAssertNotEqual(draft, original)
+        var item = entry(Login(password: "\u{E9}"))
+        XCTAssertTrue(draft.apply(to: &item, since: original))
+        guard case .login(let login) = item.payload else { return XCTFail("type") }
+        XCTAssertEqual(Array(login.password.value.utf8), Array("e\u{301}".utf8))
+    }
+
+    func testOtherKindsAreNeverEdited() {
+        let note = newItem(vault: vault, title: "Note", payload: .secureNote(SecureNote(content: "secret")))
+        XCTAssertNil(LoginDraft(note))
+        // Devenue une note pendant la saisie, l'entrée n'est pas touchée.
+        var changed = note
+        var draft = LoginDraft(title: "x")
+        draft.password = "y"
+        XCTAssertFalse(draft.apply(to: &changed, since: LoginDraft()))
+        XCTAssertEqual(changed, note)
+    }
+
+    func testWhatCanBeSaved() {
+        let blank = LoginDraft()
+        XCTAssertFalse(blank.canBeSaved(since: blank))
+        XCTAssertFalse(LoginDraft(title: "Banque").canBeSaved(since: blank), "ni mot de passe ni code")
+        XCTAssertFalse(LoginDraft(title: "  ", password: "x").canBeSaved(since: blank))
+        XCTAssertTrue(LoginDraft(title: "Banque", password: "x").canBeSaved(since: blank))
+        XCTAssertTrue(LoginDraft(title: "Banque", otp: "jbsw y3dp ehpk 3pxp").canBeSaved(since: blank))
+        for text: SecretString in ["pas un code", "otpauth://totp/x", "https://exemple.fr"] {
+            let draft = LoginDraft(title: "Banque", password: "x", otp: text)
+            XCTAssertFalse(draft.canBeSaved(since: blank))
+            XCTAssertNotNil(draft.codeProblem(since: blank))
+            XCTAssertNil(draft.code)
+        }
+    }
+
+    /// Une clé secrète nue prend le nom de l'entrée ; un lien complet garde les siens.
+    func testCodesAreNamed() throws {
+        func code(_ draft: LoginDraft) throws -> OtpDetails {
+            guard case .login(let login) = draft.payload else { throw XCTSkip("type") }
+            return try readOtp(text: XCTUnwrap(login.otp))
+        }
+        let bare = try code(LoginDraft(title: "Café : à côté", username: "ada@b.fr", otp: "JBSWY3DPEHPK3PXP"))
+        XCTAssertEqual(bare.issuer, "Café : à côté")
+        XCTAssertEqual(bare.account, "ada@b.fr")
+        let link: SecretString = "otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME&digits=8&period=60&algorithm=SHA256"
+        let named = try code(LoginDraft(title: "Banque", username: "ada", otp: link))
+        XCTAssertEqual([named.issuer, named.account], ["ACME", "john"])
+        XCTAssertEqual(named.digits, 8)
+        XCTAssertEqual(named.period, 60)
+        // Le même code, avec ou sans nom.
+        XCTAssertEqual(try otpCode(text: bare.uri), try otpCode(text: "JBSWY3DPEHPK3PXP"))
+    }
+
+    /// Google Authenticator exporte ses codes dans un seul QR code : un seul se prend, plusieurs se disent.
+    func testScannedCodes() {
+        var draft = LoginDraft(title: "Banque")
+        draft.takeCode("otpauth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTAC")
+        XCTAssertEqual(draft.code?.account, "alice@google.com")
+        XCTAssertTrue(draft.canBeSaved(since: LoginDraft()))
+        let two: SecretString = "otpauth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTACCjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTAC"
+        draft.takeCode(two)
+        XCTAssertEqual(draft.otp, two)
+        XCTAssertFalse(draft.canBeSaved(since: LoginDraft()))
+        draft.takeCode("JBSWY3DPEHPK3PXP")
+        XCTAssertEqual(draft.otp, "JBSWY3DPEHPK3PXP")
+    }
+
+    /// Du formulaire à la base, et retour.
+    func testNewEntryRoundTrip() throws {
+        let keeper = try FakeDevice(self).launch()
+        try keeper.open(.create, with: .none)
+        var draft = LoginDraft.forged()
+        XCTAssertEqual(draft.password.value.count, 20)
+        draft.title = "Forum"
+        draft.urls = [" https://www.forum.fr/x ", ""]
+        let item = newItem(vault: try keeper.use(.none) { try $0.firstVault() }, title: draft.title, payload: draft.payload)
+        let saved = try keeper.use(.entries) { session in
+            _ = try session.saveItem(item: item)
+            return try session.item(id: item.id)
+        }
+        var again = try XCTUnwrap(LoginDraft(saved))
+        XCTAssertEqual(again.password, draft.password)
+        XCTAssertEqual(again.urls, ["https://www.forum.fr/x"])
+        again.isFavorite = true
+        var fresh = saved
+        XCTAssertTrue(again.apply(to: &fresh, since: try XCTUnwrap(LoginDraft(saved))))
+        XCTAssertTrue(fresh.favorite)
+    }
+
+    // MARK: Fiche
+
+    /// Chaque type d'entrée montre tout ce qu'il contient, et masque ses secrets.
+    func testEveryKindIsShown() throws {
+        let day = Date(timeIntervalSince1970: 1_900_000_000)
+        let cases: [(Payload, shown: [String], secrets: [String])] = [
+            (.login(Login(username: "ada", password: "p1", urls: ["a.fr", "b.fr"])), ["ada", "a.fr", "b.fr"], ["p1"]),
+            (.secureNote(SecureNote(content: "contenu")), [], ["contenu"]),
+            (.apiSecret(ApiSecret(name: "CLE", value: "v", service: "Stripe", environment: "test", rotateEveryDays: 90)),
+             ["CLE", "Stripe", "test", "Tous les 90 jours"], ["v"]),
+            (.sshKey(SshKey(algorithm: "ssh-ed25519", publicKey: "AAAA", privateKey: "pem", passphrase: "mots", fingerprint: "SHA256:x")),
+             ["ssh-ed25519", "AAAA", "SHA256:x"], ["pem", "mots"]),
+            (.certificate(Certificate(pem: "PEM", privateKey: "cle", subject: "CN=a", issuer: "CN=b", fingerprint: "ff", notAfter: day)),
+             ["PEM", "CN=a", "CN=b", "ff"], ["cle"]),
+            (.recovery(RecoveryCodes(service: "GitHub", codes: [RecoveryCode(code: "a1"), RecoveryCode(code: "b2", usedAt: day)])),
+             ["GitHub"], ["a1", "b2"]),
+            (.document(Document(file: UUID(), fileName: "bail.pdf", mime: "application/pdf", size: 1000)),
+             ["bail.pdf", "application/pdf"], []),
+            (.payment(Payment(holder: "Ada", number: "4242", expiryMonth: 3, expiryYear: 2030, securityCode: "123", pin: "0000")),
+             ["Ada", "03/2030"], ["4242", "123", "0000"]),
+            (.passkey(Passkey(relyingParty: "a.fr", username: "ada", userHandle: SecretBytes(Data([1])),
+                              credentialId: Data([2]), privateKey: SecretBytes(Data([3])))), ["a.fr", "ada"], []),
+        ]
+        for (payload, shown, secrets) in cases {
+            var item = newItem(vault: vault, title: "x", payload: payload)
+            item.notes = "mes notes"
+            item.tags = ["un", "deux"]
+            item.fields = [CustomField(label: "Caché", value: "c1"), CustomField(label: "Clair", value: "c2", hidden: false)]
+            let fields = item.displayFields()
+            XCTAssertEqual(fields.map(\.id), Array(fields.indices))
+            let hidden = fields.filter { $0.kind == .secret || $0.kind == .password }.map(\.value.value)
+            let clear = fields.filter { $0.kind == .text }.map(\.value.value)
+            XCTAssertEqual(hidden, secrets + ["c1"], payload.kind.label)
+            for text in shown + ["c2", "mes notes", "un, deux"] { XCTAssertTrue(clear.contains(text), "\(payload.kind) : \(text)") }
+            XCTAssertFalse(payload.kind.symbol.isEmpty)
+        }
+    }
+
+    func testCodesAndIdentities() throws {
+        let otp = newItem(vault: vault, title: "x", payload: .otp(Otp(uri: "otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME")))
+        XCTAssertEqual(otp.displayFields().map(\.kind), [.text, .text, .code])
+        XCTAssertEqual(otp.displayFields().prefix(2).map(\.value.value), ["ACME", "john"])
+        // Le secret du code n'est montré nulle part.
+        XCTAssertFalse(otp.displayFields().contains { $0.value.value.contains("JBSWY") })
+
+        let broken = newItem(vault: vault, title: "x", payload: .login(Login(password: "p", otp: "illisible")))
+        XCTAssertEqual(broken.displayFields().map(\.kind), [.password, .code])
+
+        let missing = UUID()
+        let reference = newItem(vault: vault, title: "x", payload: .identity(IdentityRef(identity: missing)))
+        XCTAssertEqual(reference.displayFields().first?.value, "Absente de cet appareil")
+        XCTAssertEqual(reference.displayFields().last?.value, SecretString(missing.uuidString))
+    }
+
+    // MARK: Générateur
+
+    /// Les options rangées par KeyForge 1 se relisent, et donnent les mêmes secrets.
+    @MainActor
+    func testGeneratorKeepsKeyForge1Options() throws {
+        let defaults = try FakeDevice(self).defaults
+        defaults.set(Data(#"{"length":64,"uppercase":false,"lowercase":false,"digits":true,"symbols":false,"excludeAmbiguous":false}"#.utf8),
+                     forKey: AppSettings.Keys.passwordOptions)
+        defaults.set(Data(#"{"wordCount":7,"separator":"_","capitalize":true,"includeNumber":true}"#.utf8),
+                     forKey: AppSettings.Keys.passphraseOptions)
+        defaults.set(Data(#"{"length":4}"#.utf8), forKey: AppSettings.Keys.pinOptions)
+        defaults.set(Data(#"{"length":30,"unicode":false}"#.utf8), forKey: AppSettings.Keys.gibberishOptions)
+        let model = GeneratorModel(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(model.secret.value.value.count, 64)
+        XCTAssertTrue(model.secret.value.value.allSatisfy { $0.isASCII && $0.isNumber })
+
+        model.mode = .passphrase
+        let words = model.secret.value.value.split(separator: "_")
+        XCTAssertEqual(words.count, 7)
+        XCTAssertTrue(words.allSatisfy { $0.first?.isUppercase == true })
+        XCTAssertEqual(words.filter { $0.last?.isNumber == true }.count, 1)
+        model.mode = .pin
+        XCTAssertEqual(model.secret.value.value.count, 4)
+        model.mode = .gibberish
+        XCTAssertEqual(model.secret.value.value.count, 30)
+        XCTAssertTrue(model.secret.value.value.allSatisfy(\.isASCII))
+        XCTAssertEqual(model.history.map(\.mode), [.pin, .passphrase, .password])
+        model.clearHistory()
+        XCTAssertTrue(model.history.isEmpty)
+        // Régler une option ne remplit pas l'historique.
+        model.gibberish.length = 40
+        XCTAssertEqual(model.secret.value.value.count, 40)
+        XCTAssertTrue(model.history.isEmpty)
+    }
+
+    func testRangesAndDefaults() {
+        XCTAssertEqual(PasswordOptions.lengthRange, 4...128)
+        XCTAssertEqual(PassphraseOptions.wordRange, 3...20)
+        XCTAssertEqual(PinOptions.lengthRange, 4...12)
+        XCTAssertEqual(GibberishOptions.lengthRange, 8...128)
+        XCTAssertEqual(GibberishOptions().length, 24)
+        for separator in PassphraseSeparator.allCases {
+            let options = PassphraseOptions(wordCount: 4, separator: separator)
+            let phrase = try? forgeSecret(recipe: options.recipe).value.value
+            XCTAssertEqual(phrase?.components(separatedBy: separator.rawValue).count, 4)
+        }
+    }
+
+    func testLabels() {
+        XCTAssertEqual([0, 30, 60, 90, 120, 3600, 14_400].map(durationLabel), ["Aussitôt", "30 s", "1 min", "90 s", "2 min", "1 h", "4 h"])
+        XCTAssertEqual(counted(1, "entrée", "entrées"), "1 entrée")
+        XCTAssertEqual(counted(0, "entrée", "entrées"), "0 entrée")
+        XCTAssertEqual(counted(3, "entrée", "entrées"), "3 entrées")
+    }
+
+    // MARK: Transfert
+
+    func testLoginsToExport() throws {
+        let keeper = try FakeDevice(self).launch()
+        try keeper.open(.create, with: .none)
+        try keeper.add("Banque", password: "S3cr3t", site: "banque.fr/connexion")
+        let gone = try keeper.add("Jetée")
+        try keeper.use(.entries) { session in
+            _ = try session.trash(ids: [gone])
+            let vault = try session.firstVault()
+            for (title, payload) in [
+                ("Code seul", Payload.login(Login(otp: "JBSWY3DPEHPK3PXP"))),
+                ("Note", .secureNote(SecureNote(content: "x"))),
+                ("Local", .login(Login(password: "y", urls: ["", "http://nas.local:8080/"]))),
+            ] {
+                _ = try session.saveItem(item: newItem(vault: vault, title: title, payload: payload))
+            }
+        }
+        let logins = try keeper.use(.none) { try $0.loginsToExport() }
+        XCTAssertEqual(logins.map(\.title), ["Banque", "Local"])
+        XCTAssertEqual(logins.map(\.password), ["S3cr3t", "y"])
+        XCTAssertEqual(logins.map { $0.site?.absoluteString }, ["https://banque.fr/connexion", "http://nas.local:8080/"])
+        XCTAssertEqual(logins[0].username, "ada")
+    }
+
+    // MARK: Sauvegarde
+
+    /// Restaurer peut affaiblir la confidentialité : il faut s'authentifier, et l'app suit ensuite.
+    @MainActor
+    func testRestoringSettingsAsksFirst() async throws {
+        let device = try FakeDevice(self)
+        let owner = FakeOwner()
+        let (store, settings) = device.store(owner)
+        await store.refresh()
+        _ = await store.proceed(with: .start)
+        try await store.add(title: "Banque", payload: .login(Login(password: "x")), isFavorite: true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("copie.keyforge")
+        var relaxed = settings.policy
+        relaxed.clipboardClear = 60
+        try await store.setPolicy(relaxed)
+        let request = BackupRequest(scope: .complete, cost: .minimum)
+        let report = try await store.change(.none) {
+            try $0.createBackup(file: file, phrase: "une longue phrase", request: request)
+        }
+        XCTAssertEqual(report.record.items, 1)
+
+        try await store.setPolicy(privacyLevels()[2].policy)
+        try await store.prepareToRestore()
+        let (backup, changes) = try await store.read { session in
+            let backup = try session.openBackup(file: file, phrase: "une longue phrase", limit: nil)
+            return (backup, try session.previewRestore(backup: backup, strategy: .replace))
+        }
+        XCTAssertTrue(changes.settings)
+        owner.accepts = false
+        do {
+            _ = try await store.restore(backup, .replace, changesSettings: changes.settings)
+            XCTFail("réglages affaiblis sans authentification")
+        } catch { XCTAssertEqual(error as? VaultStoreError, .authenticationRefused) }
+        XCTAssertEqual(settings.policy, privacyLevels()[2].policy)
+
+        owner.accepts = true
+        let restored = try await store.restore(backup, .replace, changesSettings: changes.settings)
+        XCTAssertTrue(restored.verified)
+        XCTAssertEqual(settings.policy, relaxed)
+        let items = try await store.items(ItemQuery(filter: ItemFilter(state: .active, favorites: true), sort: .title))
+        XCTAssertEqual(items.map(\.title), ["Banque"])
+    }
+}

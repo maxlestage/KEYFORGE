@@ -1,0 +1,316 @@
+import XCTest
+@testable import KeyForge
+
+/// Développeur, Récupération et générateur : ce que leurs écrans font du cœur, contre le vrai.
+final class ToolLogicTests: XCTestCase {
+    @MainActor
+    private func started() async throws -> (VaultStore, AppSettings, FakeDevice) {
+        let device = try FakeDevice(self)
+        let (store, settings) = device.store()
+        let isOpen = await store.proceed(with: .start)
+        XCTAssertTrue(isOpen)
+        return (store, settings, device)
+    }
+
+    private func file(_ name: String, _ text: String = "") throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(name)
+        if !text.isEmpty { try Data(text.utf8).write(to: file) }
+        return file
+    }
+
+    // MARK: Générateur
+
+    @MainActor
+    func testEveryModeAndProfile() throws {
+        let defaults = try FakeDevice(self).defaults
+        let settings = AppSettings(defaults: defaults)
+        let model = GeneratorModel(settings: settings)
+        XCTAssertEqual(Set(secretModes().map(\.mode)), Set(SecretMode.allCases))
+        for info in secretModes() {
+            model.apply(info.recipe)
+            XCTAssertEqual(model.mode, info.mode)
+            XCTAssertEqual(model.secret.mode, info.mode)
+            XCTAssertNil(model.problem)
+            XCTAssertTrue(model.matches(info.recipe), info.title)
+            XCTAssertFalse(info.mode.symbol.isEmpty)
+        }
+        XCTAssertEqual(model.history.count, 9)
+        for profile in secretProfiles() {
+            let before = model.secret.value
+            model.apply(profile.recipe)
+            XCTAssertTrue(model.matches(profile.recipe), profile.title)
+            XCTAssertNotEqual(model.secret.value, before)
+            XCTAssertEqual(model.history.first?.value, before)
+        }
+        // Les réglages se retrouvent au lancement suivant ; ceux que KeyForge 1 ignore ne voyagent pas.
+        model.apply(.token(TokenRecipe(encoding: .base32, bytes: 16)))
+        model.apply(.recoveryCodes(RecoveryCodesRecipe(alphabet: .digits, count: 4, groups: 3, groupLength: 4)))
+        let again = GeneratorModel(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(again.token, TokenOptions(encoding: .base32, bytes: 16))
+        XCTAssertEqual(again.recoveryCodes, RecoveryCodesOptions(alphabet: .digits, count: 4, groups: 3, groupLength: 4))
+        XCTAssertFalse(settings.unsaved.keys.contains(.generatorMode))
+        XCTAssertTrue(GeneratorMode.allCases.allSatisfy { mode in
+            secretModes().contains { $0.mode == mode.secretMode && $0.title == mode.title }
+        })
+    }
+
+    /// Un modèle refusé ne fait pas passer l'ancien secret pour le sien.
+    @MainActor
+    func testRefusedTemplate() throws {
+        let model = GeneratorModel(settings: AppSettings(defaults: try FakeDevice(self).defaults))
+        model.mode = .template
+        model.template.pattern = "AAA-999"
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.secret.value.value.count, 7)
+        let kept = model.secret
+        model.template.pattern = "abc"
+        XCTAssertNotNil(model.problem)
+        XCTAssertEqual(model.secret, kept)
+        model.template.pattern = "A{8}"
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.secret.value.value.count, 8)
+        // La légende dit vrai : chaque caractère annoncé est lu par le cœur.
+        for (symbol, _) in TemplateOptions.legend where symbol.count == 1 && symbol != "\\" {
+            XCTAssertNoThrow(try forgeSecret(recipe: TemplateOptions(pattern: symbol).recipe), symbol)
+        }
+        XCTAssertNoThrow(try forgeSecret(recipe: TemplateOptions(pattern: "\\Q-A{3}").recipe))
+        XCTAssertThrowsError(try forgeSecret(recipe: ApiKeyOptions(prefix: "clé ").recipe))
+    }
+
+    @MainActor
+    func testForgedSecretsAreStoredAsWhatTheyAre() async throws {
+        let (store, _, _) = try await started()
+        let codes = try forgeSecret(recipe: RecoveryCodesOptions().recipe)
+        XCTAssertFalse(codes.isForLogin)
+        let id = try await store.add(title: "Secours", payload: try codes.payload(name: "", service: " Banque "))
+        guard case .recovery(let stored) = try await store.item(id).payload else { return XCTFail("codes") }
+        XCTAssertEqual(stored.service, "Banque")
+        XCTAssertEqual(stored.codes.map(\.code.value), codes.value.value.split(separator: "\n").map(String.init))
+        let token = try forgeSecret(recipe: TokenOptions().recipe)
+        XCTAssertEqual(
+            try token.payload(name: " API_TOKEN ", service: ""),
+            .apiSecret(ApiSecret(name: "API_TOKEN", value: token.value))
+        )
+        let password = try forgeSecret(recipe: PasswordOptions().recipe)
+        XCTAssertTrue(password.isForLogin)
+    }
+
+    // MARK: Développeur
+
+    @MainActor
+    func testDeveloper() async throws {
+        let (store, _, _) = try await started()
+        let vault = try XCTUnwrap(store.vaults.first?.id)
+        var overview = try await store.read { try $0.developerOverview() }
+        XCTAssertEqual(overview, DeveloperOverview(projects: [], due: []))
+
+        let project = try await store.change(.shared) { try $0.createProject(name: "Boutique") }
+        let text = try Dotenv.parse(text: "API_KEY=un\nVIDE=\nfaux\nPORT=80\nPORT=81\n")
+        XCTAssertEqual(text.issues().map(\.label), [
+            "Ligne 3 : pas de signe égal", "Ligne 5 : « PORT » déjà défini ligne 4 : la dernière valeur compte",
+        ])
+        let changes = try await store.change {
+            try $0.importDotenv(project: project, environment: "test", vault: vault, file: text)
+        }
+        XCTAssertEqual(changes.summary, "2 secrets ajoutés")
+        XCTAssertEqual(changes.skipped.map(\.label), ["VIDE : valeur vide"])
+        let again = try await store.read {
+            try $0.previewDotenv(project: project, environment: "test", vault: vault, file: text)
+        }
+        XCTAssertTrue(again.isEmpty)
+        XCTAssertEqual(again.summary, "Rien à changer")
+
+        var summary = try await store.read { try $0.project(project) }
+        XCTAssertEqual(summary.contents, "3 environnements · 2 secrets")
+        XCTAssertEqual(summary.firstComparison?.left, "développement")
+        XCTAssertEqual(summary.firstComparison?.right, "test")
+
+        let secrets = try await store.read { try $0.environmentSecrets(project: project, environment: "test") }
+        let id = try XCTUnwrap(secrets.first { $0.name == "API_KEY" }?.item.id)
+        var secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertEqual(secret.secret.value, "un")
+        XCTAssertEqual(secret.rotation, .unscheduled)
+        XCTAssertEqual(secret.projectName, "Boutique")
+
+        // Loin de l'échéance, puis proche.
+        try await store.change { _ = try $0.setRotation(id: id, everyDays: 90) }
+        secret = try await store.read { try $0.developerSecret(id) }
+        guard case .upToDate = secret.rotation else { return XCTFail("à jour") }
+        XCTAssertFalse(secret.rotation.isPressing)
+        try await store.change { _ = try $0.setRotation(id: id, everyDays: 10) }
+        secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertTrue(secret.rotation.isPressing)
+        overview = try await store.read { try $0.developerOverview() }
+        XCTAssertEqual(overview.due.map(\.item), [id])
+        XCTAssertEqual(overview.place(of: overview.due[0]), "Boutique · test")
+        XCTAssertEqual(overview.due[0].rotation, secret.rotation)
+
+        for format in ForgedValueFormat.allCases {
+            let before = secret.secret.value
+            try await store.change { _ = try $0.renewSecretWith(id: id, recipe: format.recipe, expiresAt: nil) }
+            secret = try await store.read { try $0.developerSecret(id) }
+            XCTAssertNotEqual(secret.secret.value, before)
+            XCTAssertTrue(secret.secret.value.value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) })
+        }
+        let versions = try await store.revisions(of: id)
+        XCTAssertGreaterThanOrEqual(versions.count, ForgedValueFormat.allCases.count)
+
+        try await store.trash([id])
+        do {
+            _ = try await store.read { try $0.developerSecret(id) }
+            XCTFail("à la corbeille")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .notFound) }
+        try await store.change(.entries) { _ = try $0.deleteProject(id: project) }
+        do {
+            summary = try await store.read { try $0.project(project) }
+            XCTFail("effacé")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .notFound) }
+    }
+
+    func testRotationChoices() {
+        XCTAssertEqual(RotationPeriod.choices(current: nil), [nil, 30, 60, 90, 180, 365])
+        XCTAssertEqual(RotationPeriod.choices(current: 45), [nil, 30, 45, 60, 90, 180, 365])
+        XCTAssertEqual([nil, 1, 90, 365].map(RotationPeriod.label), ["Jamais", "Chaque jour", "Tous les 90 jours", "Tous les ans"])
+    }
+
+    // MARK: Récupération
+
+    @MainActor
+    func testChosenBackupAndVerification() async throws {
+        let (store, _, _) = try await started()
+        let id = try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "x")))
+        try await store.add(title: "Forum", payload: .login(Login(username: "ada", password: "y")))
+        try await store.change(.shared) { try $0.setPreference(preference: .haptics, value: "false") }
+        let inventory = try await store.read { try $0.backupInventory() }
+        XCTAssertEqual(inventory.items.map(\.title), ["Banque", "Forum"])
+        XCTAssertEqual(inventory.vaults.count, 1)
+
+        var plan = BackupPlan(extent: .chosen)
+        XCTAssertFalse(plan.hasContent)
+        XCTAssertEqual(plan.selection.summary, "Rien n'est choisi")
+        plan.selection.items = [id]
+        plan.selection.settings = true
+        XCTAssertTrue(plan.hasContent)
+        XCTAssertEqual(plan.selection.summary, "1 entrée et les réglages")
+        let copy = try file("choisie.keyforge"), phrase: SecretString = "une longue phrase pour la sauvegarde"
+        let request = plan.request(withoutDamagedFiles: false)
+        let report = try await store.change(.none) { try $0.createBackup(file: copy, phrase: phrase, request: request) }
+        XCTAssertEqual(report.record.items, 1)
+        func need() async throws -> BackupStanding.Need { try await store.read { try $0.backupStanding() }.need }
+        var state = try await need()
+        XCTAssertEqual(state, .missing, "une partie ne protège pas le reste")
+
+        let info = try inspectBackup(file: copy)
+        XCTAssertFalse(info.isCostly)
+        let found = try await store.change(.none) {
+            try $0.checkBackup(copy, phrase: phrase, format: info.format, limit: nil)
+        }
+        XCTAssertTrue(found.isKnown)
+        XCTAssertTrue(found.preview.lines.contains { $0.label == "1 entrée" })
+        XCTAssertTrue(found.preview.lines.contains { $0.label == "Les réglages" })
+
+        for extent in [BackupPlan.Extent.complete, .archive] {
+            let whole = try file("entière.keyforge"), request = BackupPlan(extent: extent).request(withoutDamagedFiles: false)
+            try await store.change(.none) { _ = try $0.createBackup(file: whole, phrase: phrase, request: request) }
+            state = try await need()
+            XCTAssertEqual(state, .unverified)
+            try await store.change(.none) { _ = try $0.checkBackup(whole, phrase: phrase, format: .keyForge, limit: nil) }
+            state = try await need()
+            XCTAssertEqual(state, .none)
+        }
+        let records = try await store.read { try $0.backups() }
+        XCTAssertEqual(records.map(\.mode.label), ["Archive", "Sauvegarde complète", "Sauvegarde choisie"])
+    }
+
+    /// Relire une sauvegarde de KeyForge 1 n'écrit rien.
+    @MainActor
+    func testOldBackupIsReadWithoutWriting() async throws {
+        let (store, _, _) = try await started()
+        let old = try file("ancienne.txt")
+        try Vectors.data("backup-v4.txt").write(to: old)
+        let secrets = try JSONDecoder().decode([String: String].self, from: Vectors.data("secrets.json"))
+        let phrase = SecretString(try XCTUnwrap(secrets["phrase"]))
+        let format = try inspectBackup(file: old).format
+        XCTAssertEqual(format, .keyForge1)
+        let before = try await store.read { try $0.generation() }
+        let found = try await store.read { try $0.checkBackup(old, phrase: phrase, format: format, limit: nil) }
+        XCTAssertGreaterThan(found.preview.items, 0)
+        XCTAssertFalse(found.isKnown)
+        let after = try await store.read { try $0.generation() }
+        XCTAssertEqual(before, after)
+    }
+
+    @MainActor
+    func testDamagedFiles() async throws {
+        let (store, _, device) = try await started()
+        let vault = try XCTUnwrap(store.vaults.first?.id)
+        let source = try file("contrat.txt", "contenu")
+        let id = try await store.change {
+            try $0.addDocument(file: source, document: NewDocument(vault: vault, mime: "text/plain", title: "Contrat"))
+        }
+        var damaged = try await store.read { try $0.damagedEntries() }
+        XCTAssertEqual(damaged, [])
+        let blobs = device.folder.url.appendingPathComponent("blobs")
+        for name in try FileManager.default.contentsOfDirectory(atPath: blobs.path) {
+            try FileManager.default.removeItem(at: blobs.appendingPathComponent(name))
+        }
+        damaged = try await store.read { try $0.damagedEntries() }
+        XCTAssertEqual(damaged.map(\.isMissing), [true])
+        XCTAssertEqual(damaged.first?.items.map(\.id), [id])
+        // La sauvegarde le refuse, puis le nomme si l'on s'en passe.
+        let copy = try file("sans.keyforge")
+        let refused = BackupPlan().request(withoutDamagedFiles: false), accepted = BackupPlan().request(withoutDamagedFiles: true)
+        do {
+            _ = try await store.change(.none) { try $0.createBackup(file: copy, phrase: "une longue phrase sûre", request: refused) }
+            XCTFail("endommagé")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .damaged) }
+        let report = try await store.change(.none) { try $0.createBackup(file: copy, phrase: "une longue phrase sûre", request: accepted) }
+        XCTAssertEqual(report.omitted.count, 1)
+    }
+
+    @MainActor
+    func testImportAndPlainExport() async throws {
+        let (store, _, _) = try await started()
+        let vault = try XCTUnwrap(store.vaults.first?.id)
+        let unknown = try file("x.csv", "alpha;beta;gamma\nForum;ada;s3cret\nForum;ada;s3cret\n")
+        do {
+            _ = try await store.read { try $0.readImport(file: unknown, options: ImportOptions()) }
+            XCTFail("colonnes inconnues")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .unsupported) }
+        var columns = try readCsvColumns(file: unknown)
+        XCTAssertEqual(columns.name(1, hasHeader: true), "beta")
+        XCTAssertEqual(columns.name(1, hasHeader: false), "Colonne 2")
+        columns.suggested.hasHeader = true
+        for field in CsvField.allCases { columns.suggested[keyPath: field.column] = nil }
+        XCTAssertFalse(columns.suggested.isUsable)
+        columns.suggested.assign(0, to: .title)
+        columns.suggested.assign(1, to: .password)
+        columns.suggested.assign(1, to: .username)
+        XCTAssertNil(columns.suggested.password, "une colonne ne sert qu'une fois")
+        columns.suggested.assign(2, to: .password)
+        XCTAssertTrue(columns.suggested.isUsable)
+        let map = columns.suggested
+        let pending = try await store.read { try $0.readImport(file: unknown, options: ImportOptions(columns: map)) }
+        let preview = try await store.read { try $0.previewImport(pending: pending, vault: vault) }
+        XCTAssertEqual(preview.count(keepingDuplicates: false), 1)
+        XCTAssertEqual(preview.count(keepingDuplicates: true), 2)
+        let outcome = try await store.change { try $0.importItems(pending: pending, vault: vault) }
+        XCTAssertEqual(outcome.summary, "1 entrée importée, 1 doublon écarté")
+
+        for format in [PlaintextFormat.csv, .json] {
+            let export = try await store.change(.none) {
+                try $0.exportPlaintext(format: format, filter: ItemFilter(state: .active))
+            }
+            XCTAssertEqual(export.count, 1)
+            XCTAssertEqual(export.remarks, [])
+            XCTAssertTrue(try String(contentsOf: export.path, encoding: .utf8).contains("s3cret"))
+            try await store.read { try $0.clearExports() }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: export.path.path))
+        }
+        let empty = PlaintextExport(path: unknown, count: 3, flattened: [UUID()], formulaLike: [UUID(), UUID()], documents: [UUID()])
+        XCTAssertEqual(empty.remarks.count, 3)
+    }
+}

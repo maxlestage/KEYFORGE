@@ -1,31 +1,45 @@
 # KeyForge pour iOS
 
 **Forgez des clés incassables.** KeyForge génère des mots de passe, des phrases de passe et des
-codes PIN, les range dans un coffre chiffré par le trousseau de l'iPhone, les partage **chiffrés en
+codes PIN, les range dans un coffre chiffré sur l'appareil, les partage **chiffrés en
 post-quantique** (protocole Brocolis 🥦 v4 : X25519 + ML-KEM-768) et vérifie la robustesse de vos
 mots de passe, sans jamais rien envoyer sur le réseau par elle-même.
 
-Application SwiftUI pour iPhone et iPad, iOS 17 ou plus récent, sans aucune dépendance externe.
+Application SwiftUI pour iPhone et iPad, iOS 17 ou plus récent. Tout le métier (coffre, générateur,
+codes, sauvegarde, partage, synchronisation) est dans le cœur Rust de `crates/`, relié par
+`KeyForgeCore.xcframework` et l'API Swift produite (`Core/Generated/keyforge_ffi.swift`).
+`specifications/architecture/CONTRAT.md` fait foi.
 
 ## Fonctionnalités
 
-| Onglet | Ce qu'il fait |
+Le plan des écrans est `specifications/interface/ECRANS.md`. Sur iPhone, cinq onglets ; sur iPad, une barre
+latérale où les outils sont dépliés. Changer d'écran garde celui qu'on quitte : recherche, saisie, page ouverte.
+
+| Où | Ce qu'on y fait |
 |---|---|
-| **Démarrage** | L'écran de lancement d'iOS montre le logo sur le fond d'encre (`UILaunchScreen` : `LaunchBackground`, `LaunchLogo`) ; `BootView` le reprend au même endroit, l'allume et annonce ce que l'app vient d'amorcer, vérifié pour de bon : hasard de Brocolis, liste de mots, coffre scellé, clé dans la Secure Enclave. Environ une seconde, abrégé d'un toucher, réduit à un fondu avec « Réduire les animations ». |
-| **Générer** | Quatre modes. *Mot de passe* : 4 à 128 caractères (20 par défaut), majuscules, minuscules, chiffres, symboles `!@#$%^&*()-_=+[]{};:,.?/`, exclusion des caractères ambigus (`0 O o 1 l I \|`), au moins un caractère de chaque famille choisie. *Phrase de passe* : 3 à 20 mots (5 par défaut) tirés d'une liste de 1 024 mots français (10 bits par mot), séparateur `-` `.` `_` espace `/`, majuscules, chiffre en option. *Code PIN* : 4 à 12 chiffres (6 par défaut). *Charabia* : 8 à 128 caractères (24 par défaut) tirés de 205 caractères, les 94 ASCII imprimables plus 111 lettres accentuées, grecques et symboles typographiques (un seul point de code NFC chacun, sans espace, caractère invisible ni sosie d'une lettre latine), soit 7,7 bits par caractère ; Unicode désactivable pour s'en tenir à l'ASCII. Tout le hasard vient de `BrocolisHasard`, le module `hasard` de brocolis-proto porté en Swift (le CSPRNG du système en production, le générateur déterministe des vecteurs dans les tests). Entropie en bits, niveau de robustesse, temps de craquage estimé, copie, enregistrement dans le coffre, historique de la session. |
-| **Coffre** | Rangé **chiffré par Brocolis 🥦** : jamais de JSON en clair sur l'appareil (voir plus bas). Titre, identifiant, site web, mot de passe, notes, favori. Recherche, favoris, balayage pour supprimer ou mettre en favori, fiche détaillée (afficher/masquer, copier), formulaire avec générateur intégré. Déverrouillé par Face ID, Touch ID ou le code de l'appareil, verrouillé dès que l'app passe en arrière-plan. |
-| **Analyse** | Estimation locale de l'entropie d'un mot de passe saisi : familles de caractères, longueur, pénalités pour les répétitions, les suites (`abc`, `123`), les rangées du clavier (`azerty`, `qwerty`) et ~55 mots de passe parmi les plus courants. Niveau, temps de craquage moyen à 10¹¹ essais par seconde, critères cochés et conseils. |
-| **Réglages** | Verrouillage biométrique, effacement automatique du presse-papiers (jamais, 30 s, 1 min, 2 min), mode par défaut du générateur, retours haptiques, **chiffrement post-quantique** (mon identité, envoyer, recevoir), **sauvegarde chiffrée** du coffre (export et import au format Brocolis 🥦 v4), effacement du coffre (confirmé par Face ID), à propos. |
-| **Envoyer chiffré** | Depuis le générateur (bouton *Envoyer*), la fiche d'une entrée du coffre ou les réglages : collez le paquet de clés du destinataire, KeyForge produit un message `[[BROCOLIS:v4:…]]` que seul son appareil ouvrira, à envoyer par n'importe quel canal. |
+| **Démarrage** | L'écran de lancement d'iOS montre le logo sur le fond d'encre (`UILaunchScreen` : `LaunchBackground`, `LaunchLogo`) ; `BootView` le reprend au même endroit, l'allume et annonce ce que l'app vient de vérifier : hasard, liste de mots, coffre, emplacement des clés. Environ une seconde, abrégé d'un toucher, réduit à un fondu avec « Réduire les animations ». |
+| **Accueil** | Score de sécurité et première chose à corriger, état de la sauvegarde, échéances, iCloud, activité récente. Un constat, une échéance ou une ligne du journal ouvre l'élément qu'il cite. Coffre fermé, rien de son contenu n'est dit, pas même un nombre. |
+| **Coffre** | Identifiants, cartes, notes, codes, codes de secours, secrets d'API, clés SSH, certificats, passkeys et documents, dans un ou plusieurs coffres. Recherche, filtres, favoris, archives, corbeille de trente jours, actions en lot, liste des codes en direct, éditeur pour chaque type, historique et comparaison des versions. Un secret reste masqué, se masque de nouveau après le délai choisi, et ne se montre ni ne se copie sans ce que la politique de confidentialité exige. |
+| **Générer** | Neuf modes (mot de passe, phrase, PIN, Charabia, clé d'API, jeton, codes de secours, UUID, modèle), six profils, historique de séance, et l'**analyse** d'un mot de passe tapé. Tirage, entropie et analyse : `keyforge-generator`. Copie, enregistrement même coffre fermé, envoi chiffré. |
+| **Outils → Identités** | Clés SSH, de signature et Brocolis, certificats : créer, importer, signer, vérifier, renouveler, révoquer ; passkeys en lecture. |
+| **Outils → Partage** | Contacts et comparaison d'empreintes, envoyer un texte, une entrée ou un fichier chiffrés pour un seul destinataire (`[[BROCOLIS:v4:…]]`), recevoir, conversations. Un message ne s'ouvre qu'une fois : il entre aussitôt dans le coffre. |
+| **Outils → Développeur** | Projets, environnements, comparaison, import et export `.env`, secrets à renouveler. |
+| **Outils → Récupération** | Sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu, fichiers joints abîmés, import d'autres gestionnaires, export en clair. |
+| **Outils → Journal** | Ce qui s'est passé dans le coffre, filtré et effaçable. |
+| **Réglages** | **Confidentialité** (trois niveaux, délais, masquage, authentification par action, verrouillage biométrique), **Protections** (où sont les clés, algorithmes, vérification, renouvellement), **iCloud**, **remplissage automatique**, apparence, effacement du coffre, à propos et licences. |
 | **Remplissage automatique** | L'extension *KeyForgeAutoFill* fait de KeyForge un fournisseur d'identifiants d'iOS. Dans Safari et les apps, la barre au-dessus du clavier propose les identifiants du coffre pour le site ; toucher l'un d'eux demande Face ID / Touch ID / le code, puis remplit identifiant et mot de passe. Sinon, une liste (le site en tête, recherche dans tout le coffre). Sur iOS 18 et plus récent, *Remplir → Mots de passe* dans n'importe quel champ insère un secret forgé par le même moteur que l'app. À activer dans *Réglages → Général → Remplissage automatique et mots de passe* (raccourci dans les réglages de KeyForge). |
-| **Vers Mots de passe** | Sur iOS 26 et plus récent, *Réglages → iPhone et Mots de passe → Transférer vers l'app Mots de passe* copie les identifiants du coffre (identifiant, mot de passe, site) dans l'app Mots de passe d'Apple ou un autre gestionnaire, par l'échange d'identifiants d'iOS (format CXF de la FIDO Alliance), après Face ID. Ils sont alors synchronisés par le trousseau iCloud et restent disponibles sans KeyForge. Les notes ne sont pas transférées. |
+| **Vers Mots de passe** | Sur iOS 26 et plus récent, *Réglages → Remplissage automatique → Transférer vers l'app Mots de passe* copie les identifiants qui ont un mot de passe (titre, identifiant, mot de passe, site) dans l'app Mots de passe d'Apple ou un autre gestionnaire, par l'échange d'identifiants d'iOS (format CXF de la FIDO Alliance), après Face ID. |
 | **Codes de validation** | Chaque entrée peut porter un **code de validation (2FA)** : KeyForge calcule le code TOTP (RFC 6238 : SHA-1, SHA-256 ou SHA-512, 6 à 8 chiffres, période de 5 à 300 s) sur l'appareil. Ajout par le scanner de QR code, une clé secrète collée ou un lien `otpauth://` ; la fiche affiche le code du moment et son compte à rebours. KeyForge déclare le schéma `otpauth` : il peut être choisi dans *Réglages → Général → Remplissage automatique et mots de passe → Configurer les codes dans*, et les liens et QR codes de configuration s'y ouvrent alors. Sur iOS 18 et plus récent, l'extension propose le code au-dessus du clavier dans les champs de code de validation, après Face ID ; iOS ne reçoit que le site et un libellé, jamais le secret. |
-| **Enregistrer** | Sur iOS 26.2 et plus récent, après une inscription ou un changement de mot de passe dans Safari ou une app, iOS propose d'enregistrer l'identifiant **dans KeyForge** (capacité `SupportsSavePasswordCredentials`, `ASSavePasswordRequest`). `VaultSave` décide : même site et même identifiant, le mot de passe est mis à jour ; sinon une nouvelle entrée ; déjà à jour, rien. Avec la clé du coffre dans la Secure Enclave, l'extension affiche une confirmation après Face ID ; avec le verrouillage biométrique coupé, un nouvel identifiant est enregistré sans rien afficher, et un remplacement demande toujours l'accord du propriétaire. |
-| **Synchronisation** | *Réglages → Synchroniser avec iCloud*, comme l'app Mots de passe d'Apple : le coffre (identifiants, codes de validation, notes, favoris) et les réglages partagés passent par le **trousseau iCloud**, chiffré de bout en bout par Apple, sur tous les appareils du compte. Le coffre y reste scellé par Brocolis. Activée sur un appareil, la synchronisation l'est sur tous ; coupée sur un, chacun garde son coffre. |
-| **Recevoir** | Collez un message `[[BROCOLIS:v4:…]]` chiffré pour vous : le secret s'affiche avec l'empreinte de l'expéditeur, à copier ou à ranger dans le coffre. |
+| **Enregistrer** | Sur iOS 26.2 et plus récent, après une inscription ou un changement de mot de passe dans Safari ou une app, iOS propose d'enregistrer l'identifiant **dans KeyForge** (capacité `SupportsSavePasswordCredentials`, `ASSavePasswordRequest`). Le cœur décide (`AutofillReader.savePlan`) : même site et même identifiant, le mot de passe est mis à jour ; sinon une nouvelle entrée ; déjà à jour, rien. Avec la clé du coffre dans la Secure Enclave, l'extension affiche une confirmation après Face ID ; avec le verrouillage biométrique coupé, un nouvel identifiant est enregistré sans rien afficher, et un remplacement n'a lieu sans écran que si vous l'avez vous-même demandé à iOS. Rien ne s'enregistre avant la première ouverture de l'app. |
+| **Synchronisation** | *Réglages → iCloud* : coffres, entrées, corbeille, projets et réglages partagés passent par le **trousseau iCloud**, chiffré de bout en bout par Apple, chaque élément scellé par KeyForge. Activée sur un appareil, elle l'est sur tous ; coupée, chacun garde son coffre. Identités, fichiers joints, historique et journal ne partent pas. |
 
 Niveaux de robustesse selon l'entropie : moins de 28 bits *Très faible*, moins de 36 *Faible*,
 moins de 60 *Correcte*, moins de 128 *Forte*, 128 et plus *Excellente*.
+
+Avant tout coffre, l'app propose de commencer, de restaurer une sauvegarde ou de reprendre depuis
+iCloud. Un coffre de KeyForge 1 est repris sous une seule authentification, avec un compte rendu. Un
+coffre qui ne s'ouvre pas a son écran, dit pourquoi, et n'est jamais remplacé en silence
+(`Views/VaultGate.swift`, règles dans `Session/Startup.swift`).
 
 Une présentation animée en trois écrans (Forgez, Protégez, Vérifiez) accueille le premier lancement.
 L'interface est animée en 2D uniquement (ressorts, effets de symboles SF, `phaseAnimator`,
@@ -46,8 +60,12 @@ pour **KeyForgeAutoFill** : *AutoFill Credential Provider* et *Keychain Sharing*
 ## Lancer l'application
 
 ```sh
+scripts/build-ios.sh
 open ios/KeyForge.xcodeproj
 ```
+
+Le cœur Rust d'abord, et après chaque changement de `crates/` (il faut `rustup`) : sans
+`ios/Frameworks/KeyForgeCore.xcframework`, qui n'est pas dans le dépôt, Xcode ne compile rien.
 
 Choisissez le schéma **KeyForge** et un simulateur, puis ⌘R. Pour un appareil réel, sélectionnez
 votre équipe dans *Signing & Capabilities* (aucune équipe n'est enregistrée dans le projet).
@@ -55,6 +73,7 @@ votre équipe dans *Signing & Capabilities* (aucune équipe n'est enregistrée d
 En ligne de commande :
 
 ```sh
+scripts/build-ios.sh simulator
 cd ios
 xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
@@ -67,214 +86,101 @@ ios/
 ├── KeyForge.xcodeproj           projet Xcode 16 (dossiers synchronisés) et schéma partagé
 ├── KeyForge/
 │   ├── KeyForgeApp.swift        point d'entrée, injection des modèles
-│   ├── Core/                    logique pure (Foundation seulement), testée aussi sous Linux
-│   │   ├── Generator.swift          modes, options, génération (SystemRandomNumberGenerator)
-│   │   ├── Entropy.swift            entropie et niveaux de robustesse
-│   │   ├── PasswordAnalyzer.swift   analyse d'un mot de passe saisi
-│   │   ├── CrackTime.swift          temps de craquage en français
-│   │   ├── WordList.swift           liste de mots des phrases de passe
-│   │   ├── VaultItem.swift          une entrée du coffre (Codable)
-│   │   ├── Blake2b.swift            BLAKE2b (RFC 7693)
-│   │   ├── Argon2.swift             Argon2id (RFC 9106, v0x13), en Swift pur
-│   │   ├── Brocolis.swift           clés protégées Brocolis 🥦 et sauvegarde chiffrée du coffre
-│   │   ├── BrocolisV4.swift         protocole Brocolis v4 : appareil, paquet de clés, messages
-│   │   ├── MLKEM.swift              ML-KEM-768 (FIPS 203), en Swift pur
-│   │   ├── Keccak.swift             SHA3-256/512, SHAKE128/256 (FIPS 202)
-│   │   └── SHA256.swift             SHA-256, HMAC, HKDF (dérivations du protocole)
-│   ├── Services/                trousseau (Security), Face ID (LocalAuthentication),
-│   │                            presse-papiers, retours haptiques ; AES-GCM, X25519, Ed25519
-│   │                            (CryptoKit) et PBKDF2 (CommonCrypto) pour Brocolis
-│   ├── Stores/                  AppSettings, VaultStore, GeneratorModel, IdentityStore (@Observable)
+│   ├── Core/                    l'API du cœur : produite (Generated/), et ses types secrets (CoreTypes)
+│   ├── Services/                trousseau, clés et Secure Enclave, Face ID, trousseau iCloud, dossier du
+│   │                            coffre, échange avec l'extension, presse-papiers, retours haptiques
+│   ├── AutoFill/                ce que fait l'extension : instantané, dépôts, passkeys
+│   ├── Session/                 VaultStore (@Observable, pour les vues), VaultKeeper (cœur, clés, iCloud),
+│   │                            Startup (règles du démarrage), reprise de KeyForge 1
+│   ├── Stores/                  AppSettings, GeneratorModel, AppNavigation (@Observable), et ce que les écrans
+│   │                            décident sans dessiner : saisie d'une entrée, lignes d'une fiche, libellés
 │   ├── Theme/                   palette « forge », dégradés, cartes, apparitions
-│   ├── Views/                   écrans (onboarding, générateur, coffre, analyse, réglages,
-│   │                            sauvegarde, identité post-quantique, envoyer, recevoir)
-│   │   └── Components/          logo, boutons, barre de robustesse, texte animé, fond, toasts
-│   ├── Resources/wordlist-fr.txt    les 1 024 mots (copie de shared/wordlist-fr.txt)
+│   ├── Views/                   écrans ; VaultGate ouvre le coffre, le crée ou explique la panne pour tous
+│   │   │                        ceux qui en ont besoin, SceneGuard masque la fenêtre entière
+│   │   ├── Shell/               onglets de l'iPhone, barre latérale de l'iPad, page Outils
+│   │   ├── Home/                accueil, et la pile dont les pages s'ouvrent entre elles (ControlStack)
+│   │   ├── Vault/               liste, fiche, éditeurs, codes, documents, historique, gestion des coffres
+│   │   ├── Generator/           modes, profils et réglages du générateur
+│   │   ├── Identities/          clés SSH, de signature, Brocolis, certificats, passkeys ; signer et vérifier
+│   │   ├── Sharing/             contacts, empreintes, envoyer, recevoir, conversations
+│   │   ├── Developer/           projets, environnements, secrets, comparaison, fichiers .env, renouvellement
+│   │   ├── Recovery/            sauvegarder, vérifier, restaurer, importer, exporter en clair
+│   │   ├── Guard/               sécurité, liste locale de fuites, journal
+│   │   ├── Privacy/             confidentialité, protections et entretien du coffre
+│   │   ├── Settings/            réglages, iCloud, remplissage automatique, licences
+│   │   └── Components/          logo, boutons, cartes, lignes, champs secrets, fond, toasts
+│   ├── Resources/               licences.json, écrit par scripts/generer-licences.sh
 │   ├── Assets.xcassets          icône 1024 × 1024 et couleur d'accent
 │   └── PrivacyInfo.xcprivacy    manifeste de confidentialité
 ├── KeyForgeAutoFill/            extension de remplissage automatique (ASCredentialProviderViewController) :
-│                                liste, Face ID, insertion d'un secret forgé ; elle reprend de KeyForge/
-│                                Core (générateur, coffre, correspondance des sites), le trousseau,
-│                                Face ID et le thème
+│                                mots de passe, codes, passkeys, enregistrement, secret forgé. Le contrôleur
+│                                et les vues ; sa logique est dans KeyForge/AutoFill, testée avec l'app
 ├── KeyForge.entitlements        remplissage automatique, trousseau partagé (app)
 ├── KeyForgeAutoFill.entitlements remplissage automatique, trousseau partagé (extension)
 ├── KeyForgeAutoFill-Info.plist  point d'extension et capacités du fournisseur d'identifiants
-├── KeyForgeTests/               tests XCTest de la logique
+├── KeyForgeTests/               tests XCTest, et les captures des écrans (ScreenshotTests)
 └── Design/icon.svg              source de l'icône
 ```
 
 ## Modèle de sécurité
 
-- **Aléa cryptographique** : `SystemRandomNumberGenerator` (le CSPRNG du système) et
-  `Int.random(in:using:)`, qui tire sans biais de modulo.
-- **Coffre** : toutes les entrées forment un JSON stocké dans *un* élément du trousseau
-  (`kSecClassGenericPassword`, service `com.maxlestage.KeyForge.vault`), avec
-  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` : lisible seulement quand l'iPhone est déverrouillé,
-  ni synchronisé ni restauré sur un autre appareil. Si la synchronisation est activée (coupée par
-  défaut), une copie scellée passe aussi par le trousseau iCloud (voir plus bas). Les entrées ne sont en mémoire
-  que pendant que le coffre est ouvert.
-- **Coffre partagé avec l'extension** : l'élément du coffre vit dans le groupe de trousseau
-  `com.maxlestage.KeyForge.shared`, lisible par l'app et par l'extension de remplissage
-  automatique seulement, toujours `ThisDeviceOnly`. Un coffre d'une version précédente y est
-  déplacé au lancement (nouvelle copie vérifiée avant de supprimer l'ancienne). L'identité
-  post-quantique reste dans le groupe propre à l'app : l'extension ne peut pas la lire.
+- **Coffre** : une base chiffrée enregistrement par enregistrement (`keyforge.redb`, XChaCha20-Poly1305),
+  dans `Application Support/KeyForge`, exclue des sauvegardes d'iOS, protection `complete`.
+- **Clés** : trois clés de 256 bits dans le trousseau, `WhenUnlockedThisDeviceOnly`, jamais
+  synchronisées. Avec le verrouillage biométrique (actif par défaut), elles sont enveloppées pour une
+  clé P-256 née dans la **Secure Enclave** et utilisable seulement après Face ID, Touch ID ou le code.
+  Sans code sur l'appareil, elles restent dans le trousseau. Supprimer l'app supprime le coffre :
+  gardez une sauvegarde.
+- **Mémoire** : les listes n'ont pas de secret ; une entrée entière n'est lue que pour être montrée. Le
+  cœur se ferme en arrière-plan et efface la mémoire qu'il libère.
 - **Remplissage automatique** : iOS ne connaît que le site et le nom d'utilisateur de chaque
   entrée (pour la barre QuickType) ; le mot de passe ne sort du coffre qu'après Face ID /
   Touch ID / le code, à chaque remplissage, même si le verrouillage biométrique de l'app est
   désactivé.
+- **L'extension ne voit pas le coffre** : elle lit un instantané scellé (titres, sites, noms, mots de
+  passe, codes, passkeys) et n'écrit que des dépôts, que l'app verse dans le coffre à l'ouverture
+  suivante. Un secret ne va qu'à son site ; le donner ailleurs demande une confirmation.
+- **Passkeys** (iOS 17) : créées et gardées dans KeyForge. Le site ne reçoit une passkey qu'une fois
+  son dépôt rangé dans le trousseau et relu.
 - **Transfert vers Mots de passe** : seulement à votre demande, après Face ID, par la feuille
   système d'iOS ; ensuite, les identifiants transférés suivent les règles du trousseau iCloud.
-- **Verrouillage** : Face ID / Touch ID / code de l'appareil (`.deviceOwnerAuthentication`) à
-  chaque ouverture si l'option est active (par défaut), verrouillage automatique en arrière-plan.
-- **Presse-papiers** : copies `localOnly` (pas de presse-papiers universel) avec date d'expiration.
-- **Confidentialité** : aucun code réseau, aucun compte, aucun traceur ; un écran flouté masque
-  l'app dans le sélecteur d'applications ; l'historique de session est effacé en arrière-plan.
+- **Verrouillage** : Face ID, Touch ID ou le code de l'appareil à chaque ouverture ; par inactivité, en
+  arrière-plan et au bout de quatre heures, selon la politique de confidentialité gardée dans le coffre.
+- **Presse-papiers** : copies `localOnly`, avec une date d'expiration.
+- **Écran** : une fenêtre opaque couvre tout, feuilles comprises, dans le sélecteur d'apps et pendant une
+  capture ou une recopie d'écran.
+- **Confidentialité** : aucun code réseau, aucun compte, aucun traceur.
 
-## Coffre chiffré par Brocolis 🥦
+## Synchronisation, sauvegarde, partage
 
-Sur l'iPhone, le coffre n'est jamais rangé en clair. Ses entrées (JSON) forment le premier
-message d'une session **v4 à clé partagée** de Brocolis (`VaultSeal`, même format que la
-sauvegarde chiffrée : `[[BROCOLIS:v4:…]]`, en-tête chiffré, AES-256-GCM, remplissage par blocs
-de 160 octets, clé ML-KEM-768 de cliquet), scellé à nouveau avec une clé éphémère neuve à chaque
-écriture. La clé du coffre (256 bits, tirée de `BrocolisHasard`) et le coffre scellé sont deux
-éléments distincts du trousseau, dans le groupe partagé avec l'extension de remplissage
-automatique, ni synchronisés ni restaurés ailleurs (`WhenUnlockedThisDeviceOnly`) ; la
-synchronisation, en option, en ajoute deux autres, décrits ci-dessous. `BrocolisVault` les lit et les écrit pour l'app et pour l'extension, qui déchiffre après Face ID.
-
-### Synchronisation par le trousseau iCloud
-
-`BrocolisVault` ajoute deux éléments **synchronisables** du trousseau (`kSecAttrSynchronizable`,
-groupe partagé avec l'extension) : la clé commune du coffre et le coffre scellé sous cette clé.
-Le trousseau iCloud les transporte, chiffrés de bout en bout par Apple ; aucun serveur de
-KeyForge n'existe.
-
-- **Activer** (après Face ID) : la clé de ce coffre devient la clé commune, le coffre est copié
-  dans iCloud. La synchronisation est active pour tout le compte dès que la clé commune existe.
-- **Rejoindre** : un autre appareil la trouve à l'ouverture du coffre, verse ses propres entrées
-  dans le coffre iCloud, rescelle le sien sous la clé commune, le relit, puis seulement remplace
-  sa clé. Un ralliement interrompu reste lisible (la clé commune est essayée).
-- **Fusion** (`VaultMerge`) à chaque ouverture et à chaque écriture, app et extension comprises :
-  entrée par entrée, la plus récemment modifiée l'emporte ; les suppressions sont retenues
-  (`VaultContents.deleted`, un an) pour qu'une entrée supprimée ne revienne pas depuis un appareil
-  resté hors ligne ; l'ordre est stable, donc deux appareils à jour ne se renvoient rien.
-- **Couper** : le coffre et la clé d'iCloud sont effacés ; chaque appareil garde son coffre et la
-  clé commune, sur l'appareil, et la Secure Enclave peut reprendre la clé.
-- La clé commune ne peut pas être gardée par la Secure Enclave, qui ne laisse rien sortir de
-  l'appareil : avec la synchronisation, la protection est celle du trousseau iCloud.
-- Réglages partagés (`AppSettings`, un élément synchronisable) : presse-papiers, retours
-  haptiques, mode par défaut et options du générateur ; le plus récent l'emporte. Le
-  verrouillage biométrique et l'identité Brocolis restent propres à chaque appareil.
-
-### La clé du coffre dans la Secure Enclave
-
-Lire le trousseau ne suffit pas à ouvrir le coffre. Avec le verrouillage biométrique (actif par
-défaut), la clé du coffre n'est pas rangée telle quelle : elle est enveloppée pour une clé
-P-256 née dans la **Secure Enclave**, qui n'en sort jamais et que la puce n'utilise qu'après
-Face ID, Touch ID ou le code (`userPresence`). `VaultEnclave` crée cette clé ; `VaultKeyWrap`
-fait l'enveloppe (ECIES : clé éphémère P-256, ECDH, HKDF-SHA256, AES-256-GCM, 125 octets).
-L'app et l'extension passent à l'enclave le contexte qui vient d'authentifier le propriétaire :
-une seule demande Face ID, et aucune autre ne peut surgir ensuite (`interactionNotAllowed`).
-
-- **Migration vérifiée** : à la première ouverture authentifiée, la clé est enveloppée, relue
-  depuis le trousseau et rendue par l'enclave ; la clé telle quelle n'est effacée que si
-  l'enclave a rendu exactement la même. Un échec ne casse rien : la clé reste dans le
-  trousseau et la raison s'affiche dans *Réglages → Coffre*. Une interruption laisse les deux
-  formes, et la clé telle quelle l'emporte.
-- **Coffre ouvert** : la clé reste en mémoire le temps de la session, oubliée au verrouillage.
-  **Coffre fermé** : ajouter une clé depuis le générateur ou importer une sauvegarde demande
-  Face ID, puisque sceller à nouveau le coffre exige sa clé.
-- **Verrouillage biométrique coupé** : après authentification, la clé retourne dans le
-  trousseau (sans code sur l'iPhone ou sans Secure Enclave, elle y reste aussi).
-- La clé dépend du code de l'iPhone : la **sauvegarde chiffrée** reste le filet de sécurité.
-
-Un coffre d'une version précédente (JSON en clair) est scellé au premier lancement. Un coffre
-scellé dont la clé manque n'est jamais écrasé : il reste fermé et l'erreur s'affiche. Effacer
-le coffre supprime aussi sa clé. Tests : `BrocolisVaultTests` (vecteurs du générateur
-déterministe de brocolis-proto, charabia, sceau, mauvaise clé, ancien format) et
-`VaultEnclaveTests` (enveloppe, coffre dans le trousseau, coffre dans la Secure Enclave et
-migration interrompue quand le banc d'essai fournit une enclave) et `VaultSyncTests` (fusion,
-suppressions, format, deux appareils sur un même trousseau iCloud, réglages).
-
-## Chiffrement post-quantique (Brocolis 🥦 v4)
-
-KeyForge chiffre avec le **protocole v4 de [Brocolis 🥦](https://github.com/maxlestage/brocolis)**
-(crate `brocolis-proto`), porté en Swift octet pour octet : le site de KeyForge (qui utilise la
-crate Rust compilée en WebAssembly) et les apps Brocolis lisent les mêmes paquets et les mêmes
-messages.
-
-- **Identité** : un appareil Brocolis (identité X25519 + Ed25519, clé pré-signée X25519, clé
-  ML-KEM-768 signée), créé une fois et gardé dans le trousseau (service
-  `com.maxlestage.KeyForge.identity`, `ThisDeviceOnly`). Son **paquet de clés** (1 418 octets,
-  partagé en base64 ou en QR code) ne contient que des clés publiques, signées ; on compare son
-  empreinte (`SHA-256(IK X25519 ‖ IK Ed25519)[0..8]`) de vive voix.
-- **Envoyer** (`BrocolisV4.encrypt`) : le premier message d'une session v4 (type `0x01`) :
-  `SK = HKDF(FF³² ‖ DH1 ‖ DH2 ‖ DH3 ‖ SS)` mêle trois X25519 et le secret d'une encapsulation
-  **ML-KEM-768** vers la clé du destinataire ; l'identité de l'expéditeur voyage dans un préambule
-  chiffré, l'en-tête de cliquet est chiffré, le texte est rembourré à 160 octets et chiffré en
-  AES-256-GCM. Le message est **hybride** : il reste confidentiel tant que X25519 *ou* ML-KEM-768
-  tient, y compris face à un ordinateur quantique capable de casser X25519.
-- **Recevoir** (`BrocolisV4.accept`) : ouvre un `0x01` chiffré pour mon appareil, refuse un
-  message déjà ouvert (clés éphémères retenues 30 jours) et donne la clé d'échange de l'expéditeur.
-- **Limites, honnêtement** : ce sont des messages « en un coup » — KeyForge n'entretient pas de
-  conversation (pas de cliquet continu ni de réponses). Le paquet n'est pas renouvelé
-  automatiquement : *Nouvelle identité* en crée un autre (les anciens messages ne s'ouvrent plus).
-  Les signatures Ed25519 de CryptoKit peuvent varier d'un calcul à l'autre : le paquet publié est
-  donc mémorisé tel quel. Un appareil compromis ou une empreinte non vérifiée restent hors de
-  portée de toute cryptographie.
-- **ML-KEM-768** (FIPS 203 : génération depuis la graine `d ‖ z`, encapsulation avec `m` donné,
-  décapsulation à rejet implicite, contrôle de module de la clé) et **Keccak** sont écrits en Swift
-  pur ; X25519, Ed25519 et AES-GCM viennent de CryptoKit, SHA-256/HMAC/HKDF sont en Swift pur.
-
-## Sauvegarde chiffrée (format Brocolis 🥦)
-
-Le coffre ne quitte jamais l'iPhone… sauf si vous décidez d'en garder une copie. *Réglages →
-Sauvegarde chiffrée* l'exporte dans un fichier texte (`keyforge-sauvegarde.brocolis.txt`), chiffré
-**sur l'appareil** avec les formats de [Brocolis 🥦](https://github.com/maxlestage/brocolis)
-(crate `brocolis-proto`), repris octet pour octet :
-
-```text
-[[BROCOLIS-CLE:v2:<base64>]]   la clé K (32 octets aléatoires), protégée par votre phrase
-[[BROCOLIS:v4:<base64>]]       le coffre en JSON : premier message d'une session v4 à clé partagée K
-```
-
-Une clé de 256 bits et AES-256 restent hors de portée d'un ordinateur quantique (l'algorithme de
-Grover ne fait que diviser l'exposant par deux) ; le message v4 ajoute l'en-tête chiffré, le
-remplissage et la clé ML-KEM-768 de cliquet du protocole. Les sauvegardes de l'ancien format
-(`[[BROCOLIS:v1:…]]`) s'importent toujours.
-
-- **Clé protégée v2** (83 octets) : `0x02 ‖ m (u32 BE) ‖ t ‖ p ‖ sel (16) ‖ nonce (12) ‖
-  AES-256-GCM(K) + tag`, l'en-tête de 35 octets en données associées ; la clé de chiffrement est
-  `Argon2id(phrase, sel, m = 64 Mio, t = 3, p = 1)`, sur 32 octets. À l'import, les paramètres sont
-  bornés comme dans brocolis-proto (m de 19 Mio à 1 Gio, 2 à 16 passes) ; les clés protégées v1
-  (PBKDF2-HMAC-SHA256, 600 000 tours) se lisent aussi.
-- **Message v4 à clé partagée** (`BrocolisV4.encryptPSK` / `acceptPSK`) : `SK = HKDF(K,
-  "Brocolis_v4_PSK_SHA-256")`, clés d'en-tête et de chaîne dérivées comme dans `session4.rs`.
-- **Jeton v1** (lecture des anciennes sauvegardes) : `nonce (12) ‖ AES-256-GCM(JSON) ‖ tag`.
-- **Phrase** : 8 caractères au moins ; le bouton *Générer une phrase de passe* en propose une de
-  6 mots (environ 63 bits) avec le générateur de l'app.
-- **Argon2id** est écrit en Swift pur (`Core/Argon2.swift`, `Core/Blake2b.swift`, sans
-  dépendance) et tourne hors du fil principal ; AES-GCM vient de CryptoKit. L'import ajoute les
-  entrées absentes du coffre (même identifiant : ignorée) et n'écrit jamais par-dessus un coffre
-  illisible.
-
-Les apps Brocolis lisent ces formats, et les tests vérifient les vecteurs officiels de
-brocolis-proto (`proto/vectors.json`) : `BrocolisTests` (clés protégées v2 aux paramètres minimum
-et par défaut, clé v1, jeton v1 « Salut 🥦 », paramètres refusés) et `BrocolisV4Tests` (ML-KEM-768,
-paquet de clés, premiers messages v4 par paquet et à clé partagée reproduits octet pour octet,
-rejeu, mauvais destinataire, aller-retour, sauvegarde v4 et import d'une sauvegarde v1).
+Ces règles sont dans le cœur, et décrites dans `specifications/architecture/CONTRAT.md` : § 6 pour le
+fichier `.keyforge`, § 9 pour le partage et la reprise de KeyForge 1, § 11 pour le trousseau iCloud,
+§ 12 pour les clés et la session de l'app. `specifications/brocolis/CONTRAT.md` décrit la compatibilité
+avec [Brocolis 🥦](https://github.com/maxlestage/brocolis). Les sauvegardes texte de KeyForge 1
+(`[[BROCOLIS-CLE:…]]` suivi de `[[BROCOLIS:v4:…]]` ou `[[BROCOLIS:v1:…]]`) se restaurent toujours, dans
+*Outils → Récupération → Restaurer* : fichier choisi ou texte collé.
 
 ## Tests
 
-`KeyForgeTests` couvre la génération (longueurs, familles, caractères ambigus, mots, séparateurs,
-PIN), l'entropie et les niveaux, l'analyseur (mots de passe courants, motifs), le temps de
-craquage et les entrées du coffre ; `BrocolisTests` et `BrocolisV4Tests` vérifient Argon2id,
-ML-KEM-768 et les formats Brocolis contre les vecteurs de brocolis-proto. Dans Xcode : ⌘U.
+Dans Xcode : ⌘U. `ScreenshotTests` dessine chaque écran et chaque état de panne, en clair et en sombre,
+les principaux en très grand texte et sur iPad, sur un vrai coffre d'exemple (`SampleVault`) ; la CI publie
+les images.
 
-La logique de `Core/` n'importe que Foundation : elle se compile et se teste aussi avec Swift sous
-Linux, dans un paquet SwiftPM qui reprend ces fichiers, avec
-[swift-crypto](https://github.com/apple/swift-crypto) à la place de CryptoKit : les vecteurs v4 y
-sont vérifiés octet pour octet, et des messages échangés dans les deux sens avec la crate Rust
-`brocolis-proto` s'ouvrent de part et d'autre.
+Sans Mac, `scripts/tester-session-swift.sh` compile `Session/`, `Stores/`, `AutoFill/` et leurs services
+sous Linux et lance les mêmes tests XCTest contre le vrai cœur, avec un trousseau simulé.
+
+Les règles que l'ancien code Swift testait ici le sont maintenant en Rust :
+
+| Règle | Où |
+|---|---|
+| Générateur, liste de mots, entropie, niveaux, analyse, temps de craquage | `crates/keyforge-generator/src/*.rs`, dont `memes_resultats_que_keyforge_1` |
+| Codes TOTP, HOTP, base32, liens `otpauth://` (vecteurs des RFC) | `crates/keyforge-auth/src/{code,base32,uri}.rs` |
+| Formats Brocolis, ML-KEM-768, Argon2id (vecteurs officiels) | `scripts/verifier-vecteurs.sh`, `crates/keyforge-crypto`, `crates/keyforge-share` |
+| Coffres, sauvegardes et identité écrits par KeyForge 1 | `crates/keyforge-formats/tests/legacy.rs`, `crates/keyforge-core/src/migration/tests.rs` |
+| Correspondance des sites, enregistrement depuis Safari, suggestions d'iOS | `crates/keyforge-core/src/autofill/{host,tests}.rs` |
+| Fusion entre appareils, suppressions | `crates/keyforge-sync`, `crates/keyforge-core/src/tests/sync*.rs` |
+
+Le code Swift de KeyForge 1 qui a écrit `vectors/legacy` est gardé dans `scripts/legacy-vectors/keyforge-1`.
 
 ## TestFlight
 
@@ -301,6 +207,8 @@ des entitlements (remplissage automatique, partage de trousseau).
 
 ## Intégration continue
 
-[`.github/workflows/ios.yml`](../.github/workflows/ios.yml) compile l'application pour le
-simulateur et lance les tests sur un iPhone simulé (macOS 15, le Xcode le plus récent installé) à
-chaque push qui touche `ios/`. En cas d'échec, le `.xcresult` est publié comme artefact.
+[`.github/workflows/ios.yml`](../.github/workflows/ios.yml) compile le cœur Rust, puis l'application
+pour le simulateur, et lance les tests sur un iPhone simulé (machine `xcode-27`, le Xcode le plus récent
+installé) à chaque push qui touche `ios/` ou `crates/`. Les captures des écrans sont publiées ; en cas
+d'échec, le `.xcresult` aussi. [`core.yml`](../.github/workflows/core.yml) lance sous Linux les tests
+qui n'ont pas besoin d'Apple.

@@ -10,6 +10,9 @@ import LocalAuthentication
 // - 1 ‖ la clé telle quelle (verrouillage biométrique coupé, appareil sans code, simulateur) ;
 // - 2 ‖ la clé enveloppée par la Secure Enclave (`VaultEnclaveRecord`).
 //
+// Dans le groupe de l'app aussi : `autofill.previous`, la clé de remplissage d'avant le dernier
+// renouvellement, et `….aside-<uuid>`, les clés d'un coffre mis de côté.
+//
 // Deux noms de plus par clé, le temps d'un changement : `….new`, la clé neuve d'un
 // renouvellement, et `….copy`, la même clé sous l'autre forme. Une clé n'est remplacée
 // qu'après que sa remplaçante a été rangée, relue et ouverte.
@@ -114,11 +117,12 @@ struct KeyRing: Sendable {
 
         static let length = 32
 
+        /// Tirées par le cœur.
         static func random() -> Keys {
-            Keys(
-                vault: BrocolisHasard.bytes(length),
-                identity: BrocolisHasard.bytes(length),
-                autofill: BrocolisHasard.bytes(length)
+            let keys = generateSessionKeys()
+            return Keys(
+                vault: [UInt8](keys.vault.value), identity: [UInt8](keys.identity.value),
+                autofill: [UInt8](keys.autofill.value)
             )
         }
 
@@ -144,6 +148,7 @@ struct KeyRing: Sendable {
 
     static let service = "com.maxlestage.KeyForge.core"
     static let generationAccount = "generation"
+    static let previousAutofillAccount = "autofill.previous"
 
     var own: any KeychainAccess = KeychainItems(service: service, group: .own)
     var shared: any KeychainAccess = KeychainItems(service: service)
@@ -168,7 +173,8 @@ struct KeyRing: Sendable {
     func needsAuthentication() throws -> Bool {
         for role in Role.allCases {
             for slot in [Slot.current, .renewed] {
-                if let data = try read(role, slot), try Self.form(of: data) == .wrapped { return true }
+                // Une clé abîmée ne demande rien : `current` dira qu'elle l'est.
+                if let data = try read(role, slot), (try? Self.form(of: data)) == .wrapped { return true }
             }
         }
         return false
@@ -217,6 +223,20 @@ struct KeyRing: Sendable {
             throw error
         }
         return keys
+    }
+
+    /// Remplace la clé de remplissage disparue. Elle n'ouvre pas la base : seuls des dépôts de
+    /// l'extension pas encore versés sont perdus avec elle.
+    func replaceAutofill(with protector: (any KeyProtector)?) throws {
+        guard try state() == .incomplete(missing: [.autofill]) else { return }
+        let wrapped = try needsAuthentication()
+        guard !wrapped || protector != nil else { throw KeyRingError.authenticationRequired }
+        do {
+            try lay(Keys.random().autofill, .autofill, .current, with: wrapped ? protector : nil)
+        } catch {
+            try? shared.delete(Slot.current.account(.autofill))
+            throw error
+        }
     }
 
     // MARK: Renouveler
@@ -300,6 +320,26 @@ struct KeyRing: Sendable {
             }
             try remove(.copy)
         }
+        // La précédente clé de remplissage n'ouvre que d'anciens dépôts : au mieux.
+        if let old = try? own.read(Self.previousAutofillAccount), let key = try? Self.open(old, with: protector),
+           let new = try? Self.pack(key, with: form == .wrapped ? protector : nil),
+           (try? Self.open(new, with: protector)) == key {
+            try? own.store(new, in: Self.previousAutofillAccount)
+        }
+    }
+
+    // MARK: Ancienne clé de remplissage
+
+    /// Garde la clé de remplissage que la promotion va remplacer, avant `promoteRenewal`. L'extension,
+    /// ouverte pendant un renouvellement, a pu sceller sous elle un dépôt qui arrive après.
+    func keepPreviousAutofill() throws {
+        guard let data = try read(.autofill, .current), try read(.autofill, .renewed) != data else { return }
+        try own.store(data, in: Self.previousAutofillAccount)
+    }
+
+    /// La clé de remplissage d'avant le dernier renouvellement, pour lire les dépôts en retard.
+    func previousAutofill(with protector: (any KeyProtector)?) throws -> [UInt8]? {
+        try own.read(Self.previousAutofillAccount).map { try Self.open($0, with: protector) }
     }
 
     // MARK: Génération
@@ -324,12 +364,45 @@ struct KeyRing: Sendable {
         try own.delete(Self.generationAccount)
     }
 
+    // MARK: Mettre de côté
+
+    /// Copie toutes les clés à côté du coffre mis de côté (`VaultFolder`), telles qu'elles sont
+    /// rangées, celles d'un renouvellement interrompu comprises : les renouveler ensuite ne rend pas ce
+    /// coffre illisible.
+    func keepAside() throws {
+        let known = try own.accounts().filter { $0.contains(Self.asideMark) }.map { try own.read($0) }
+        let mark = Self.asideMark + UUID().uuidString
+        for slot in [Slot.current, .renewed] {
+            for role in Role.allCases {
+                guard let data = try read(role, slot), !known.contains(data) else { continue }
+                try own.store(data, in: slot.account(role) + mark)
+            }
+        }
+    }
+
+    /// Le même, puis libère la place pour des clés neuves : celles-ci ne se lisent pas. La Secure Enclave
+    /// les rendra peut-être un jour. La clé de remplissage sert encore aux dépôts pas encore versés.
+    func setAside() throws {
+        try keepAside()
+        try keepPreviousAutofill()
+        for slot in Slot.allCases { try remove(slot) }
+        try forgetGeneration()
+    }
+
+    /// Efface les clés mises de côté, avec leur coffre.
+    func eraseAside() throws {
+        for account in try own.accounts() where account.contains(Self.asideMark) { try own.delete(account) }
+    }
+
+    private static let asideMark = ".aside-"
+
     // MARK: Effacer
 
     /// Efface toutes les clés de cet appareil : le coffre ne s'ouvrira plus. À n'appeler que pour
     /// un effacement demandé, ou quand `VaultFolder` dit que l'installation est neuve.
     func erase() throws {
         for slot in Slot.allCases { try remove(slot) }
+        try own.delete(Self.previousAutofillAccount)
         try forgetGeneration()
     }
 
@@ -404,8 +477,7 @@ struct KeyRing: Sendable {
     /// Range une clé, la relit et l'ouvre. Rend ce qui est rangé.
     @discardableResult
     private func lay(_ key: [UInt8], _ role: Role, _ slot: Slot, with protector: (any KeyProtector)?) throws -> Data {
-        let data = try protector.map { Data([Form.wrapped.rawValue]) + (try $0.wrap(key)) }
-            ?? Data([Form.plain.rawValue]) + Data(key)
+        let data = try Self.pack(key, with: protector)
         try write(data, role, slot)
         guard let stored = try read(role, slot), stored == data,
               try Self.open(stored, with: protector) == key
@@ -428,6 +500,10 @@ struct KeyRing: Sendable {
             guard let renewed = try read(role, .renewed) else { return false }
             return try read(role, .current) == renewed
         }
+    }
+
+    private static func pack(_ key: [UInt8], with protector: (any KeyProtector)?) throws -> Data {
+        try protector.map { Data([Form.wrapped.rawValue]) + (try $0.wrap(key)) } ?? Data([Form.plain.rawValue]) + Data(key)
     }
 
     private static func form(of data: Data) throws -> Form {

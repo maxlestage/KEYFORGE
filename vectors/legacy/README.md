@@ -1,7 +1,7 @@
 # Vecteurs de KeyForge 1
 
 Des coffres, des sauvegardes et une identité écrits par le **vrai code Swift** de KeyForge 1
-(`ios/KeyForge/Core`), pour prouver que le cœur Rust les relit à l'identique. La migration des
+(`scripts/legacy-vectors/keyforge-1`, figé), pour prouver que le cœur Rust les relit à l'identique. La migration des
 utilisateurs en dépend.
 
 > **Tout est FACTICE.** Les clés, la phrase et les mots de passe de ce dossier sont publics et
@@ -32,7 +32,7 @@ de passe, sans site ou entièrement vides, et des dates avant 2001, avant 1970 e
 
     scripts/vecteurs-legacy.sh
 
-Le script compile le code de l'app sur Linux, sans le modifier, à une ligne près : l'`import
+Le script compile ce code sur Linux, sans le modifier, à une ligne près : l'`import
 CryptoKit` de `TOTP.swift`. Ce que CryptoKit et CommonCrypto fournissent (AES-GCM, X25519, Ed25519,
 PBKDF2, HMAC) vient d'une petite bibliothèque C faite avec RustCrypto, écrite et compilée hors du
 dépôt. Le hasard du système est remplacé par le générateur déterministe de Brocolis : relancer le
@@ -43,7 +43,3 @@ lire mais n'écrit plus. Elle est écrite par `brocolis-proto`, puis relue par S
 
 Le script vérifie ensuite les deux sens : Rust relit ces fichiers
 (`cargo test -p keyforge-formats --test legacy`), puis Swift relit une sauvegarde écrite par Rust.
-
-Quand l'app Swift ne sera plus KeyForge 1, donner la dernière révision qui l'était :
-
-    KEYFORGE_1=<révision git> scripts/vecteurs-legacy.sh

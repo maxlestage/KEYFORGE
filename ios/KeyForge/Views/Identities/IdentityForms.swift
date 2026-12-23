@@ -1,0 +1,388 @@
+import SwiftUI
+
+// Créer, importer, remplacer, révoquer une identité.
+
+/// Une identité neuve, forgée sur l'appareil.
+struct CreateIdentityView: View {
+    let onCreated: (UUID) -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(\.dismiss) private var dismiss
+    @State private var kind = NewIdentityKind.ssh(.ed25519)
+    @State private var name = ""
+    /// Une identité Brocolis est déjà en service.
+    @State private var hasBrocolis = false
+
+    var body: some View {
+        ForgeSheet(title: "Nouvelle identité") {
+            ForgeSection(title: "Pour quoi faire ?", symbol: "sparkles") {
+                ForEach(NewIdentityKind.all, id: \.self) { choice in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy) { kind = choice }
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: kind == choice ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(kind == choice ? Color.ember : Color.outline)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(choice.label).font(.subheadline.weight(.semibold)).foregroundStyle(Color.textPrimary)
+                                Text(choice.use).font(.footnote).foregroundStyle(Color.textSecondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(kind == choice ? .isSelected : [])
+                }
+                if kind == .brocolis, hasBrocolis {
+                    RemarkLine.warning("Vous avez déjà une identité Brocolis en service. Celle-ci aura son propre paquet et sa propre empreinte ; il faudra choisir laquelle envoie.")
+                }
+            }
+            ForgeSection(title: "Son nom", symbol: "tag.fill") {
+                WellField(title: kind.suggestedName, text: $name)
+                ForgeNote(kind.type == .ssh
+                    ? "Il suit la clé publique, en commentaire : vos serveurs le verront."
+                    : "Il aide à la reconnaître, et figure dans le texte que vous partagez.")
+                WorkButton(title: "Créer", symbol: "hammer.fill") {
+                    let kind = kind, typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let id = try await vault.change(.none) {
+                        try $0.createIdentity(name: typed.isEmpty ? kind.suggestedName : typed, kind: kind)
+                    }
+                    dismiss()
+                    onCreated(id)
+                }
+            }
+        }
+        .task(id: vault.version) {
+            if vault.isOpen { hasBrocolis = (try? await vault.read { try $0.currentIdentity() }) != nil }
+        }
+    }
+}
+
+/// Une clé privée OpenSSH, collée ou lue dans un fichier.
+struct ImportSshKeyView: View {
+    let onImported: (UUID) -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(\.dismiss) private var dismiss
+    @State private var key: SecretString = ""
+    /// Ce que dit la clé, sans l'ouvrir.
+    @State private var details: SshKey?
+    @State private var phrase: SecretString = ""
+    @State private var needsPhrase = false
+    @State private var name = ""
+    @State private var problem: String?
+    @State private var isPicking = false
+
+    var body: some View {
+        ForgeSheet(title: "Importer une clé SSH") {
+            ForgeSection(title: "La clé privée", symbol: "terminal.fill") {
+                ForgeNote("Au format OpenSSH, Ed25519 ou ECDSA P-256 : le fichier id_ed25519 ou id_ecdsa, pas celui qui finit par .pub.")
+                AdaptiveRow {
+                    Button { take { try Picked.pasted() } } label: {
+                        Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
+                    }
+                    Button { isPicking = true } label: {
+                        Label("Choisir un fichier", systemImage: "folder").wideLabel()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(.ember)
+                if let problem { ErrorLine(message: problem) }
+                if let details {
+                    FactRow(title: "Algorithme", value: details.algorithm, symbol: "function")
+                    FactRow(title: "Empreinte", value: details.fingerprint, symbol: "touchid", isCode: true)
+                }
+            }
+            if details != nil {
+                ForgeSection(title: "L'importer", symbol: "tray.and.arrow.down.fill") {
+                    WellField(title: "Son nom", text: $name)
+                    if needsPhrase {
+                        SecretInput(title: "Phrase de la clé", text: $phrase.value).inWell()
+                        ForgeNote("Elle sert une fois, à ouvrir la clé, et n'est pas gardée : le coffre la chiffre à sa façon.")
+                    }
+                    WorkButton(title: "Importer", symbol: "tray.and.arrow.down.fill", isEnabled: !needsPhrase || !phrase.isEmpty) {
+                        try await importKey()
+                    }
+                }
+            }
+        }
+        .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
+            guard case .success(let url) = result else { return }
+            take { try await Picked.text(url) }
+        }
+    }
+
+    private func take(_ read: @escaping @MainActor () async throws -> String) {
+        (key, details, phrase, needsPhrase, problem) = ("", nil, "", false, nil)
+        Task {
+            do {
+                let text = SecretString(try await read())
+                let found = try await Task.detached { try readSshKey(privateKey: text, passphrase: nil) }.value
+                withAnimation(.snappy) { (key, details) = (text, found) }
+            } catch {
+                Haptics.warning()
+                withAnimation(.snappy) { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func importKey() async throws {
+        let (key, phrase) = (key, phrase), typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let id = try await vault.change(.none) {
+                try $0.importSshIdentity(
+                    name: typed.isEmpty ? NewIdentityKind.ssh(.ed25519).suggestedName : typed, privateKey: key,
+                    passphrase: phrase.isEmpty ? nil : phrase
+                )
+            }
+            dismiss()
+            onImported(id)
+        } catch let error as KeyForgeError where error.code == .passphraseRequired {
+            withAnimation(.snappy) { needsPhrase = true }
+            throw error
+        }
+    }
+}
+
+/// Un certificat, avec ou sans sa clé privée.
+struct ImportCertificateView: View {
+    private enum Part {
+        case certificate, privateKey
+    }
+
+    let onImported: (UUID) -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(\.dismiss) private var dismiss
+    @State private var certificate: Data?
+    @State private var details: Certificate?
+    @State private var key: SecretString = ""
+    @State private var name = ""
+    @State private var problem: String?
+    @State private var keyProblem: String?
+    @State private var picking = Part.certificate
+    @State private var isPicking = false
+
+    var body: some View {
+        ForgeSheet(title: "Importer un certificat") {
+            ForgeSection(title: "Le certificat", symbol: "checkmark.seal.fill") {
+                ForgeNote("Un fichier .pem, .crt ou .cer. D'une chaîne, KeyForge prend le premier.")
+                source(.certificate)
+                if let problem { ErrorLine(message: problem) }
+                if let details {
+                    FactRow(title: "Sujet", value: details.subject, symbol: "person.text.rectangle.fill")
+                    FactRow(title: "Émetteur", value: details.issuer, symbol: "building.columns.fill")
+                    if let date = details.notAfter {
+                        FactRow(title: "Expire le", value: date.formatted(date: .long, time: .omitted), symbol: "calendar")
+                        if date <= Date() { RemarkLine.warning("Ce certificat a expiré.") }
+                    }
+                }
+            }
+            if details != nil {
+                ForgeSection(title: "Sa clé privée, si vous l'avez", symbol: "key.fill") {
+                    source(.privateKey)
+                    if !key.isEmpty {
+                        Label("Clé privée jointe", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.success)
+                    }
+                    if let keyProblem { ErrorLine(message: keyProblem) }
+                    ForgeNote("Au format PEM, sans phrase. Sans elle, KeyForge garde le certificat et surveille son échéance.")
+                }
+                ForgeSection(title: "L'importer", symbol: "tray.and.arrow.down.fill") {
+                    WellField(title: "Son nom", text: $name)
+                    WorkButton(title: "Importer", symbol: "tray.and.arrow.down.fill") { try await importIt() }
+                }
+            }
+        }
+        .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
+            guard case .success(let url) = result else { return }
+            switch picking {
+            case .certificate: read { try await Picked.data(url) }
+            case .privateKey: join { try await Picked.text(url) }
+            }
+        }
+    }
+
+    private func source(_ part: Part) -> some View {
+        AdaptiveRow {
+            Button {
+                switch part {
+                case .certificate: read { Data(try Picked.pasted().utf8) }
+                case .privateKey: join { try Picked.pasted() }
+                }
+            } label: {
+                Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
+            }
+            Button {
+                (picking, isPicking) = (part, true)
+            } label: {
+                Label("Choisir un fichier", systemImage: "folder").wideLabel()
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(.ember)
+    }
+
+    private func read(_ source: @escaping @MainActor () async throws -> Data) {
+        (certificate, details, key, problem, keyProblem) = (nil, nil, "", nil, nil)
+        Task {
+            do {
+                let data = try await source()
+                let found = try await Task.detached { try readCertificate(certificate: data, privateKey: nil) }.value
+                withAnimation(.snappy) { (certificate, details) = (data, found) }
+            } catch {
+                Haptics.warning()
+                withAnimation(.snappy) { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    /// La clé n'est prise que si elle va avec le certificat.
+    private func join(_ source: @escaping @MainActor () async throws -> String) {
+        guard let certificate else { return }
+        (key, keyProblem) = ("", nil)
+        Task {
+            do {
+                let text = SecretString(try await source())
+                _ = try await Task.detached { try readCertificate(certificate: certificate, privateKey: text) }.value
+                withAnimation(.snappy) { key = text }
+            } catch {
+                Haptics.warning()
+                withAnimation(.snappy) { keyProblem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func importIt() async throws {
+        guard let certificate, let details else { return }
+        let key = key, typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = typed.isEmpty ? details.subject : typed
+        let id = try await vault.change(.none) {
+            try $0.importCertificate(
+                name: name.isEmpty ? "Certificat" : name, certificate: certificate, privateKey: key.isEmpty ? nil : key
+            )
+        }
+        dismiss()
+        onImported(id)
+    }
+}
+
+/// Une identité déjà là prend la place d'une autre.
+struct ReplaceIdentityView: View {
+    let identity: IdentitySummary
+    let successors: [IdentitySummary]
+    let onReplaced: (UUID) -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: UUID?
+
+    var body: some View {
+        ForgeSheet(title: "Remplacer « \(identity.name) »") {
+            ForgeSection(title: "Par laquelle ?", symbol: "arrow.left.arrow.right") {
+                ForEach(successors) { successor in
+                    Button {
+                        Haptics.selection()
+                        withAnimation(.snappy) { chosen = successor.id }
+                    } label: {
+                        ForgeRowLabel(
+                            title: successor.name, detail: successor.fingerprint,
+                            symbol: chosen == successor.id ? "largecircle.fill.circle" : "circle",
+                            tint: chosen == successor.id ? .ember : .outline
+                        )
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(chosen == successor.id ? .isSelected : [])
+                }
+                ForgeNote("« \(identity.name) » reste dans KeyForge, marquée comme remplacée. Elle ne pourra pas reprendre du service.")
+                WorkButton(title: "Remplacer", symbol: "arrow.left.arrow.right", isEnabled: chosen != nil, isDestructive: true) {
+                    guard let chosen, await vault.authorize(.delete, reason: "Remplacez « \(identity.name) »") else { return }
+                    let id = identity.id
+                    try await vault.change(.none) { try $0.replaceIdentity(id: id, successor: chosen) }
+                    Haptics.success()
+                    toasts.show("« \(identity.name) » est remplacée", symbol: "arrow.left.arrow.right")
+                    dismiss()
+                    onReplaced(chosen)
+                }
+            }
+        }
+    }
+}
+
+/// Révoquer, pour toujours, en disant pourquoi.
+struct RevokeIdentityView: View {
+    let identity: IdentitySummary
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var isConfirming = false
+
+    private var typed: String { reason.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        ForgeSheet(title: "Révoquer « \(identity.name) »") {
+            ForgeSection(title: "Ce que cela change", symbol: "nosign") {
+                RemarkLine.warning(consequence)
+                ForgeNote("Une révocation ne se lève pas. Pour changer de clé sans soupçon, remplacez plutôt l'identité par une neuve.")
+            }
+            ForgeSection(title: "Pourquoi ?", symbol: "text.quote") {
+                ForEach(["Appareil perdu ou volé", "Quelqu'un a pu copier la clé", "Elle ne sert plus"], id: \.self) { usual in
+                    Button {
+                        Haptics.selection()
+                        reason = usual
+                    } label: {
+                        Text(usual).wideLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.ember)
+                    .accessibilityAddTraits(reason == usual ? .isSelected : [])
+                }
+                WellField(title: "La raison", text: $reason)
+                ForgeNote("Elle reste sur cet appareil.")
+                Button(role: .destructive) {
+                    isConfirming = true
+                } label: {
+                    Label("Révoquer pour toujours", systemImage: "nosign").wideLabel()
+                }
+                .buttonStyle(.bordered)
+                .tint(.danger)
+                .disabled(typed.isEmpty)
+            }
+        }
+        .confirmationDialog("Révoquer « \(identity.name) » ?", isPresented: $isConfirming, titleVisibility: .visible) {
+            Button("Révoquer pour toujours", role: .destructive) { revoke() }
+        } message: {
+            Text(consequence)
+        }
+    }
+
+    private var consequence: String {
+        switch identity.identityType {
+        case .brocolis: "Elle n'enverra plus et ne lira plus aucun message, même déjà envoyé. Prévenez vos contacts."
+        case .ssh: "KeyForge ne peut pas la retirer de vos serveurs : enlevez-y vous-même sa clé publique."
+        case .signing: "Elle ne signera plus. Prévenez ceux qui vérifient vos signatures : rien ne le leur dira."
+        case .certificate: "Cela ne vaut que dans KeyForge : demandez aussi sa révocation à l'autorité qui l'a émis."
+        }
+    }
+
+    private func revoke() {
+        let id = identity.id, reason = typed
+        Task {
+            guard await vault.authorize(.delete, reason: "Révoquez « \(identity.name) »") else { return }
+            do {
+                try await vault.change(.none) { try $0.revokeIdentity(id: id, reason: reason) }
+                Haptics.warning()
+                toasts.show("Identité révoquée", symbol: "nosign")
+                dismiss()
+            } catch {
+                toasts.show(error)
+            }
+        }
+    }
+}

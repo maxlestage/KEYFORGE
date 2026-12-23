@@ -89,6 +89,40 @@ struct VaultFolder: Sendable {
         try secure(marker)
     }
 
+    // MARK: Mettre de côté
+
+    /// Met de côté un coffre qui ne s'ouvre pas, avant d'en créer un autre à la demande de
+    /// l'utilisateur. Rien n'est effacé. Le repère est posé d'abord : interrompu, le lancement
+    /// suivant annonce une base disparue, pas une installation neuve.
+    func setAside() throws {
+        try markInstalled()
+        guard try Self.type(of: url) != nil,
+              try !FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
+        else { return }
+        let aside = url.lastPathComponent + Self.asideMark + UUID().uuidString
+        try FileManager.default.moveItem(at: url, to: parent.appendingPathComponent(aside, isDirectory: true))
+    }
+
+    /// Les coffres mis de côté.
+    func aside() throws -> [URL] {
+        guard try Self.type(of: parent) != nil else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: parent.path)
+            .filter { $0.hasPrefix(url.lastPathComponent + Self.asideMark) }
+            .sorted()
+            .map { parent.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    /// Efface les coffres mis de côté, à la demande de l'utilisateur.
+    func eraseAside() throws {
+        for url in try aside() { try FileManager.default.removeItem(at: url) }
+    }
+
+    private static let asideMark = ".aside-"
+
+    private var parent: URL { url.deletingLastPathComponent() }
+
+    // MARK: Effacer
+
     /// Efface la base, les fichiers et le repère, à la demande de l'utilisateur. Le repère d'abord,
     /// puis les fichiers, la base en dernier : un effacement interrompu ne doit pas passer pour une
     /// base disparue. Les clés (`KeyRing`) s'effacent ensuite.

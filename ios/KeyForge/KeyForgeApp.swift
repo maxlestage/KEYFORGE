@@ -3,14 +3,17 @@ import SwiftUI
 @main
 struct KeyForgeApp: App {
     @State private var settings: AppSettings
-    @State private var vault = VaultStore()
+    @State private var vault: VaultStore
     @State private var generator: GeneratorModel
     @State private var toasts = ToastCenter()
-    @State private var identity = IdentityStore()
+    /// Celle de toutes les fenêtres : active tant que l'une l'est.
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        WorkFolder.clean()
         let settings = AppSettings()
         _settings = State(initialValue: settings)
+        _vault = State(initialValue: VaultStore(settings: settings))
         _generator = State(initialValue: GeneratorModel(settings: settings))
     }
 
@@ -21,9 +24,20 @@ struct KeyForgeApp: App {
                 .environment(vault)
                 .environment(generator)
                 .environment(toasts)
-                .environment(identity)
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(.ember)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                vault.enterBackground()
+                // L'historique de la session quitte la mémoire.
+                generator.clearHistory()
+            case .active:
+                Task { await vault.enterForeground() }
+            default:
+                break
+            }
         }
     }
 }

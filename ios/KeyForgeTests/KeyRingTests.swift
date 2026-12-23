@@ -1,4 +1,3 @@
-import CryptoKit
 import LocalAuthentication
 import XCTest
 @testable import KeyForge
@@ -13,7 +12,7 @@ final class KeyRingTests: XCTestCase {
 
         func wrap(_ key: [UInt8]) throws -> Data {
             guard unlocked else { throw Refused() }
-            return Data(BrocolisHasard.bytes(8)) + Data(key.reversed().map { $0 ^ 0x5A })
+            return Data(randomBytes(8)) + Data(key.reversed().map { $0 ^ 0x5A })
         }
 
         func unwrap(_ data: Data) throws -> [UInt8] {
@@ -415,14 +414,13 @@ final class KeyRingTests: XCTestCase {
     }
 
     func testDeviceEnclave() throws {
-        guard SecureEnclave.isAvailable else { throw XCTSkip("Pas de Secure Enclave sur ce banc d'essai.") }
         let context = LAContext()
         context.interactionNotAllowed = true
         let enclave = EnclaveProtector(context: context, userPresence: false)
         do {
-            _ = try enclave.wrap(BrocolisHasard.bytes(32))
+            _ = try enclave.wrap(randomBytes(32))
         } catch VaultEnclaveError.unavailable {
-            throw XCTSkip("La Secure Enclave du banc d'essai ne crée pas de clé.")
+            throw XCTSkip("Pas de Secure Enclave utilisable sur ce banc d'essai.")
         }
         let keys = try ring.create(with: nil)
         try ring.protect(with: enclave)

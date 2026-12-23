@@ -1,0 +1,442 @@
+import SwiftUI
+
+/// Un environnement : ses variables, sans leurs valeurs, et le passage par un fichier `.env`.
+struct EnvironmentView: View {
+    let project: UUID
+    /// Il change quand on renomme l'environnement ici.
+    @State private var name: String
+
+    init(project: UUID, name: String) {
+        self.project = project
+        _name = State(initialValue: name)
+    }
+
+    var body: some View {
+        VaultReader { [project, name] in
+            try $0.environmentSecrets(project: project, environment: name)
+        } content: {
+            EnvironmentSheet(project: project, name: $name, secrets: $0)
+        }
+        .id(name)
+        .toolScreen(name)
+    }
+}
+
+private struct EnvironmentSheet: View {
+    private enum Errand: String, Identifiable {
+        case adding, importing, exporting
+        var id: Self { self }
+    }
+
+    let project: UUID
+    @Binding var name: String
+    let secrets: [SecretSummary]
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var errand: Errand?
+    @State private var isRenaming = false
+    @State private var newName = ""
+    @State private var isConfirmingRemoval = false
+
+    var body: some View {
+        Group {
+            if secrets.isEmpty {
+                ContentUnavailableView {
+                    Label("Aucun secret", systemImage: "curlybraces")
+                } description: {
+                    Text("Ajoutez une variable, ou importez le fichier .env de cet environnement.").formNote()
+                } actions: {
+                    Button { errand = .importing } label: { Label("Importer un .env", systemImage: "square.and.arrow.down") }
+                        .buttonStyle(EmberButtonStyle(compact: true))
+                    Button { errand = .adding } label: { Label("Ajouter un secret", systemImage: "plus") }
+                        .buttonStyle(.bordered)
+                        .tint(.ember)
+                }
+                .scrollsWhenTooTall()
+            } else {
+                ToolScroll {
+                    CardGrid {
+                        ForEach(secrets, id: \.item.id) { secret in
+                            NavigationLink {
+                                DeveloperSecretView(id: secret.item.id)
+                            } label: {
+                                SecretRow(name: secret.name, detail: secret.service, rotation: secret.rotation)
+                                    .forgeCard(padding: 14)
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Menu {
+                    Button { errand = .importing } label: { Label("Importer un .env", systemImage: "square.and.arrow.down") }
+                    if !secrets.isEmpty {
+                        Button { errand = .exporting } label: { Label("Exporter en .env", systemImage: "square.and.arrow.up") }
+                    }
+                    Button { (newName, isRenaming) = (name, true) } label: { Label("Renommer", systemImage: "pencil") }
+                    if secrets.isEmpty {
+                        Button(role: .destructive) { isConfirmingRemoval = true } label: {
+                            Label("Retirer l'environnement", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .accessibilityLabel("Actions de l'environnement")
+                Button { errand = .adding } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                    .accessibilityLabel("Ajouter un secret")
+            }
+        }
+        .sheet(item: $errand) { errand in
+            switch errand {
+            case .adding: AddSecretView(project: project, environment: name)
+            case .importing: ImportDotenvView(project: project, environment: name)
+            case .exporting: ExportDotenvView(project: project, environment: name, count: secrets.count)
+            }
+        }
+        .alert("Renommer l'environnement", isPresented: $isRenaming) {
+            TextField("Nom", text: $newName).textInputAutocapitalization(.never)
+            Button("Annuler", role: .cancel) {}
+            Button("Renommer") { rename() }
+        } message: {
+            Text("Ses secrets le suivent.")
+        }
+        .confirmationDialog("Retirer « \(name) » ?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+            Button("Retirer", role: .destructive) { remove() }
+        } message: {
+            Text("Cet environnement est vide.")
+        }
+    }
+
+    private func rename() {
+        let (project, old, new) = (project, name, newName.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard old != new else { return }
+        toasts.perform("Environnement renommé") {
+            // Le renommage part avant que l'écran ne relise sous le nouveau nom.
+            name = new
+            do {
+                try await vault.change { try $0.renameEnvironment(project: project, name: old, newName: new) }
+            } catch {
+                name = old
+                throw error
+            }
+        }
+    }
+
+    private func remove() {
+        let (project, name) = (project, name)
+        toasts.perform("Environnement retiré", symbol: "trash.fill") {
+            // Un secret archivé suffit à le retenir : l'écran reste alors ouvert.
+            try await vault.change(.shared) { try $0.removeEnvironment(project: project, name: name) }
+            dismiss()
+        }
+    }
+}
+
+// MARK: - Ajouter un secret
+
+private struct AddSecretView: View {
+    let project: UUID
+    let environment: String
+    @State private var name = ""
+    @State private var value: SecretString = ""
+    /// Tirée au hasard, la valeur se montre.
+    @State private var draws = 0
+    @State private var service = ""
+    @State private var home: UUID?
+    @Environment(VaultStore.self) private var vault
+
+    var body: some View {
+        FormSheet(
+            title: "Nouveau secret", action: "Ajouter", canSave: !name.isEmpty && !value.isEmpty && home != nil,
+            hasChanged: !name.isEmpty || !value.isEmpty || !service.isEmpty, save: save
+        ) {
+            Section {
+                TextField("NOM_DE_VARIABLE", text: $name, prompt: .hint("NOM_DE_VARIABLE"))
+                    .font(.system(.body, design: .monospaced))
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+            } header: {
+                Text("Nom de la variable").formNote()
+            } footer: {
+                Text("Lettres, chiffres et « _ », sans chiffre au début.").formNote()
+            }
+            Section {
+                SecretInput(title: "Valeur", text: $value.value, allowsLines: true, isShown: draws > 0).id(draws)
+                ForgeValueMenu { forged in (value, draws) = (forged, draws + 1) }
+            } header: {
+                Text("Valeur").formNote()
+            }
+            Section {
+                TextField("Service", text: $service, prompt: .hint("Service (facultatif)"))
+                VaultPicker(selection: $home)
+            } footer: {
+                Text("Qui a émis cette clé. Le secret est rangé dans « \(environment) ».").formNote()
+            }
+        }
+    }
+
+    private func save() async throws {
+        guard let home else { return }
+        let project = project
+        let secret = NewSecret(
+            vault: home, environment: environment, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            value: value, service: service.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        try await vault.change { _ = try $0.addSecret(project: project, secret: secret) }
+    }
+}
+
+/// Tirer une valeur au hasard, selon un format sans caractère à échapper.
+struct ForgeValueMenu: View {
+    let use: (SecretString) -> Void
+
+    var body: some View {
+        Menu {
+            ForEach(ForgedValueFormat.allCases) { format in
+                Button(format.label) {
+                    guard let forged = try? forgeSecret(recipe: format.recipe) else { return }
+                    Haptics.tap(.medium)
+                    use(forged.value)
+                }
+            }
+        } label: {
+            Label("Générer une valeur", systemImage: "wand.and.stars")
+        }
+    }
+}
+
+// MARK: - Importer un fichier .env
+
+/// Un `.env` à lire : ce qui changerait, puis l'import. Rien n'est supprimé.
+private struct ImportDotenvView: View {
+    private struct Reading {
+        var file: Dotenv
+        var changes: DotenvChanges
+        var home: UUID
+    }
+
+    let project: UUID
+    let environment: String
+    @Environment(VaultStore.self) private var vault
+    @State private var isPicking = false
+    @State private var isWorking = false
+    /// Le fichier lu, secrets compris : oublié dès l'import fait.
+    @State private var reading: Reading?
+    @State private var home: UUID?
+    @State private var done: DotenvChanges?
+    @State private var problem: String?
+
+    var body: some View {
+        ToolScroll {
+            if let done {
+                result(done)
+            } else if let reading {
+                preview(reading)
+            } else {
+                choose
+            }
+        }
+        .animation(.snappy, value: done)
+        .interactiveDismissDisabled(isWorking)
+        .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
+            guard case .success(let url) = result else { return }
+            let file = PickedFile(url: url)
+            read(after: file.waitForDownload) { try file.access { try Dotenv.read(file: $0) } }
+        }
+        .onAppear { home = home ?? vault.vaults.first?.id }
+        .onDisappear { reading = nil }
+        .toolSheet("Importer un .env")
+    }
+
+    private var choose: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Le fichier .env", systemImage: "doc.plaintext.fill").font(.headline)
+            Text("Ses variables entrent dans « \(environment) ». Vous verrez d'abord ce qui changerait.")
+                .font(.subheadline)
+                .foregroundStyle(Color.textSecondary)
+            if let problem { ErrorLine(message: problem) }
+            AdaptiveRow {
+                Button { isPicking = true } label: { Label("Choisir un fichier", systemImage: "folder").wideLabel() }
+                Button(action: paste) { Label("Coller le texte", systemImage: "doc.on.clipboard").wideLabel() }
+            }
+            .buttonStyle(.bordered)
+            .tint(.ember)
+            if isWorking { ProgressView().frame(maxWidth: .infinity) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forgeCard()
+        .disabled(isWorking)
+    }
+
+    private func preview(_ reading: Reading) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(
+                reading.changes.isEmpty ? "Rien à changer" : "Ce qui va changer",
+                systemImage: reading.changes.isEmpty ? "checkmark.circle.fill" : "list.bullet.rectangle"
+            )
+            .font(.headline)
+            DotenvChangesList(changes: reading.changes)
+            NameList(
+                title: "Lignes fautives", names: reading.file.issues().map(\.label),
+                symbol: "exclamationmark.triangle.fill", tint: .warning
+            )
+            if !reading.changes.created.isEmpty {
+                VaultPicker(title: "Coffre des nouveaux", selection: $home).pickerStyle(.menu)
+            }
+            if !reading.changes.updated.isEmpty {
+                RemarkLine("L'ancienne valeur d'un secret renouvelé reste dans son historique.")
+            }
+            if let problem { ErrorLine(message: problem) }
+            Button(action: run) {
+                Label("Importer dans « \(environment) »", systemImage: "square.and.arrow.down.fill")
+            }
+            .buttonStyle(EmberButtonStyle())
+            .disabled(reading.changes.isEmpty || isWorking)
+            Button { self.reading = nil } label: { Text("Choisir un autre fichier").wideLabel() }
+                .buttonStyle(.bordered)
+                .tint(.ember)
+                .disabled(isWorking)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .forgeCard()
+    }
+
+    private func result(_ changes: DotenvChanges) -> some View {
+        VStack(spacing: 14) {
+            AnimatedCheck(checked: true, size: 64).padding(.top, 6).accessibilityHidden(true)
+            Text(changes.summary).font(.title3.weight(.bold)).multilineTextAlignment(.center)
+            RemarkLine("Le fichier d'origine est toujours en clair là où il était. S'il ne sert plus, supprimez-le.")
+        }
+        .frame(maxWidth: .infinity)
+        .forgeCard()
+    }
+
+    private func paste() {
+        guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            return problem = "Le presse-papiers ne contient pas de texte."
+        }
+        read { try Dotenv.parse(text: SecretString(text)) }
+    }
+
+    private func read(
+        after wait: @escaping @Sendable () async throws -> Void = {}, _ body: @escaping @Sendable () throws -> Dotenv
+    ) {
+        guard let home else { return problem = "Aucun coffre où ranger ces secrets." }
+        let (project, environment) = (project, environment)
+        (isWorking, problem) = (true, nil)
+        Task {
+            defer { isWorking = false }
+            do {
+                try await wait()
+                let (file, changes) = try await vault.read { session in
+                    let file = try body()
+                    return (file, try session.previewDotenv(project: project, environment: environment, vault: home, file: file))
+                }
+                reading = Reading(file: file, changes: changes, home: home)
+            } catch {
+                Haptics.warning()
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private func run() {
+        guard let file = reading?.file, let home else { return }
+        let (project, environment) = (project, environment)
+        (isWorking, problem) = (true, nil)
+        Task {
+            defer { isWorking = false }
+            do {
+                done = try await vault.change {
+                    try $0.importDotenv(project: project, environment: environment, vault: home, file: file)
+                }
+                reading = nil
+                Haptics.success()
+            } catch {
+                Haptics.warning()
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct DotenvChangesList: View {
+    let changes: DotenvChanges
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            NameList(title: "Ajoutés", names: changes.created, symbol: "plus.circle.fill", tint: .success)
+            NameList(title: "Renouvelés", names: changes.updated, symbol: "arrow.triangle.2.circlepath", tint: .gold)
+            if changes.unchanged > 0 {
+                RemarkLine(
+                    counted(changes.unchanged, "secret a déjà cette valeur", "secrets ont déjà cette valeur"),
+                    symbol: "checkmark.circle.fill", color: .success
+                )
+            }
+            NameList(title: "Laissées de côté", names: changes.skipped.map(\.label), symbol: "minus.circle.fill", tint: .warning)
+        }
+    }
+}
+
+// MARK: - Exporter en .env
+
+private struct ExportDotenvView: View {
+    let project: UUID
+    let environment: String
+    let count: Int
+    @Environment(VaultStore.self) private var vault
+    @State private var export: DotenvExport?
+    @State private var isWorking = false
+    @State private var problem: String?
+
+    var body: some View {
+        ToolScroll {
+            if let export {
+                PlaintextFileCard(
+                    file: export.path, contents: counted(export.count, "secret", "secrets"),
+                    remarks: export.skipped.map { "Laissée de côté : " + $0.label }
+                ) { self.export = nil }
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    Label("Un fichier sans protection", systemImage: "exclamationmark.triangle.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.danger)
+                    Text("\(counted(count, "secret sera écrit", "secrets seront écrits")) en clair, depuis « \(environment) ». Quiconque lit ce fichier peut s'en servir : ne le mettez ni dans un dépôt, ni dans une messagerie.")
+                        .font(.subheadline)
+                    if let problem { ErrorLine(message: problem) }
+                    Button(action: run) {
+                        Label("Exporter en clair", systemImage: "square.and.arrow.up").wideLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.danger)
+                    .disabled(isWorking)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .forgeCard()
+            }
+        }
+        .toolSheet("Exporter en .env")
+    }
+
+    private func run() {
+        let (project, environment) = (project, environment)
+        problem = nil
+        Task {
+            guard await vault.authorize(.export, reason: "Exportez ces secrets en clair") else { return }
+            isWorking = true
+            defer { isWorking = false }
+            do {
+                export = try await vault.change(.none) { try $0.exportDotenv(project: project, environment: environment) }
+            } catch {
+                Haptics.warning()
+                problem = error.localizedDescription
+            }
+        }
+    }
+}

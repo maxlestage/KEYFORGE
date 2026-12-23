@@ -54,32 +54,19 @@
 		4B0F00000000000000000031 /* Exceptions for "KeyForge" folder in "KeyForgeAutoFill" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
-				Core/Argon2.swift,
-				Core/AutoFillMatch.swift,
-				Core/Blake2b.swift,
-				Core/Brocolis.swift,
-				Core/BrocolisHasard.swift,
-				Core/BrocolisV4.swift,
-				Core/CrackTime.swift,
-				Core/Entropy.swift,
-				Core/Generator.swift,
-				Core/Keccak.swift,
-				Core/MLKEM.swift,
-				Core/SHA256.swift,
-				Core/TOTP.swift,
-				Core/VaultItem.swift,
-				Core/VaultSeal.swift,
-				Core/WordList.swift,
-				Resources/wordlist-fr.txt,
-				Services/AppleCrypto.swift,
+				AutoFill/AutoFillModel.swift,
+				AutoFill/AutofillDesk.swift,
+				AutoFill/KeyForge1Reader.swift,
+				Core/CoreTypes.swift,
+				Core/Generated/keyforge_ffi.swift,
 				Services/AutoFillExchange.swift,
-				Services/AutoFillIdentities.swift,
 				Services/BiometricAuth.swift,
-				Services/BrocolisVault.swift,
+				Services/CloudSync.swift,
 				Services/KeyRing.swift,
 				Services/KeychainItems.swift,
-				Services/KeychainStore.swift,
 				Services/VaultEnclave.swift,
+				Session/AutofillSuggestions.swift,
+				Stores/GeneratorOptions.swift,
 				Theme/Theme.swift,
 			);
 			target = 4B0F00000000000000000022 /* KeyForgeAutoFill */;
@@ -431,7 +418,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = KeyForge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Maxime Nathan Lestage";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KeyForge utilise l'appareil photo pour scanner le QR code d'un code de validation.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "KeyForge utilise l'appareil photo pour scanner le QR code d'un code de validation ou du paquet de clés d'un contact.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre de mots de passe.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -466,7 +453,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = KeyForge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Maxime Nathan Lestage";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
-				INFOPLIST_KEY_NSCameraUsageDescription = "KeyForge utilise l'appareil photo pour scanner le QR code d'un code de validation.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "KeyForge utilise l'appareil photo pour scanner le QR code d'un code de validation ou du paquet de clés d'un contact.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre de mots de passe.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -534,7 +521,7 @@
 				INFOPLIST_FILE = "KeyForgeAutoFill-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = KeyForge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Maxime Nathan Lestage";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre avant de remplir un mot de passe.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre avant de remplir un mot de passe ou d'utiliser une passkey.";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -562,7 +549,7 @@
 				INFOPLIST_FILE = "KeyForgeAutoFill-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = KeyForge;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Maxime Nathan Lestage";
-				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre avant de remplir un mot de passe.";
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "KeyForge utilise Face ID pour déverrouiller votre coffre avant de remplir un mot de passe ou d'utiliser une passkey.";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

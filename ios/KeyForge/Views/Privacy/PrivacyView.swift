@@ -1,0 +1,229 @@
+import SwiftUI
+
+/// La confidentialité : trois niveaux prêts, puis chaque réglage, avec ce qu'il fait et ses bornes.
+/// Affaiblir un réglage demande toujours de s'authentifier.
+struct PrivacyView: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @State private var isChanging = false
+    /// Un niveau qui relâcherait des réglages choisis plus stricts : à confirmer.
+    @State private var asking: PrivacyLevelInfo?
+
+    private let levels = privacyLevels()
+    private let infos = privacySettings()
+
+    var body: some View {
+        let policy = settings.policy
+        Form {
+            if !vault.isOpen {
+                Section {
+                    RemarkLine(
+                        "Le coffre est fermé. Ces réglages y sont rangés : en changer un demandera de l'ouvrir.",
+                        symbol: "lock.fill", color: .gold
+                    )
+                }
+                .listRowBackground(Color.surface)
+            }
+            levelSection(policy)
+            lockSection
+            ForEach(PrivacySetting.Family.allCases) { family in
+                Section {
+                    ForEach(infos.filter { $0.setting.family == family }) { row($0, policy) }
+                } header: {
+                    Text(family.label).formNote()
+                } footer: {
+                    if family == .authentication {
+                        Text("Affaiblir un réglage demande toujours de s'authentifier. Le durcir ne le demande que si « S'authentifier pour changer ces réglages » est activé.").formNote()
+                    }
+                }
+                .listRowBackground(Color.surface)
+            }
+        }
+        .disabled(isChanging)
+        .scrollContentBackground(.hidden)
+        .background(ForgeBackground(intensity: 0.4))
+        .navigationTitle("Confidentialité")
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            asking.map { "Passer au niveau \($0.name) ?" } ?? "",
+            isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+            titleVisibility: .visible, presenting: asking
+        ) { level in
+            if policy.hardened(to: level.policy) != policy {
+                Button("Garder mes réglages plus stricts") { apply(policy.hardened(to: level.policy)) }
+            }
+            Button("Appliquer exactement ce niveau", role: .destructive) { apply(level.policy) }
+        } message: { level in
+            Text("Ce niveau relâcherait : \(relaxed(policy, level).joined(separator: " ; ")).")
+        }
+    }
+
+    // MARK: Niveaux
+
+    private func levelSection(_ policy: PrivacyPolicy) -> some View {
+        let current = privacyLevel(policy: policy)
+        return Section {
+            ForEach(levels) { level in
+                let isCurrent = level.level == current
+                Button { choose(level, policy) } label: {
+                    LevelRow(level: level, isCurrent: isCurrent, note: note(level, policy, isCurrent: isCurrent))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+        } header: {
+            Text("Niveau").formNote()
+        } footer: {
+            Text(current == nil
+                ? "Un de vos réglages est en dessous du niveau Standard."
+                : "Le niveau affiché est celui dont chaque réglage est atteint ou dépassé. Un seul réglage affaibli le fait descendre.").formNote()
+        }
+        .listRowBackground(Color.surface)
+    }
+
+    /// Ce qui sépare la politique du niveau.
+    private func note(_ level: PrivacyLevelInfo, _ policy: PrivacyPolicy, isCurrent: Bool) -> String? {
+        if isCurrent { return level.policy == policy ? "En vigueur" : "En vigueur, avec des réglages plus stricts" }
+        let missing = privacyMissing(policy: policy, level: level.level).count
+        return missing > 0 ? "\(counted(missing, "réglage", "réglages")) à durcir" : nil
+    }
+
+    private func relaxed(_ policy: PrivacyPolicy, _ level: PrivacyLevelInfo) -> [String] {
+        let settings = level.policy.weaker(than: policy)
+        return infos.filter { settings.contains($0.setting) }.map { level.policy.difference(from: policy, $0) }
+    }
+
+    private func choose(_ level: PrivacyLevelInfo, _ policy: PrivacyPolicy) {
+        Haptics.selection()
+        guard level.policy != policy else { return }
+        if level.policy.weaker(than: policy).isEmpty { apply(level.policy) } else { asking = level }
+    }
+
+    // MARK: Verrouillage biométrique
+
+    private var lockSection: some View {
+        Section {
+            Toggle(isOn: Binding(get: { settings.biometricLock }, set: setLock)) {
+                SettingLabel(
+                    name: "Verrouillage biométrique", symbol: BiometricAuth.symbol,
+                    explanation: "Ouvrir le coffre demande \(BiometricAuth.label), et ses clés sont gardées par la Secure Enclave."
+                )
+            }
+            if !settings.biometricLock {
+                RemarkLine(
+                    "Coupé : qui tient cet appareil déverrouillé ouvre le coffre, quel que soit le niveau choisi.",
+                    symbol: "exclamationmark.triangle.fill", color: .warning
+                )
+            } else if let problem = vault.protectionProblem {
+                RemarkLine(problem, symbol: "exclamationmark.triangle.fill", color: .warning)
+            }
+        } header: {
+            Text("Ouverture").formNote()
+        }
+        .listRowBackground(Color.surface)
+    }
+
+    private func setLock(_ isOn: Bool) {
+        isChanging = true
+        Task {
+            defer { isChanging = false }
+            // Refusé, le réglage n'a pas bougé.
+            if await vault.setBiometricLock(isOn) { Haptics.success() }
+        }
+    }
+
+    // MARK: Réglages
+
+    @ViewBuilder
+    private func row(_ info: PrivacySettingInfo, _ policy: PrivacyPolicy) -> some View {
+        switch info.setting.value {
+        case .flag(let path):
+            Toggle(isOn: Binding(get: { policy[keyPath: path] }, set: { set($0, path) })) {
+                SettingLabel(name: info.name, symbol: info.setting.symbol, explanation: info.explanation)
+            }
+        case .seconds(let path):
+            let current = policy[keyPath: path]
+            Picker(selection: Binding(get: { current }, set: { set($0, path) })) {
+                ForEach(info.choices(current: current), id: \.self) { Text(info.setting.label($0)).tag($0) }
+            } label: {
+                SettingLabel(
+                    name: info.name, symbol: info.setting.symbol, explanation: info.explanation, bounds: info.boundsLabel
+                )
+            }
+        }
+    }
+
+    private func set<Value: Equatable>(_ value: Value, _ path: WritableKeyPath<PrivacyPolicy, Value>) {
+        var policy = settings.policy
+        guard policy[keyPath: path] != value else { return }
+        policy[keyPath: path] = value
+        apply(policy)
+    }
+
+    /// La politique est rangée dans le coffre, et le magasin demande l'authentification qu'il faut.
+    private func apply(_ policy: PrivacyPolicy) {
+        isChanging = true
+        Task {
+            defer { isChanging = false }
+            if !vault.isOpen {
+                guard await vault.unlock() else {
+                    return toasts.show("Ouvrez d'abord le coffre", symbol: "lock.fill")
+                }
+            }
+            do {
+                try await vault.setPolicy(policy)
+                Haptics.success()
+            } catch {
+                toasts.show(error)
+            }
+        }
+    }
+}
+
+private struct LevelRow: View {
+    let level: PrivacyLevelInfo
+    let isCurrent: Bool
+    let note: String?
+
+    var body: some View {
+        LeadingRow(alignment: .top) {
+            Image(systemName: level.level.symbol)
+                .font(.title2)
+                .foregroundStyle(Theme.ember)
+                .frame(minWidth: 32)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(level.name).font(.headline).foregroundStyle(Color.textPrimary)
+                Text(level.explanation).font(.footnote).foregroundStyle(Color.textSecondary)
+                if let note {
+                    Text(note).font(.caption.weight(.semibold)).foregroundStyle(isCurrent ? Color.success : Color.gold)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            AnimatedCheck(checked: isCurrent).accessibilityHidden(true)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SettingLabel: View {
+    let name: String
+    let symbol: String
+    let explanation: String
+    var bounds: String?
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).foregroundStyle(Color.textPrimary)
+                Text(explanation).font(.caption).foregroundStyle(Color.textSecondary)
+                if let bounds { Text(bounds).font(.caption.weight(.semibold)).foregroundStyle(Color.textSecondary) }
+            }
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(Color.ember)
+        }
+    }
+}

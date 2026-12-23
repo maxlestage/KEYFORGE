@@ -1,0 +1,303 @@
+import SwiftUI
+
+/// L'éditeur d'une entrée, neuve ou relue, quel que soit son type. Coffre fermé, une entrée neuve s'y
+/// range quand même.
+struct ItemEditorView: View {
+    /// `nil` : une entrée neuve.
+    private let edited: UUID?
+    /// L'entrée telle qu'elle était. `nil` pour une neuve.
+    private let original: ItemDraft?
+    /// La saisie telle qu'elle s'est ouverte.
+    private let initial: ItemDraft
+    private let onSaved: ([UUID]) -> Void
+    @State private var draft: ItemDraft
+    @State private var home: UUID?
+    @State private var facets = ItemFacets()
+    @State private var isSaving = false
+    @State private var problem: String?
+    @State private var isAbandoning = false
+    @Environment(VaultStore.self) private var vault
+    @Environment(\.dismiss) private var dismiss
+
+    /// Une entrée neuve. `home` : le coffre à proposer ; nul, le premier. `onSaved` reçoit les entrées
+    /// créées.
+    init(new draft: ItemDraft, in home: UUID? = nil, onSaved: @escaping ([UUID]) -> Void) {
+        (edited, original, initial, self.onSaved) = (nil, nil, draft, onSaved)
+        _draft = State(initialValue: draft)
+        _home = State(initialValue: home)
+    }
+
+    /// Une entrée du coffre. L'éditeur contient ses secrets : appeler `authorize(.reveal)` avant.
+    init(item: Item, onSaved: @escaping () -> Void) {
+        let draft = ItemDraft(item)
+        (edited, original, initial) = (item.id, draft, draft)
+        self.onSaved = { _ in onSaved() }
+        _draft = State(initialValue: draft)
+        _home = State(initialValue: item.vault)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(titleHint, text: $draft.title, prompt: .hint(titleHint))
+                        .textInputAutocapitalization(.sentences)
+                } header: {
+                    Text("Titre").formNote()
+                }
+                ContentSection(draft: $draft, isNew: edited == nil)
+                organization
+                CustomFieldsSection(fields: $draft.fields)
+                if !hidesNotes {
+                    Section {
+                        TextField("Notes", text: $draft.notes.value, prompt: .hint("Notes"), axis: .vertical).lineLimit(3...8)
+                    } header: {
+                        Text("Notes").formNote()
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.ink)
+            .scrollDismissesKeyboard(.interactively)
+            .disabled(isSaving)
+            .navigationTitle(edited == nil ? draft.kind.label : "Modifier")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuler") { if draft == initial { dismiss() } else { isAbandoning = true } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isSaving {
+                        ProgressView()
+                    } else {
+                        Button("Enregistrer") { save() }.bold()
+                    }
+                }
+            }
+        }
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(draft != initial || isSaving)
+        .onAppear { home = home ?? vault.vaults.first?.id }
+        .task(id: vault.isOpen) {
+            guard vault.isOpen, let found = try? await vault.facets(.all) else { return }
+            facets = found
+        }
+        .alert(
+            "Entrée non enregistrée", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } }),
+            presenting: problem
+        ) { _ in
+            Button("Reprendre", role: .cancel) {}
+        } message: { problem in
+            Text(problem)
+        }
+        .confirmationDialog("Abandonner cette saisie ?", isPresented: $isAbandoning, titleVisibility: .visible) {
+            Button("Abandonner", role: .destructive) { dismiss() }
+        } message: {
+            Text(edited == nil ? "Rien ne sera enregistré." : "L'entrée restera telle qu'elle était.")
+        }
+    }
+
+    private var titleHint: String {
+        switch draft.kind {
+        case .login: "Titre (ex. Banque)"
+        case .payment: "Titre (ex. Carte bleue)"
+        case .secureNote: "Titre (ex. Porte du garage)"
+        case .apiSecret: "Titre, ou celui du service"
+        case .otp: "Titre, ou celui du service"
+        case .recovery: "Titre, ou celui du service"
+        default: "Titre"
+        }
+    }
+
+    /// Une note a déjà son texte.
+    private var hidesNotes: Bool { draft.kind == .secureNote && initial.notes.isEmpty }
+
+    // MARK: Rangement
+
+    private var organization: some View {
+        Section {
+            Toggle(isOn: $draft.isFavorite) { Label("Favori", systemImage: "star.fill") }.tint(.gold)
+            if edited == nil, vault.vaults.count > 1 {
+                Picker(selection: $home) {
+                    ForEach(vault.vaults) { Text($0.details.name).tag(Optional($0.id)) }
+                } label: {
+                    Label("Coffre", systemImage: "lock.shield.fill")
+                }
+            }
+            HStack {
+                Label {
+                    TextField("Dossier", text: $draft.folder, prompt: .hint("Dossier (ex. Travail/Clients)"))
+                } icon: {
+                    Image(systemName: "folder.fill")
+                }
+                suggestions("Choisir un dossier", facets.folders.filter { $0 != draft.folder }) { draft.folder = $0 }
+            }
+            ForEach(draft.tags, id: \.self) { tag in
+                HStack {
+                    Label(tag, systemImage: "tag.fill")
+                    Spacer()
+                    Button { draft.tags.removeAll { $0 == tag } } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.textSecondary).tapTarget()
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Retirer l'étiquette \(tag)")
+                }
+            }
+            HStack {
+                Label {
+                    TextField("Ajouter une étiquette", text: $draft.typedTag, prompt: .hint("Ajouter une étiquette"))
+                        .onSubmit {
+                            add(draft.fullTags)
+                            draft.typedTag = ""
+                        }
+                } icon: {
+                    Image(systemName: "tag")
+                }
+                suggestions("Choisir une étiquette", facets.tags.filter { !draft.tags.contains($0) }) { add([$0]) }
+            }
+            Toggle(isOn: hasExpiry) { Label("Échéance", systemImage: "calendar") }.tint(.ember)
+            if let date = draft.expiresAt {
+                DatePicker(
+                    "Le", selection: Binding(get: { date }, set: { draft.expiresAt = $0 }), displayedComponents: .date
+                )
+            }
+        } header: {
+            Text("Rangement").formNote()
+        } footer: {
+            if draft.expiresAt != nil {
+                Text("KeyForge la signale dans la liste trente jours avant.").formNote()
+            }
+        }
+    }
+
+    private var hasExpiry: Binding<Bool> {
+        Binding(
+            get: { draft.expiresAt != nil },
+            set: { isOn in
+                draft.expiresAt = isOn
+                    ? initial.expiresAt ?? Calendar.current.date(byAdding: .year, value: 1, to: Date())
+                    : nil
+            }
+        )
+    }
+
+    /// Chaque étiquette une seule fois.
+    private func add(_ tags: [String]) {
+        for tag in tags where !draft.tags.contains(tag) { draft.tags.append(tag) }
+    }
+
+    @ViewBuilder
+    private func suggestions(_ label: String, _ values: [String], choose: @escaping (String) -> Void) -> some View {
+        if !values.isEmpty {
+            Menu {
+                ForEach(values, id: \.self) { value in Button(value) { choose(value) } }
+            } label: {
+                Image(systemName: "chevron.up.chevron.down").foregroundStyle(Color.ember).tapTarget()
+            }
+            .accessibilityLabel(label)
+        }
+    }
+
+    // MARK: Enregistrer
+
+    private func save() {
+        if let reason = draft.problem(since: original) {
+            Haptics.warning()
+            problem = reason
+            return
+        }
+        isSaving = true
+        let draft = draft, original = original
+        Task {
+            defer { isSaving = false }
+            do {
+                var ids: [UUID] = []
+                if let edited, let original {
+                    try await vault.update(edited, with: draft, since: original)
+                    ids = [edited]
+                } else {
+                    ids = try await vault.create(draft, in: vault.isOpen ? home : nil)
+                }
+                Haptics.success()
+                onSaved(ids)
+                dismiss()
+            } catch VaultStoreError.authenticationRefused {
+                // La saisie reste là : rien n'a été enregistré.
+            } catch {
+                Haptics.warning()
+                problem = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Un identifiant neuf à saisir, déjà en partie rempli.
+struct NewLogin: Identifiable {
+    let id = UUID()
+    var draft: LoginDraft
+}
+
+/// L'éditeur d'un identifiant, pour le générateur et les liens `otpauth://`.
+struct LoginEditView: View {
+    private let editor: ItemEditorView
+
+    init(new draft: LoginDraft, onSaved: @escaping () -> Void) {
+        editor = ItemEditorView(new: ItemDraft(draft)) { _ in onSaved() }
+    }
+
+    init(item: Item, onSaved: @escaping () -> Void) {
+        editor = ItemEditorView(item: item, onSaved: onSaved)
+    }
+
+    var body: some View { editor }
+}
+
+// MARK: - Champs libres
+
+private struct CustomFieldsSection: View {
+    @Binding var fields: [FieldDraft]
+
+    var body: some View {
+        Section {
+            ForEach($fields) { $field in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"))
+                            .font(.subheadline.weight(.semibold))
+                        Button {
+                            field.isHidden.toggle()
+                        } label: {
+                            Image(systemName: field.isHidden ? "lock.fill" : "lock.open")
+                                .foregroundStyle(field.isHidden ? Color.gold : Color.textSecondary)
+                                .tapTarget()
+                        }
+                        .accessibilityLabel(field.isHidden ? "Champ secret" : "Champ visible")
+                        .accessibilityHint(field.isHidden ? "Le montre sans attendre sur la fiche" : "Le masque sur la fiche")
+                        Button {
+                            let id = field.id
+                            fields.removeAll { $0.id == id }
+                        } label: {
+                            Image(systemName: "minus.circle.fill").foregroundStyle(Color.danger).tapTarget()
+                        }
+                        .accessibilityLabel("Retirer ce champ")
+                        .padding(.leading, 18)
+                    }
+                    .buttonStyle(.borderless)
+                    if field.isHidden {
+                        SecretInput(title: "Valeur", text: $field.value.value, allowsLines: true)
+                    } else {
+                        TextField("Valeur", text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Button { fields.append(FieldDraft()) } label: { Label("Ajouter un champ", systemImage: "plus") }
+        } header: {
+            Text("Champs libres").formNote()
+        } footer: {
+            if fields.contains(where: \.isHidden) {
+                Text("Un champ au cadenas fermé reste masqué sur la fiche jusqu'à ce que vous le demandiez.").formNote()
+            }
+        }
+    }
+}

@@ -14,6 +14,8 @@ enum CloudSyncError: LocalizedError, Equatable {
     case invalidKey
     case keyPending
     case notErased
+    /// Ce qu'iCloud contient ne se lit pas entièrement ici : rien n'a été effacé.
+    case unread(String)
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +27,8 @@ enum CloudSyncError: LocalizedError, Equatable {
             "Le trousseau iCloud contient déjà un coffre synchronisé, mais pas encore sa clé. Patientez quelques minutes, ou effacez la copie d'iCloud pour recommencer."
         case .notErased:
             "La copie d'iCloud n'a pas été entièrement effacée. Réessayez."
+        case .unread(let reason):
+            reason
         }
     }
 }
@@ -69,10 +73,15 @@ struct CloudSync: Sendable {
 
     /// Active la synchronisation pour tout le compte et rend la clé à employer : celle d'un autre
     /// appareil s'il l'a déjà activée, sinon `proposed`.
-    func enable(proposing proposed: [UInt8] = BrocolisHasard.bytes(keyLength)) throws -> [UInt8] {
+    ///
+    /// `matchesItems` : le cœur a reconnu en `proposed` la clé des éléments déjà là (celle d'un
+    /// compte qui synchronisait avec KeyForge 1). Sinon, des éléments sans clé font attendre.
+    func enable(
+        proposing proposed: [UInt8], matchesItems: Bool = false
+    ) throws -> [UInt8] {
         guard proposed.count == Self.keyLength else { throw CloudSyncError.invalidKey }
         if let common = try key() { return common }
-        guard try state() == .off else { throw CloudSyncError.keyPending }
+        guard try matchesItems || state() == .off else { throw CloudSyncError.keyPending }
         // Une clé arrivée entre-temps n'est pas remplacée : c'est elle qui est rendue.
         _ = try keys.insert(Data(proposed), as: Self.keyAccount)
         guard let common = try key() else { throw KeychainItemsError.notReadBack }
@@ -156,7 +165,7 @@ struct LegacyCloudVault: Sendable {
     }
 }
 
-private extension KeychainItems {
+extension KeychainItems {
     /// Des éléments du trousseau iCloud. Ils ne peuvent pas être « cet appareil seulement ».
     static func synchronizable(service: String, group: Group) -> KeychainItems {
         KeychainItems(

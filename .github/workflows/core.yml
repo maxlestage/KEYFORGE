@@ -14,6 +14,7 @@ on:
       - "scripts/**"
       - "ios/KeyForge/**"
       - "ios/KeyForgeAutoFill/**"
+      - "ios/KeyForgeTests/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
@@ -135,5 +136,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Sans Mac : une bibliothèque statique ne demande ni SDK ni éditeur de liens d'Apple.
       - run: cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios
+      - run: scripts/generer-licences.sh --verifier
       - run: scripts/generer-bindings.sh --verifier
       - run: scripts/tester-pont-swift.sh
+      - run: scripts/tester-session-swift.sh

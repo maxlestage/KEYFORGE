@@ -16,14 +16,18 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// The user's preferences, kept in `UserDefaults` (never a secret).
+/// Les réglages. Aucun secret.
 ///
-/// With iCloud sync (`BrocolisVault.isSyncEnabled`), the shared preferences also travel
-/// between the account's devices, through one iCloud Keychain item: the newest change
-/// wins. The biometric lock, the appearance and the onboarding stay per device.
+/// Trois sont propres à l'appareil et ne vivent qu'ici : verrouillage biométrique, apparence,
+/// accueil. Les autres appartiennent au coffre, qui les partage entre les appareils : la politique
+/// de confidentialité, et les six préférences de `SharedPreference`. Ce qui en est gardé ici est une
+/// copie, pour servir coffre fermé : le générateur, le presse-papiers et l'écran la suivent.
+///
+/// Une préférence changée coffre fermé est notée, et `VaultStore` la verse à l'ouverture suivante.
 @MainActor
 @Observable
 final class AppSettings {
+    /// Les noms de KeyForge 1, que la reprise relit.
     enum Keys {
         static let biometricLock = "settings.biometricLock"
         static let clipboardExpiry = "settings.clipboardExpiry"
@@ -35,151 +39,182 @@ final class AppSettings {
         static let passphraseOptions = "generator.passphraseOptions"
         static let pinOptions = "generator.pinOptions"
         static let gibberishOptions = "generator.gibberishOptions"
-        /// When the shared preferences last changed (here or on another device).
-        static let changedAt = "settings.changedAt"
+        static let policy = "settings.policy"
+        /// Les préférences pas encore versées dans le coffre.
+        static let pending = "settings.pending"
     }
-
-    /// The preferences shared between devices.
-    static let syncedKeys = [
-        Keys.clipboardExpiry, Keys.haptics, Keys.defaultMode,
-        Keys.passwordOptions, Keys.passphraseOptions, Keys.pinOptions, Keys.gibberishOptions,
-    ]
 
     private let defaults: UserDefaults
-    private let cloud: KeychainStore?
-    /// True while preferences from another device are being applied: not a local change.
-    @ObservationIgnored private var applying = false
-    @ObservationIgnored private var pushTask: Task<Void, Never>?
+    /// Appelée quand une préférence partagée change ici.
+    @ObservationIgnored var onSharedChange: (@MainActor () -> Void)?
+    /// Vrai pendant qu'une valeur venue du coffre est appliquée : ce n'est pas un choix d'ici.
+    @ObservationIgnored private var isAdopting = false
 
+    // MARK: Propres à l'appareil
+
+    /// Ne le changer que par `VaultStore.setBiometricLock`, qui déplace aussi les clés.
     var biometricLock: Bool {
         didSet { defaults.set(biometricLock, forKey: Keys.biometricLock) }
-    }
-
-    var clipboardExpiry: ClipboardExpiry {
-        didSet {
-            defaults.set(clipboardExpiry.rawValue, forKey: Keys.clipboardExpiry)
-            changed()
-        }
-    }
-
-    var haptics: Bool {
-        didSet {
-            defaults.set(haptics, forKey: Keys.haptics)
-            changed()
-        }
-    }
-
-    var defaultMode: GeneratorMode {
-        didSet {
-            defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode)
-            changed()
-        }
     }
 
     var onboardingDone: Bool {
         didSet { defaults.set(onboardingDone, forKey: Keys.onboardingDone) }
     }
 
-    /// Propre à l'appareil, comme le réglage clair ou sombre d'iOS.
     var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
     }
 
-    /// `cloud`: where the shared preferences are kept in the iCloud Keychain; `nil` in
-    /// the tests, which must not touch the account's keychain.
-    init(
-        defaults: UserDefaults = .standard,
-        cloud: KeychainStore? = KeychainStore(service: "com.maxlestage.KeyForge.settings", account: "icloud", synchronizable: true)
-    ) {
-        self.defaults = defaults
-        self.cloud = cloud
-        biometricLock = defaults.object(forKey: Keys.biometricLock) as? Bool ?? true
-        // 30 seconds until the user chooses otherwise ("never" is stored as 0).
-        clipboardExpiry = defaults.object(forKey: Keys.clipboardExpiry) == nil
-            ? .seconds30
-            : ClipboardExpiry(rawValue: defaults.integer(forKey: Keys.clipboardExpiry)) ?? .seconds30
-        haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
-        defaultMode = GeneratorMode(rawValue: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
-        onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
-        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+    // MARK: Partagés
+
+    /// La dernière politique lue dans le coffre. La changer : `VaultStore.setPolicy`.
+    private(set) var policy: PrivacyPolicy
+
+    var haptics: Bool {
+        didSet {
+            defaults.set(haptics, forKey: Keys.haptics)
+            changed(.haptics)
+        }
     }
 
-    /// Generator options are remembered between launches.
+    /// Le mode du générateur à l'ouverture de l'app.
+    var defaultMode: GeneratorMode {
+        didSet {
+            defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode)
+            changed(.generatorMode)
+        }
+    }
+
+    /// Augmente quand le coffre apporte d'autres options au générateur : les relire
+    /// (`GeneratorModel.reloadOptions`).
+    private(set) var optionsRevision = 0
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        biometricLock = defaults.object(forKey: Keys.biometricLock) as? Bool ?? true
+        onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
+        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+        haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
+        defaultMode = GeneratorMode(rawValue: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
+        policy = defaults.string(forKey: Keys.policy).flatMap { try? readPolicy(json: $0) }
+            ?? Self.firstPolicy(defaults)
+    }
+
+    /// La politique avant toute ouverture : celle par défaut, avec le délai du presse-papiers choisi
+    /// dans KeyForge 1. « Jamais » (0) n'existe plus, et devient le délai le plus long.
+    private static func firstPolicy(_ defaults: UserDefaults) -> PrivacyPolicy {
+        var policy = privacyLevels()[0].policy
+        let bounds = privacySettings().first { $0.setting == .clipboardClear }
+        if let old = defaults.object(forKey: Keys.clipboardExpiry) as? Int,
+           let shortest = bounds?.minSeconds, let longest = bounds?.maxSeconds {
+            policy.clipboardClear = old <= 0 ? longest : min(max(UInt32(clamping: old), shortest), longest)
+        }
+        return policy
+    }
+
+    /// Les options du générateur, en JSON.
     func load<T: Decodable>(_ type: T.Type, key: String) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
     }
 
-    func store<T: Encodable>(_ value: T, key: String) {
-        guard let data = try? JSONEncoder().encode(value), defaults.data(forKey: key) != data else { return }
+    /// Des options relues sans changement ne sont pas réécrites : elles repartiraient vers les
+    /// autres appareils, sans ce qu'une version plus récente y a ajouté.
+    func store<T: Codable & Equatable>(_ value: T, key: String) {
+        guard load(T.self, key: key) != value, let data = try? JSONEncoder().encode(value) else { return }
         defaults.set(data, forKey: key)
-        changed()
+        if let preference = SharedPreference.allCases.first(where: { $0.key == key }) { changed(preference) }
     }
 
-    // MARK: iCloud
+    // MARK: Le coffre
 
-    /// The shared preferences as they travel: each value in property-list form.
-    struct Snapshot: Codable, Equatable {
-        var changedAt: Date
-        var values: [String: Data]
+    func adopt(_ policy: PrivacyPolicy) {
+        if policy != self.policy { self.policy = policy }
+        defaults.set(try? writePolicy(policy: policy), forKey: Keys.policy)
     }
 
-    func snapshot() -> Snapshot {
-        var values: [String: Data] = [:]
-        for key in Self.syncedKeys {
-            if let object = defaults.object(forKey: key),
-               let data = try? PropertyListSerialization.data(fromPropertyList: object, format: .binary, options: 0) {
-                values[key] = data
+    /// Prend ce que le coffre contient, et rend ce qu'il faut y verser : les préférences changées
+    /// ici depuis, et celles que le coffre n'a jamais eues.
+    func reconcile(_ stored: [SharedPreference: String]) -> [SharedPreference: String] {
+        let pending = self.pending
+        var missing: [SharedPreference: String] = [:]
+        for preference in SharedPreference.allCases {
+            let own = text(preference)
+            if let value = stored[preference], !pending.contains(preference) {
+                if value != own { adopt(value, preference) }
+            } else if let own, own != stored[preference] {
+                missing[preference] = own
+            } else {
+                settle(preference)
             }
         }
-        return Snapshot(changedAt: defaults.object(forKey: Keys.changedAt) as? Date ?? .distantPast, values: values)
+        return missing
     }
 
-    /// Applies preferences from another device when they are newer than the local ones.
-    /// `true` when something changed (the generator then reloads its options).
-    @discardableResult
-    func apply(_ remote: Snapshot) -> Bool {
-        let local = snapshot()
-        guard remote.changedAt > local.changedAt, remote.values != local.values else { return false }
-        applying = true
-        defer { applying = false }
-        for (key, data) in remote.values where Self.syncedKeys.contains(key) {
-            if let object = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) {
-                defaults.set(object, forKey: key)
-            }
+    /// Les préférences changées ici, pas encore versées dans le coffre.
+    var unsaved: [SharedPreference: String] {
+        pending.reduce(into: [:]) { $0[$1] = text($1) }
+    }
+
+    /// Ces valeurs sont dans le coffre. Une valeur changée entre-temps reste à verser.
+    func markSaved(_ values: [SharedPreference: String]) {
+        for (preference, value) in values where text(preference) == value { settle(preference) }
+    }
+
+    private var pending: Set<SharedPreference> {
+        let names = defaults.stringArray(forKey: Keys.pending) ?? []
+        return Set(SharedPreference.allCases.filter { names.contains($0.key) })
+    }
+
+    private func changed(_ preference: SharedPreference) {
+        guard !isAdopting else { return }
+        defaults.set(pending.union([preference]).map(\.key).sorted(), forKey: Keys.pending)
+        onSharedChange?()
+    }
+
+    private func settle(_ preference: SharedPreference) {
+        guard pending.contains(preference) else { return }
+        defaults.set(pending.subtracting([preference]).map(\.key).sorted(), forKey: Keys.pending)
+    }
+
+    /// La valeur d'ici telle que le coffre la garde. `nil` : jamais choisie.
+    private func text(_ preference: SharedPreference) -> String? {
+        switch preference {
+        case .haptics:
+            (defaults.object(forKey: preference.key) as? Bool).map { $0 ? "true" : "false" }
+        case .generatorMode:
+            defaults.string(forKey: preference.key)
+        default:
+            defaults.data(forKey: preference.key).map { String(decoding: $0, as: UTF8.self) }
         }
-        defaults.set(remote.changedAt, forKey: Keys.changedAt)
-        clipboardExpiry = ClipboardExpiry(rawValue: defaults.integer(forKey: Keys.clipboardExpiry)) ?? clipboardExpiry
-        haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? haptics
-        defaultMode = GeneratorMode(rawValue: defaults.string(forKey: Keys.defaultMode) ?? "") ?? defaultMode
-        return true
     }
 
-    /// With iCloud sync: takes the other devices' newer preferences, or shares these
-    /// when they are the newest. `true` when preferences were taken from iCloud.
-    @discardableResult
-    func syncWithCloud() -> Bool {
-        guard let cloud, BrocolisVault().isSyncEnabled() else { return false }
-        let remote = (try? cloud.load()).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
-        if let remote, apply(remote) { return true }
-        let local = snapshot()
-        if remote == nil || local.changedAt > remote!.changedAt, let data = try? JSONEncoder().encode(local) {
-            try? cloud.save(data)
+    /// Une valeur illisible, d'une version plus récente peut-être, est laissée au coffre.
+    private func adopt(_ value: String, _ preference: SharedPreference) {
+        isAdopting = true
+        defer { isAdopting = false }
+        switch preference {
+        case .haptics:
+            if let value = Bool(value) { haptics = value }
+        case .generatorMode:
+            if let mode = GeneratorMode(rawValue: value) { defaultMode = mode }
+        default:
+            defaults.set(Data(value.utf8), forKey: preference.key)
+            optionsRevision += 1
         }
-        return false
     }
+}
 
-    /// A local change of a shared preference: dated, then shared a moment later (a
-    /// slider being dragged sends one update, not one per step).
-    private func changed() {
-        guard !applying else { return }
-        defaults.set(Date(), forKey: Keys.changedAt)
-        guard cloud != nil else { return }
-        pushTask?.cancel()
-        pushTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            self?.syncWithCloud()
+private extension SharedPreference {
+    /// Son nom dans `UserDefaults`.
+    var key: String {
+        switch self {
+        case .haptics: AppSettings.Keys.haptics
+        case .generatorMode: AppSettings.Keys.defaultMode
+        case .passwordOptions: AppSettings.Keys.passwordOptions
+        case .passphraseOptions: AppSettings.Keys.passphraseOptions
+        case .pinOptions: AppSettings.Keys.pinOptions
+        case .gibberishOptions: AppSettings.Keys.gibberishOptions
         }
     }
 }

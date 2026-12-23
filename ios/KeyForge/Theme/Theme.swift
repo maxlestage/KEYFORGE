@@ -216,12 +216,6 @@ enum Theme {
         endPoint: .bottomTrailing
     )
 
-    static let fire = LinearGradient(
-        colors: [.gold, .ember, .forgePink],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-
     /// Le dégradé du logo (violet → rose → orange, d'en bas à gauche à en haut à droite).
     static let logo = LinearGradient(
         colors: [Color(role: .logoStart), Color(role: .logoMiddle), Color(role: .logoEnd)],
@@ -235,7 +229,7 @@ enum Theme {
     static let columnWidth: CGFloat = 680
 }
 
-extension StrengthLevel {
+extension SecretStrength {
     var color: Color {
         switch self {
         case .veryWeak: Color(role: .strengthVeryWeak)
@@ -257,14 +251,11 @@ extension StrengthLevel {
     }
 }
 
-extension CharacterClass {
-    /// Colour of a character in a displayed secret.
-    var color: Color {
-        switch self {
-        case .uppercase, .lowercase: .textPrimary
-        case .digits: .gold
-        case .symbols: Color(role: .characterSymbol)
-        }
+extension Color {
+    /// La couleur d'un caractère d'un secret affiché : chiffres et symboles ressortent.
+    static func secret(_ character: Character) -> Color {
+        guard character.isASCII, !character.isLetter, !character.isWhitespace else { return .textPrimary }
+        return character.isNumber ? .gold : Color(role: .characterSymbol)
     }
 }
 

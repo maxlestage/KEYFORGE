@@ -30,7 +30,7 @@ enum PasswordsExport {
 
     /// Transfère `items` après le choix de la destination par l'utilisateur.
     @MainActor
-    static func export(_ items: [VaultItem]) async throws {
+    static func export(_ items: [ExportedLogin]) async throws {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             guard let window = UIApplication.shared.connectedScenes
@@ -65,12 +65,12 @@ enum PasswordsExport {
     #if compiler(>=6.2)
     /// Une entrée du coffre au format d'échange : identifiant, mot de passe, site.
     @available(iOS 26.0, *)
-    private static func importable(_ item: VaultItem) -> ASImportableItem {
+    private static func importable(_ item: ExportedLogin) -> ASImportableItem {
         let login = ASImportableCredential.BasicAuthentication(
             userName: ASImportableEditableField(id: nil, fieldType: .string, value: item.username, label: nil),
-            password: ASImportableEditableField(id: nil, fieldType: .concealedString, value: item.password, label: nil)
+            password: ASImportableEditableField(id: nil, fieldType: .concealedString, value: item.password.value, label: nil)
         )
-        let scope = siteURL(of: item).map { ASImportableCredentialScope(urls: [$0], androidApps: []) }
+        let scope = item.site.map { ASImportableCredentialScope(urls: [$0], androidApps: []) }
         return ASImportableItem(
             id: Data(item.id.uuidString.utf8),
             created: item.createdAt,
@@ -84,11 +84,4 @@ enum PasswordsExport {
         )
     }
     #endif
-
-    /// L'adresse du site, avec `https://` quand le champ n'a pas de schéma.
-    static func siteURL(of item: VaultItem) -> URL? {
-        let text = item.website.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        return URL(string: text.contains("://") ? text : "https://" + text)
-    }
 }

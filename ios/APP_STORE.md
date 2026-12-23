@@ -44,15 +44,17 @@ FORGEZ
 • Le hasard est celui de Brocolis 🥦 : le générateur cryptographique de l'iPhone.
 
 PROTÉGEZ
-• Un coffre pour vos identifiants (site, identifiant, mot de passe, notes, favoris), chiffré par Brocolis 🥦 (AES-256-GCM, clé de 256 bits propre au coffre), synchronisé seulement si vous l'activez.
+• Un coffre pour vos identifiants (sites, identifiant, mot de passe, notes, favoris), codes de validation et passkeys : chaque entrée est chiffrée à part, sous des clés de 256 bits, synchronisée seulement si vous l'activez.
 • Synchronisé sur tous vos appareils par votre trousseau iCloud, chiffré de bout en bout, comme l'app Mots de passe (en option).
-• La clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone : elle n'est libérée qu'après Face ID, Touch ID ou le code. Si vous activez la synchronisation, elle est alors dans votre trousseau iCloud et non plus dans la Secure Enclave.
-• Déverrouillé par Face ID, Touch ID ou le code, verrouillé dès que l'app passe en arrière-plan.
-• Presse-papiers effacé automatiquement, aperçu masqué dans le sélecteur d'apps.
+• Les clés du coffre sont gardées par la Secure Enclave, la puce de sécurité de l'iPhone : elles ne sont libérées qu'après Face ID, Touch ID ou le code. Elles restent sur l'appareil, même si vous activez la synchronisation : les éléments synchronisés ont leur propre clé, dans votre trousseau iCloud.
+• Déverrouillé par Face ID, Touch ID ou le code, verrouillé sans activité et en arrière-plan, après le délai que vous choisissez.
+• Une entrée supprimée reste trente jours dans la corbeille ; un mot de passe remplacé reste dans l'historique.
+• Presse-papiers effacé automatiquement, écran masqué dans le sélecteur d'apps et pendant un enregistrement ou une recopie d'écran.
 
 REMPLISSEZ
 • Activez KeyForge dans Réglages → Général → Remplissage automatique et mots de passe : vos identifiants sont proposés au-dessus du clavier dans Safari et vos apps.
 • Chaque mot de passe n'est rempli qu'après Face ID.
+• Passkeys : créez-les et connectez-vous avec KeyForge, sans mot de passe.
 • Codes de validation (2FA) : scannez le QR code du site, KeyForge calcule le code à 6 chiffres et le propose au-dessus du clavier (iOS 18 et plus récent).
 • Sur iOS 18 et plus récent, insérez un secret tout juste forgé dans n'importe quel champ.
 • Sur iOS 26.2 et plus récent, iOS propose d'enregistrer vos nouveaux identifiants directement dans KeyForge.
@@ -71,7 +73,7 @@ KeyForge ne contient aucun code réseau et ne collecte aucune donnée. Son code 
 **Nouveautés de cette version (4 000)**
 
 ```
-Première version de KeyForge : générateur, coffre protégé par Face ID, remplissage automatique dans Safari et vos apps, transfert vers l'app Mots de passe (iOS 26), partage chiffré en post-quantique, sauvegarde chiffrée et, en option, synchronisation par votre trousseau iCloud.
+Première version de KeyForge : générateur, coffre protégé par Face ID, remplissage automatique et passkeys dans Safari et vos apps, transfert vers l'app Mots de passe (iOS 26), partage chiffré en post-quantique, sauvegarde chiffrée et, en option, synchronisation par votre trousseau iCloud.
 ```
 
 ## Confidentialité de l'app (étiquette « Confidentialité »)
@@ -98,9 +100,11 @@ Faits techniques (ce n'est pas un avis juridique ; vérifiez auprès d'Apple et,
 France, de l'ANSSI) :
 
 - KeyForge utilise du chiffrement : **oui**.
-- Algorithmes **standard** uniquement : AES-256-GCM, X25519, Ed25519 (CryptoKit d'Apple),
-  ML-KEM-768 (FIPS 203), Argon2id (RFC 9106), SHA-256, SHA-3, HKDF.
-- Certains sont implémentés dans l'app (ML-KEM, Argon2id, SHA-3), en plus de ceux du système.
+- Algorithmes **standard** uniquement : XChaCha20-Poly1305 (coffre), AES-256-GCM, X25519, Ed25519,
+  ECDSA et ECDH P-256, ML-KEM-768 (FIPS 203), Argon2id (RFC 9106), SHA-1 (codes de validation),
+  SHA-256, SHA-512, SHA-3, HKDF.
+- Ils sont implémentés dans l'app (bibliothèques Rust publiques), sauf l'enveloppe des clés par la
+  Secure Enclave (P-256, HKDF, AES-256-GCM), qui passe par CryptoKit d'Apple.
 - Usage : protéger les secrets de l'utilisateur (coffre, sauvegarde, partage chiffré
   choisi par l'utilisateur). Pas de service de communication, aucun code réseau.
 
@@ -112,9 +116,10 @@ France, de l'ANSSI) :
 ```
 No account or sign-in: KeyForge works offline on the device.
 
-- By default, the vault is stored in the iOS Keychain (ThisDeviceOnly). It is unlocked with Face ID / Touch ID / passcode. On a device without a passcode, it opens directly.
-- iCloud sync is optional and off by default (KeyForge > Réglages > Synchroniser avec iCloud). When turned on, the encrypted vault and its key are stored as synchronizable items in the user's own iCloud Keychain; iOS carries them, and we have no access to them.
-- AutoFill: enable KeyForge in Settings > General > AutoFill & Passwords. Saved logins are then suggested in Safari; Face ID is required before any password is filled.
+- The vault is an encrypted database in the app's container, excluded from backups. Its keys are stored in the iOS Keychain (ThisDeviceOnly), wrapped by the Secure Enclave. It is unlocked with Face ID / Touch ID / passcode. On a device without a passcode, it opens directly.
+- While the screen is recorded or mirrored, the app shows only its logo, on purpose. To record it, turn off KeyForge > Réglages > Confidentialité > "Écran masqué pendant une capture".
+- iCloud sync is optional and off by default (KeyForge > Réglages > iCloud > Synchroniser avec iCloud). When turned on, encrypted items and a dedicated sync key are stored as synchronizable items in the user's own iCloud Keychain; the vault keys stay on the device; iOS carries them, and we have no access to them.
+- AutoFill: open KeyForge and create the vault once, then enable KeyForge in Settings > General > AutoFill & Passwords. Saved logins and passkeys are then suggested in Safari; Face ID is required before any password is filled or any passkey is used.
 - "Transfer to Passwords" (iOS 26 only) uses the system Credential Exchange sheet, only on user request.
 - The app makes no network requests; post-quantum encryption (X25519 + ML-KEM-768) is used only to protect secrets the user chooses to share or back up.
 ```
@@ -129,10 +134,11 @@ No account or sign-in: KeyForge works offline on the device.
 Merci de tester KeyForge ! Points à vérifier en priorité :
 
 1. Générateur : changez de mode, de longueur et d'options. Une phrase de 13 mots ou plus doit atteindre « Excellente ».
-2. Coffre : enregistrez un identifiant avec un site web (ex. github.com), passez l'app en arrière-plan puis rouvrez-la avec Face ID.
+2. Coffre : enregistrez un identifiant avec un site web (ex. github.com), verrouillez-le avec le cadenas puis rouvrez-le avec Face ID. Passez l'app en arrière-plan plus d'une minute : il doit être verrouillé.
 3. Remplissage automatique : Réglages → Général → Remplissage automatique et mots de passe → activez KeyForge. Dans Safari, sur la page de connexion du site enregistré, l'identifiant est proposé au-dessus du clavier ; Face ID est demandé avant de remplir. Sur iOS 18+ : Remplissage automatique → Mots de passe → KeyForge → « Insérer ».
-4. iOS 26 : KeyForge → Réglages → iPhone et Mots de passe → « Transférer vers l'app Mots de passe ».
-5. Sauvegarde chiffrée : exportez puis réimportez le coffre avec une phrase.
+4. iOS 26 : KeyForge → Réglages → Remplissage automatique → « Transférer vers l'app Mots de passe ».
+5. Sauvegarde chiffrée : Outils → Récupération → Sauvegarder maintenant, puis restaurez le fichier avec la phrase.
+6. Passkeys : sur un site qui en propose (ex. webauthn.io), créez une passkey dans KeyForge, puis reconnectez-vous avec elle.
 
 Signalez tout plantage ou écran incohérent avec une capture (bouton Commentaires de TestFlight). N'utilisez pas vos vrais mots de passe pendant la bêta.
 ```

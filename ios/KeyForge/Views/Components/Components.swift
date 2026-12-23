@@ -160,7 +160,9 @@ struct RoundAction: View {
                     .symbolEffect(.bounce, value: bounce)
                 Text(title)
                     .font(.caption.weight(.medium))
-                    .multilineTextAlignment(.center)
+                    // Quatre actions côte à côte : un mot rétrécit plutôt que de se couper.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(Color.textSecondary)
             }
         }
@@ -180,27 +182,21 @@ struct PressableStyle: ButtonStyle {
 
 // MARK: - Strength
 
-/// A bar that fills and changes colour with the entropy.
+/// Une barre qui se remplit et change de couleur avec l'entropie.
 struct StrengthBar: View {
-    let bits: Double
+    let strength: StrengthReading
     var height: CGFloat = 10
 
     var body: some View {
-        let level = StrengthLevel(bits: bits)
+        let color = strength.level.color
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.track)
                 Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [level.color.opacity(0.7), level.color],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(height, proxy.size.width * StrengthLevel.progress(bits: bits)))
-                    .shadow(color: level.color.opacity(0.6), radius: 6)
-                // Ticks at the level thresholds.
+                    .fill(LinearGradient(colors: [color.opacity(0.7), color], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(height, proxy.size.width * strength.gauge))
+                    .shadow(color: color.opacity(0.6), radius: 6)
+                // Les seuils des niveaux.
                 ForEach([28.0, 36, 60], id: \.self) { mark in
                     Rectangle()
                         .fill(Color.ink.opacity(0.7))
@@ -210,36 +206,55 @@ struct StrengthBar: View {
             }
         }
         .frame(height: height)
-        .animation(.spring(response: 0.55, dampingFraction: 0.75), value: bits)
+        .animation(.spring(response: 0.55, dampingFraction: 0.75), value: strength)
         .accessibilityElement()
         .accessibilityLabel("Robustesse")
-        .accessibilityValue("\(level.title), \(Int(bits)) bits")
+        .accessibilityValue("\(strength.title), \(Int(strength.bits)) bits")
     }
 }
 
-/// The level of a secret: an icon, its name and its entropy in bits.
+/// Le niveau d'un secret : une icône, son nom et son entropie en bits. Aux tailles d'accessibilité,
+/// l'entropie passe dessous : aucun des deux mots ne se coupe lettre par lettre.
 struct StrengthLabel: View {
-    let bits: Double
+    let strength: StrengthReading
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let level = StrengthLevel(bits: bits)
-        HStack(spacing: 8) {
-            Image(systemName: level.symbol)
-                .foregroundStyle(level.color)
-                .contentTransition(.symbolEffect(.replace))
-            Text(level.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(level.color)
-                .contentTransition(.interpolate)
-            Spacer()
-            Text("\(Int(bits.rounded()))")
-                .font(.subheadline.monospacedDigit().weight(.bold))
-                .contentTransition(.numericText(value: bits))
-            Text("bits")
-                .font(.caption)
-                .foregroundStyle(Color.textSecondary)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        layout {
+            HStack(spacing: 8) {
+                Image(systemName: strength.level.symbol)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(strength.title)
+                    .contentTransition(.interpolate)
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(strength.level.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("\(Int(strength.bits.rounded()))")
+                    .font(.subheadline.monospacedDigit().weight(.bold))
+                    .contentTransition(.numericText(value: strength.bits))
+                Text("bits")
+                    .font(.caption)
+                    .foregroundStyle(Color.textSecondary)
+            }
         }
-        .animation(.snappy, value: bits)
+        // Un mot rétrécit un peu avant de se couper.
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .animation(.snappy, value: strength)
+        // `StrengthBar`, qui l'accompagne toujours, le dit à VoiceOver.
+        .accessibilityHidden(true)
+    }
+}
+
+extension StrengthReading {
+    /// La solidité d'un mot de passe tapé. Rien n'est gardé ni envoyé.
+    static func of(_ password: SecretString) -> StrengthReading {
+        (try? reviewPassword(password: password).strength) ?? strengthOf(bits: 0)
     }
 }
 
@@ -249,6 +264,8 @@ struct StrengthLabel: View {
 /// symbols in pink. When it changes, it "decodes": random glyphs settle from left to right.
 struct SecretText: View {
     let value: String
+    /// Des points à la place du secret : VoiceOver le dit au lieu de les compter.
+    var isMasked = false
     var font: Font = .system(.title2, design: .monospaced).weight(.semibold)
     @State private var shown: [Character] = []
     @State private var task: Task<Void, Never>?
@@ -258,21 +275,17 @@ struct SecretText: View {
 
     var body: some View {
         shown.reduce(Text("")) { text, character in
-            text + Text(String(character)).foregroundColor(color(of: character))
+            text + Text(String(character)).foregroundColor(.secret(character))
         }
         .font(font)
         .multilineTextAlignment(.center)
         .lineLimit(nil)
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
-        .accessibilityLabel(Text(value))
+        .accessibilityLabel(Text(isMasked ? "Masqué" : value))
         .onAppear { shown = Array(value) }
         .onChange(of: value) { _, newValue in scramble(to: newValue) }
         .onDisappear { task?.cancel() }
-    }
-
-    private func color(of character: Character) -> Color {
-        CharacterClass.of(character)?.color ?? .textPrimary
     }
 
     private func scramble(to target: String) {
@@ -310,6 +323,13 @@ final class ToastCenter {
 
     private(set) var current: Toast?
     @ObservationIgnored private var dismissTask: Task<Void, Never>?
+
+    /// Un échec, dit tel que le cœur le dit. Un refus de s'authentifier ne s'affiche pas.
+    func show(_ error: any Error) {
+        guard error as? VaultStoreError != .authenticationRefused else { return }
+        Haptics.warning()
+        show(error.localizedDescription, symbol: "exclamationmark.triangle.fill")
+    }
 
     func show(_ message: String, symbol: String = "checkmark.circle.fill") {
         dismissTask?.cancel()
@@ -358,7 +378,7 @@ struct AnimatedCheck: View {
             Circle()
                 .strokeBorder(checked ? Color.clear : Color.outline, lineWidth: 1.5)
             Circle()
-                .fill(StrengthLevel.strong.color)
+                .fill(SecretStrength.strong.color)
                 .scaleEffect(checked ? 1 : 0.2)
                 .opacity(checked ? 1 : 0)
             CheckShape()

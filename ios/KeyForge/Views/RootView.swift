@@ -1,54 +1,74 @@
 import SwiftUI
 
-/// The boot screen at launch, then onboarding on the first launch or the app; a privacy
-/// screen hides everything as soon as the app is not in the foreground.
+/// L'écran de démarrage à chaque lancement, puis la présentation la première fois, ou l'app. Rien ne se
+/// voit dès que l'app n'est plus au premier plan.
 struct RootView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
     @Environment(GeneratorModel.self) private var generator
     @Environment(ToastCenter.self) private var toasts
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isSceneCaptured) private var isSceneCaptured
+    /// Où en est cette fenêtre.
+    @State private var navigation = AppNavigation()
     @State private var incomingCode: IncomingOneTimeCode?
     /// Vrai le temps de l'écran de démarrage, à chaque lancement de l'app.
-    @State private var booting = true
+    @State private var isBooting = true
 
     /// Ce que KeyForge a amorcé au lancement, vérifié pour de bon.
     private var bootSteps: [BootStep] {
-        let random = BrocolisHasard.bytes(16) != BrocolisHasard.bytes(16)
-        let words = generator.words.words.count
-        let vaultOK = vault.errorMessage == nil
+        let random = !generator.secret.value.isEmpty
+        let words = passphraseWords().count
         return [
             BootStep(id: 0, symbol: "dice.fill", label: "Hasard Brocolis 🥦", status: random ? "prêt" : "en panne", ok: random),
             BootStep(id: 1, symbol: "text.quote", label: "Liste de mots", status: "\(words) mots", ok: words > 0),
-            BootStep(
-                id: 2, symbol: "lock.shield.fill", label: "Coffre",
-                status: vaultOK ? (vault.isSealed ? "scellé" : "vide") : "à vérifier", ok: vaultOK
-            ),
-            BootStep(
-                id: 3, symbol: vault.isSyncEnabled ? "icloud.fill" : "cpu.fill", label: "Clé du coffre",
-                status: vault.isSyncEnabled ? "trousseau iCloud"
-                    : (vault.isEnclaveProtected ? "Secure Enclave" : (vault.isSealed ? "trousseau" : "à créer"))
-            ),
+        ] + vaultSteps
+    }
+
+    private var vaultSteps: [BootStep] {
+        // Pas encore lu : les lignes sont là, leur état arrive.
+        guard let status = vault.status else {
+            return [
+                BootStep(id: 2, symbol: "lock.shield.fill", label: "Coffre", status: "…"),
+                BootStep(id: 3, symbol: "key.fill", label: "Clés du coffre", status: "…"),
+            ]
+        }
+        let state: (text: String, ok: Bool) = switch status.state {
+        case .fresh: ("à créer", true)
+        case .upgrade, .closed(.upgrade): ("à mettre à jour", true)
+        case .closed: ("scellé", true)
+        case .blocked: ("à vérifier", false)
+        }
+        let key: (symbol: String, text: String) = switch status.protection {
+        case .none: ("key.slash.fill", "à créer")
+        case .keychain: ("key.fill", "trousseau")
+        case .secureEnclave: ("cpu.fill", "Secure Enclave")
+        }
+        return [
+            BootStep(id: 2, symbol: "lock.shield.fill", label: "Coffre", status: state.text, ok: state.ok),
+            BootStep(id: 3, symbol: key.symbol, label: "Clés du coffre", status: key.text),
         ]
     }
 
-    /// Au lancement et au retour dans l'app : l'état de la synchronisation iCloud (un autre
-    /// appareil a pu l'activer) et les réglages changés sur un autre appareil.
-    private func syncFromCloud() {
-        vault.refreshStatus()
-        if settings.syncWithCloud() { generator.reloadOptions() }
+    /// Au retour dans l'app aussi, le temps que le coffre se rouvre ou se verrouille.
+    private var isCovered: Bool {
+        vault.phase == .suspended || mustHideScreen(
+            policy: settings.policy, appActive: scenePhase == .active, screenCaptured: isSceneCaptured
+        )
     }
 
     var body: some View {
         ZStack {
-            if booting {
+            if isBooting {
                 BootView(steps: bootSteps) {
-                    withAnimation(.easeOut(duration: 0.4)) { booting = false }
+                    navigation.start(vault.status?.state)
+                    withAnimation(.easeOut(duration: 0.4)) { isBooting = false }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.12)))
                 .zIndex(30)
             } else if settings.onboardingDone {
                 MainShell()
+                    .accessibilityHidden(vault.upgradeReport != nil)
                     .transition(.opacity.combined(with: .scale(scale: 1.04)))
             } else {
                 OnboardingView {
@@ -59,10 +79,12 @@ struct RootView: View {
                 .transition(.opacity)
             }
 
-            if scenePhase != .active {
-                PrivacyOverlay()
-                    .transition(.opacity)
-                    .zIndex(10)
+            if let report = vault.upgradeReport, !isBooting {
+                UpgradeReportView(report: report) {
+                    withAnimation(.easeInOut(duration: 0.3)) { vault.dismissUpgradeReport() }
+                }
+                .transition(.opacity)
+                .zIndex(5)
             }
         }
         .overlay(alignment: .top) {
@@ -74,141 +96,32 @@ struct RootView: View {
                     .zIndex(20)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: scenePhase)
+        .background {
+            SceneGuard(isCovered: isCovered, appearance: settings.appearance) { vault.noteActivity() }
+                .accessibilityHidden(true)
+        }
+        // Taper au clavier ne touche pas la fenêtre.
+        .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification)) { _ in
+            vault.noteActivity()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in
+            vault.noteActivity()
+        }
         // Un lien ou un QR code de configuration d'un code de validation, ouvert par iOS
         // (KeyForge choisi dans « Configurer les codes dans »).
         .onOpenURL { url in
-            if let code = TOTP(uri: url.absoluteString) {
-                incomingCode = IncomingOneTimeCode(generator: code)
+            if let code = try? readOtp(text: SecretString(url.absoluteString)) {
+                incomingCode = IncomingOneTimeCode(details: code)
             } else {
                 toasts.show("Ce lien de code de validation est illisible", symbol: "exclamationmark.triangle.fill")
             }
         }
         .sheet(item: $incomingCode) { incoming in
-            OneTimeCodeSetupView(generator: incoming.generator)
+            OneTimeCodeSetupView(details: incoming.details)
         }
-        .task { syncFromCloud() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { syncFromCloud() }
-            if phase == .background {
-                // The decrypted entries and the session history leave memory.
-                vault.lock()
-                generator.clearHistory()
-            }
-        }
-    }
-}
-
-/// Shown in the app switcher and whenever the app is inactive.
-struct PrivacyOverlay: View {
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            Color.ink.opacity(0.6)
-            VStack(spacing: 14) {
-                LogoMark(size: 84, animated: false)
-                Text("KeyForge")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(Color.textPrimary)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Navigation
-
-/// Les destinations de l'app, dans l'ordre où elles sont présentées : les onglets de
-/// l'iPhone et la barre latérale de l'iPad viennent toutes deux de cette liste.
-enum AppDestination: String, CaseIterable, Identifiable, Hashable {
-    case generator, vault, analyzer, settings
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .generator: "Générer"
-        case .vault: "Coffre"
-        case .analyzer: "Analyse"
-        case .settings: "Réglages"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .generator: "wand.and.stars"
-        case .vault: "lock.shield.fill"
-        case .analyzer: "gauge.with.needle.fill"
-        case .settings: "gearshape.fill"
-        }
-    }
-
-    /// L'écran de la destination, le même sur iPhone et sur iPad.
-    @MainActor @ViewBuilder
-    var screen: some View {
-        switch self {
-        case .generator: GeneratorView()
-        case .vault: VaultView()
-        case .analyzer: AnalyzerView()
-        case .settings: SettingsView()
-        }
-    }
-}
-
-/// La coquille de l'app : des onglets sur iPhone, une barre latérale sur iPad. Elle dépend
-/// de l'appareil et non de la largeur : dans une fenêtre d'iPad étroite, la barre latérale
-/// se replie d'elle-même, sans refermer l'écran ni la saisie en cours.
-struct MainShell: View {
-    var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            SidebarShell()
-        } else {
-            TabShell()
-        }
-    }
-}
-
-private struct TabShell: View {
-    @State private var destination: AppDestination = .generator
-
-    var body: some View {
-        TabView(selection: $destination) {
-            ForEach(AppDestination.allCases) { item in
-                item.screen
-                    .tabItem { Label(item.title, systemImage: item.symbol) }
-                    .tag(item)
-            }
-        }
-        .onChange(of: destination) { _, _ in Haptics.selection() }
-    }
-}
-
-private struct SidebarShell: View {
-    /// La ligne choisie. iOS la vide quand on revient à la liste, dans une fenêtre étroite.
-    @State private var selection: AppDestination? = .generator
-    /// L'écran affiché : le dernier choisi.
-    @State private var destination: AppDestination = .generator
-    @State private var columns: NavigationSplitViewVisibility = .automatic
-    @State private var compactColumn: NavigationSplitViewColumn = .detail
-
-    var body: some View {
-        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
-            List(selection: $selection) {
-                ForEach(AppDestination.allCases) { item in
-                    NavigationLink(value: item) {
-                        Label(item.title, systemImage: item.symbol)
-                    }
-                }
-            }
-            .navigationTitle("KeyForge")
-        } detail: {
-            destination.screen
-        }
-        .onChange(of: selection) { _, new in
-            guard let new else { return }
-            destination = new
-            Haptics.selection()
-        }
+        .environment(navigation)
+        .task { await vault.refresh() }
+        // Le coffre a apporté d'autres options au générateur.
+        .onChange(of: settings.optionsRevision) { generator.reloadOptions() }
     }
 }

@@ -1,0 +1,410 @@
+import XCTest
+@testable import KeyForge
+
+/// Le module Coffre sans ses vues : saisir chaque type, lister, comparer, cocher. Contre le vrai cœur.
+final class VaultModuleTests: XCTestCase {
+    @MainActor
+    private func openStore() async throws -> VaultStore {
+        let (store, _) = try FakeDevice(self).store()
+        await store.refresh()
+        let isOpen = await store.proceed(with: .start)
+        XCTAssertTrue(isOpen)
+        return store
+    }
+
+    private func draft(_ kind: ItemKind, _ title: String = "", _ change: (inout ContentDraft) -> Void = { _ in }) throws -> ItemDraft {
+        var draft = try XCTUnwrap(ItemDraft(new: kind))
+        draft.title = title
+        change(&draft.content)
+        return draft
+    }
+
+    // MARK: Saisir
+
+    /// Chaque type s'enregistre, se relit, et une saisie sans changement ne touche à rien.
+    @MainActor
+    func testEveryKindRoundTrip() async throws {
+        let store = try await openStore()
+        let ssh = try await store.change(.none) { session in
+            let id = try session.createIdentity(name: "Mac", kind: .ssh(.ed25519))
+            return try session.exportIdentityPrivateKey(id: id, passphrase: "mots de la clé")
+        }
+        var card = PaymentDraft()
+        (card.holder, card.number, card.month, card.year) = (" Ada ", "4242 4242 4242 4242", 3, 2031)
+        var api = ApiSecretDraft()
+        (api.name, api.value, api.service, api.rotateEveryDays) = ("STRIPE_KEY", "sk_1", "Stripe", 90)
+        var codes = RecoveryDraft()
+        (codes.service, codes.list) = ("GitHub", "- aaaa\n\nbbbb\naaaa")
+        let contents: [ContentDraft] = [
+            .login(LoginDraft(username: "ada", password: "p")), .note("le code du garage"), .payment(card), .api(api),
+            .ssh(SshKeyDraft(privateKey: ssh, passphrase: "mots de la clé")),
+            .certificate(CertificateDraft(pem: Self.certificate, privateKey: Self.certificateKey)),
+            .otp(OtpDraft(text: "JBSW Y3DP EHPK 3PXP", account: "ada")), .recovery(codes),
+        ]
+        XCTAssertEqual(contents.map(\.kind).count, ContentDraft.kinds.count)
+        for content in contents {
+            var draft = try draft(content.kind, "Entrée") { $0 = content }
+            XCTAssertNil(draft.problem(since: nil), "\(content.kind)")
+            (draft.tags, draft.typedTag, draft.folder) = (["un"], " deux, ", "A/B")
+            draft.expiresAt = Date(timeIntervalSince1970: 1_900_000_000)
+            var field = FieldDraft()
+            (field.label, field.value, field.isHidden) = ("Agence", "0042", false)
+            draft.fields = [field, FieldDraft()]
+            let ids = try await store.create(draft)
+            let id = try XCTUnwrap(ids.first)
+            let item = try await store.item(id)
+            XCTAssertEqual(item.payload.kind, content.kind)
+            XCTAssertEqual(item.tags, ["un", "deux"])
+            XCTAssertEqual(item.folder, "A/B")
+            XCTAssertEqual(item.expiresAt, draft.expiresAt)
+            XCTAssertEqual(item.fields, [CustomField(label: "Agence", value: "0042", hidden: false)])
+
+            let same = ItemDraft(item)
+            var untouched = item
+            XCTAssertNil(same.problem(since: same))
+            XCTAssertTrue(try same.apply(to: &untouched, since: same))
+            XCTAssertEqual(untouched, item, "\(content.kind)")
+
+            // Seul le titre change : le contenu n'est pas relu ni réécrit.
+            var renamed = same
+            renamed.title = "Autre"
+            try await store.update(id, with: renamed, since: same)
+            let after = try await store.item(id)
+            XCTAssertEqual(after.title, "Autre")
+            XCTAssertEqual(after.payload, item.payload)
+
+            switch item.payload {
+            case .payment(let card):
+                XCTAssertEqual([card.holder, String(card.expiryMonth), String(card.expiryYear)], ["Ada", "3", "2031"])
+            case .apiSecret(let secret): XCTAssertEqual(secret.rotateEveryDays, 90)
+            case .sshKey(let key):
+                XCTAssertEqual(key.algorithm, "ssh-ed25519")
+                XCTAssertTrue(key.fingerprint.hasPrefix("SHA256:"))
+                XCTAssertEqual(key.privateKey, ssh)
+            case .certificate(let certificate):
+                XCTAssertTrue(certificate.subject.contains("exemple.fr"))
+                XCTAssertNotNil(certificate.notAfter)
+            case .otp(let otp):
+                let details = try readOtp(text: otp.uri)
+                XCTAssertEqual([details.issuer, details.account], ["Entrée", "ada"])
+            case .recovery(let codes): XCTAssertEqual(codes.codes.map(\.code), ["aaaa", "bbbb"])
+            default: break
+            }
+        }
+    }
+
+    func testWhatIsMissing() throws {
+        for kind in ContentDraft.kinds where kind != .login {
+            let empty = try draft(kind)
+            XCTAssertNotNil(empty.problem(since: nil), "\(kind)")
+            XCTAssertNotNil(try draft(kind, "Titre").problem(since: nil), "\(kind)")
+        }
+        XCTAssertNil(ItemDraft(new: .document))
+        XCTAssertNil(ItemDraft(new: .passkey))
+        // Le contenu donne son nom à l'entrée.
+        let link: SecretString = "otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME"
+        let code = try draft(.otp) { $0 = .otp(OtpDraft(text: link)) }
+        XCTAssertNil(code.problem(since: nil))
+        XCTAssertEqual(code.fullTitle, "ACME")
+        XCTAssertNotNil(try draft(.otp, "x") { $0 = .otp(OtpDraft(text: "pas un code")) }.problem(since: nil))
+        let site = try draft(.login) { content in
+            var login = LoginDraft(password: "p")
+            login.urls = ["www.banque.fr/compte"]
+            content = .login(login)
+        }
+        XCTAssertNil(site.problem(since: nil))
+        XCTAssertEqual(site.fullTitle, "www.banque.fr")
+        var unnamed = try draft(.secureNote, "Note") { $0 = .note("x") }
+        var field = FieldDraft()
+        field.value = "valeur"
+        unnamed.fields = [field]
+        XCTAssertNotNil(unnamed.problem(since: nil), "un champ rempli a un nom")
+    }
+
+    /// Une entrée venue d'ailleurs, incomplète, se renomme quand même.
+    func testIncompleteEntryStaysEditable() throws {
+        let item = newItem(vault: UUID(), title: "Vide", payload: .payment(Payment(holder: "Ada")))
+        let original = ItemDraft(item)
+        var draft = original
+        draft.isFavorite = true
+        XCTAssertNil(draft.problem(since: original))
+        draft.title = "  "
+        XCTAssertNotNil(draft.problem(since: original))
+    }
+
+    /// Une passkey ou un document : ce qui l'entoure se modifie, jamais son contenu.
+    func testFixedContent() throws {
+        let passkey = Payload.passkey(Passkey(
+            relyingParty: "a.fr", username: "ada", userHandle: SecretBytes(Data([1])), credentialId: Data([2]),
+            privateKey: SecretBytes(Data([3]))
+        ))
+        var item = newItem(vault: UUID(), title: "a.fr", payload: passkey)
+        let original = ItemDraft(item)
+        var draft = original
+        (draft.title, draft.notes) = ("Mon compte", "note")
+        XCTAssertNil(draft.problem(since: original))
+        XCTAssertTrue(try draft.apply(to: &item, since: original))
+        XCTAssertEqual(item.title, "Mon compte")
+        XCTAssertEqual(item.payload, passkey)
+    }
+
+    @MainActor
+    func testKindChangedMeanwhile() async throws {
+        let store = try await openStore()
+        let id = try await store.add(title: "x", payload: .secureNote(SecureNote(content: "a")))
+        let original = ItemDraft(try await store.item(id))
+        var draft = original
+        draft.content = .note("b")
+        try await store.change { session in
+            var item = try session.item(id: id)
+            item.payload = .login(Login(password: "p"))
+            _ = try session.saveItem(item: item)
+        }
+        do {
+            try await store.update(id, with: draft, since: original)
+            XCTFail("autre type")
+        } catch { XCTAssertEqual(error as? ItemEditError, .kindChanged) }
+    }
+
+    /// Les clés refusées le sont avec le message du cœur, et rien n'est écrit.
+    @MainActor
+    func testRefusedKeys() async throws {
+        let store = try await openStore()
+        for draft in [
+            try draft(.sshKey, "x") { $0 = .ssh(SshKeyDraft(privateKey: "pas une clé")) },
+            try draft(.certificate, "x") { $0 = .certificate(CertificateDraft(pem: "pas un certificat")) },
+        ] {
+            XCTAssertNil(draft.problem(since: nil))
+            do {
+                try await store.create(draft)
+                XCTFail("\(draft.kind)")
+            } catch { XCTAssertTrue(error is KeyForgeError) }
+        }
+        let items = try await store.items(ItemListing(state: .all).query())
+        XCTAssertEqual(items, [])
+    }
+
+    /// Un export de Google Authenticator donne une entrée par code.
+    @MainActor
+    func testExportGivesOneEntryPerCode() async throws {
+        let store = try await openStore()
+        let two: SecretString = "otpauth-migration://offline?data=CjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTACCjEKCkhlbGxvId6tvu8SGEV4YW1wbGU6YWxpY2VAZ29vZ2xlLmNvbRoHRXhhbXBsZTAC"
+        var draft = try draft(.otp) { $0 = .otp(OtpDraft(text: two)) }
+        XCTAssertNil(draft.problem(since: nil))
+        draft.tags = ["importé"]
+        let ids = try await store.create(draft)
+        XCTAssertEqual(ids.count, 2)
+        var listing = ItemListing()
+        listing.codes = true
+        let items = try await store.items(listing.query())
+        XCTAssertEqual(items.map(\.title), ["Example", "Example"])
+        XCTAssertEqual(items.map(\.tags), [["importé"], ["importé"]])
+        // Coffre fermé, depuis le générateur ou un lien : l'entrée s'y range quand même.
+        store.lock()
+        await eventually("fermé") { store.phase == .closed }
+        try await store.create(try self.draft(.secureNote, "Fermée") { $0 = .note("x") })
+        XCTAssertEqual(store.phase, .closed)
+    }
+
+    func testCardNumbers() {
+        var card = PaymentDraft()
+        card.number = "4242 4242 4242 4242"
+        XCTAssertFalse(card.looksMistyped)
+        card.number = "4242 4242 4242 4243"
+        XCTAssertTrue(card.looksMistyped)
+        card.number = "42"
+        XCTAssertFalse(card.looksMistyped, "encore en cours de frappe")
+        card.year = 2019
+        XCTAssertEqual(card.years(from: Date(timeIntervalSince1970: 1_800_000_000)).prefix(2), [2019, 2027])
+    }
+
+    // MARK: Codes de secours
+
+    @MainActor
+    func testRecoveryCodes() async throws {
+        let store = try await openStore()
+        var codes = RecoveryDraft()
+        codes.list = "aaaa\nbbbb\ncccc"
+        let ids = try await store.create(try draft(.recovery, "GitHub") { $0 = .recovery(codes) })
+        let id = try XCTUnwrap(ids.first)
+        func used() async throws -> [Bool] {
+            guard case .recovery(let codes) = try await store.item(id).payload else { return [] }
+            return codes.codes.map { $0.usedAt != nil }
+        }
+        let first = try await store.takeRecoveryCode(of: id)
+        XCTAssertEqual(first, "aaaa")
+        try await store.setRecoveryCode(2, "cccc", of: id, isUsed: true)
+        try await store.setRecoveryCode(2, "cccc", of: id, isUsed: true)
+        var state = try await used()
+        XCTAssertEqual(state, [true, false, true])
+        try await store.setRecoveryCode(0, "aaaa", of: id, isUsed: false)
+        state = try await used()
+        XCTAssertEqual(state, [false, false, true])
+        do {
+            try await store.setRecoveryCode(1, "autre", of: id, isUsed: true)
+            XCTFail("ce n'est plus le même code")
+        } catch { XCTAssertEqual(error as? ItemEditError, .codesChanged) }
+
+        // La liste retouchée garde les codes cochés.
+        let original = ItemDraft(try await store.item(id))
+        var draft = original
+        guard case .recovery(var list) = draft.content else { return XCTFail("type") }
+        list.list = "cccc\ndddd"
+        draft.content = .recovery(list)
+        try await store.update(id, with: draft, since: original)
+        state = try await used()
+        XCTAssertEqual(state, [true, false])
+    }
+
+    // MARK: Lister
+
+    @MainActor
+    func testListing() async throws {
+        let store = try await openStore()
+        let work = try await store.createVault(VaultDetails(name: "Travail"))
+        let bank = try await store.add(
+            title: "Banque", payload: .login(Login(password: "p", otp: "JBSWY3DPEHPK3PXP")), isFavorite: true
+        )
+        let note = try await store.add(title: "Note", payload: .secureNote(SecureNote(content: "x")), to: work)
+        try await store.setFolder("Maison/Clés", of: [note])
+        try await store.addTag("famille", to: [note, bank])
+        let old = try await store.add(title: "Vieux", payload: .secureNote(SecureNote(content: "x")))
+        try await store.setArchived([old], true)
+
+        var facets = try await store.facets(.active)
+        XCTAssertEqual(facets.count, 2)
+        XCTAssertEqual(facets.orderedKinds, [.login, .secureNote])
+        XCTAssertEqual([facets.favorites, facets.codes], [1, 1])
+        XCTAssertEqual(facets.tags, ["famille"])
+        XCTAssertEqual(facets.folders, ["Maison", "Maison/Clés"])
+
+        func titles(_ text: String = "", _ change: (inout ItemListing) -> Void) async throws -> [String] {
+            var listing = ItemListing()
+            change(&listing)
+            return try await store.items(listing.query(text)).map(\.title)
+        }
+        var found = try await titles { $0.vault = work }
+        XCTAssertEqual(found, ["Note"])
+        found = try await titles { $0.folder = "Maison" }
+        XCTAssertEqual(found, ["Note"])
+        found = try await titles { $0.folder = "" }
+        XCTAssertEqual(found, ["Banque"])
+        found = try await titles { $0.codes = true }
+        XCTAssertEqual(found, ["Banque"])
+        found = try await titles { $0.state = .archived }
+        XCTAssertEqual(found, ["Vieux"])
+        found = try await titles("fam") { $0.favorites = true }
+        XCTAssertEqual(found, ["Banque"])
+
+        // L'étiquette et le coffre disparaissent : le filtre aussi, au lieu d'une liste vide.
+        var listing = ItemListing(vault: work, tag: "famille")
+        XCTAssertTrue(listing.isFiltered)
+        XCTAssertEqual(listing.summary(vaults: store.vaults), "Travail · famille")
+        try await store.removeTag("famille", from: [note, bank])
+        try await store.deleteVault(work)
+        facets = try await store.facets(.active)
+        listing.forgetMissing(in: facets, vaults: store.vaults.map(\.id))
+        XCTAssertFalse(listing.isFiltered)
+        let copy = try await store.duplicate(bank)
+        let title = try await store.item(copy).title
+        XCTAssertEqual(title, "Banque (copie)")
+    }
+
+    func testSearchSortsByRelevance() {
+        XCTAssertEqual(ItemListing().query().sort, .title)
+        XCTAssertEqual(ItemListing().query(" ban ").sort, .relevance)
+        XCTAssertEqual(ItemListing().query(" ban ").text, "ban")
+        XCTAssertEqual(ItemListing(sort: .expiry).query("ban").sort, .expiry)
+        XCTAssertFalse(ItemListing(state: .trashed, sort: .updated).isFiltered)
+    }
+
+    // MARK: Documents
+
+    /// La copie de travail en clair ne survit ni à son effacement, ni au verrouillage.
+    @MainActor
+    func testDocuments() async throws {
+        let store = try await openStore()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = folder.appendingPathComponent("bail.txt"), second = folder.appendingPathComponent("bail 2.txt")
+        try Data("un".utf8).write(to: first)
+        try Data("deux".utf8).write(to: second)
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        let id = try await store.change {
+            try $0.addDocument(file: first, document: NewDocument(vault: home, mime: "text/plain", fileName: "bail.txt"))
+        }
+        let before = try await store.item(id)
+        try await store.change { _ = try $0.replaceDocument(id: id, file: second, fileName: "bail 2.txt", mime: "text/plain") }
+        try await store.read { try $0.verifyDocument(id: id) }
+        let after = try await store.item(id)
+        XCTAssertEqual(before.changes(to: after).map(\.label), ["Fichier", "Taille"])
+
+        let copy = try await store.read { try $0.exportDocument(id: id) }
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "deux")
+        try await store.read { try $0.clearExports() }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+
+        let versions = try await store.revisions(of: id)
+        let version = try XCTUnwrap(versions.first).id
+        let old = try await store.read { try $0.exportDocumentVersion(revision: version) }
+        XCTAssertEqual(try String(contentsOf: old, encoding: .utf8), "un")
+        store.lock()
+        await eventually("copie effacée au verrouillage") { !FileManager.default.fileExists(atPath: old.path) }
+    }
+
+    // MARK: Comparer
+
+    func testComparison() {
+        var old = newItem(vault: UUID(), title: "Banque", payload: .login(Login(
+            username: "ada", password: "ancien", urls: ["a.fr", "b.fr"], otp: "JBSWY3DPEHPK3PXP"
+        )))
+        old.notes = "note"
+        var new = old
+        XCTAssertEqual(old.changes(to: new), [])
+        new.favorite = true
+        XCTAssertEqual(old.changes(to: new), [], "le favori n'est pas une version")
+        new.title = "Ma banque"
+        new.notes = ""
+        new.payload = .login(Login(username: "ada", password: "neuf", urls: ["a.fr"], otp: "ABCDEFGHABCDEFGH"))
+        let changes = old.changes(to: new)
+        XCTAssertEqual(changes.map(\.label), ["Titre", "Mot de passe", "Code de validation", "Site web", "Notes"])
+        XCTAssertEqual(changes.map(\.before), ["Banque", "ancien", "", "b.fr", "note"])
+        XCTAssertEqual(changes.map(\.after), ["Ma banque", "neuf", "", nil, nil])
+        XCTAssertEqual(changes.map(\.kind), [.text, .password, .code, .text, .text])
+
+        let codes = newItem(vault: UUID(), title: "x", payload: .recovery(RecoveryCodes(service: "", codes: [RecoveryCode(code: "a")])))
+        var used = codes
+        used.payload = .recovery(RecoveryCodes(service: "", codes: [RecoveryCode(code: "a", usedAt: Date())]))
+        XCTAssertEqual(codes.changes(to: used), [])
+
+        let file = newItem(vault: UUID(), title: "x", payload: .document(Document(file: UUID(), fileName: "a.pdf", mime: "m", size: 1)))
+        var other = file
+        other.payload = .document(Document(file: UUID(), fileName: "a.pdf", mime: "m", size: 1))
+        XCTAssertEqual(file.changes(to: other).map(\.label), ["Fichier"])
+    }
+
+    // MARK: Certificat d'essai, sans aucun usage réel
+
+    private static let certificateKey: SecretString = """
+        -----BEGIN PRIVATE KEY-----
+        MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg1uAUTU8jmPY39Mag
+        usqsGFv2CKmw6YWgjA7ygoLwbyShRANCAATUOncbCMZXX6DQJEBe9GP8qpuNZYuT
+        Rw1d3yvf5K5az0b4e3uHR0tnfji8rAtdPA4HWHdC65njEiBg0Zv+L+UZ
+        -----END PRIVATE KEY-----
+        """
+
+    private static let certificate = """
+        -----BEGIN CERTIFICATE-----
+        MIIBgTCCASegAwIBAgIUcrvv4FITN0DL43xkc+WIyBsg/U4wCgYIKoZIzj0EAwIw
+        FTETMBEGA1UEAwwKZXhlbXBsZS5mcjAgFw0yNjEyMjMyMDEzNDJaGA8yMTI2MTEy
+        OTIwMTM0MlowFTETMBEGA1UEAwwKZXhlbXBsZS5mcjBZMBMGByqGSM49AgEGCCqG
+        SM49AwEHA0IABNQ6dxsIxldfoNAkQF70Y/yqm41li5NHDV3fK9/krlrPRvh7e4dH
+        S2d+OLysC108DgdYd0LrmeMSIGDRm/4v5RmjUzBRMB0GA1UdDgQWBBQ1qaWL2J6A
+        oHwJQiKy73991TialDAfBgNVHSMEGDAWgBQ1qaWL2J6AoHwJQiKy73991TialDAP
+        BgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIEuufVKLHfuTIuUiTI2p
+        vgXEm6375EeNR8rrKitFsy53AiEA5RVy8bPX3RI9w4dhSFUUeQkUePzxfmyDTYNA
+        vLFXysA=
+        -----END CERTIFICATE-----
+        """
+}

@@ -10,7 +10,7 @@ struct AutoFillRootView: View {
                 .background(Color.ink.ignoresSafeArea())
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Annuler") { model.onCancel?() }
+                        Button("Annuler") { model.cancel() }
                             .tint(.textPrimary)
                     }
                 }
@@ -21,32 +21,43 @@ struct AutoFillRootView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch model.request {
-        case .insertText:
-            ForgeInsertView { model.onInsert?($0) }
-                .navigationTitle("Forger un secret")
-                .navigationBarTitleDisplayMode(.inline)
-        case .configuration:
-            ConfiguredView { model.onConfigured?() }
-        case .list, .single, .codes, .singleCode, .save:
-            switch model.phase {
-            case .ready:
-                if case .save(let draft) = model.request {
-                    SaveView(model: model, draft: draft)
-                        .navigationTitle("KeyForge")
-                        .navigationBarTitleDisplayMode(.inline)
+        switch model.phase {
+        case .failed(let title, let message):
+            TroubleView(title: title, message: message, isConfiguring: model.request == .configuration) {
+                if model.request == .configuration {
+                    model.finishConfiguration()
                 } else {
-                    CredentialListView(model: model)
-                        .navigationTitle(model.siteName ?? (model.wantsCode ? "Codes de validation" : "KeyForge"))
-                        .navigationBarTitleDisplayMode(.inline)
-                }
-            case .failed(let message):
-                MessageView(symbol: "exclamationmark.triangle.fill", title: "Coffre indisponible", message: message)
-            case .locked, .unlocking:
-                LockedView(isUnlocking: model.phase == .unlocking) {
                     Task { await model.unlock() }
                 }
             }
+        case .locked, .unlocking:
+            LockedView(request: model.request, place: model.place, isUnlocking: model.phase == .unlocking) {
+                Task { await model.unlock() }
+            }
+        case .ready:
+            ready
+        case .answered:
+            Color.clear
+        }
+    }
+
+    @ViewBuilder
+    private var ready: some View {
+        switch model.request {
+        case .insertText:
+            ForgeInsertView { model.insert($0) }
+                .navigationTitle("Forger un secret")
+                .navigationBarTitleDisplayMode(.inline)
+        case .configuration:
+            ConfiguredView { model.finishConfiguration() }
+        case .save(let draft, let place):
+            SaveView(model: model, draft: draft, place: place)
+                .navigationTitle("KeyForge")
+                .navigationBarTitleDisplayMode(.inline)
+        case .list, .single, .codes, .singleCode, .signIn, .create:
+            CredentialListView(model: model)
+                .navigationTitle(model.place.name ?? (model.wantsCode ? "Codes de validation" : "KeyForge"))
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -54,29 +65,28 @@ struct AutoFillRootView: View {
 // MARK: Verrouillé
 
 private struct LockedView: View {
+    let request: AutoFillModel.Request
+    let place: AutofillPlace
     let isUnlocking: Bool
     let unlock: () -> Void
 
     var body: some View {
         VStack(spacing: 22) {
             Spacer()
-            Image(systemName: BiometricAuth.symbol)
+            Image(systemName: isCreating ? "person.badge.key.fill" : BiometricAuth.symbol)
                 .font(.system(size: 54, weight: .semibold))
                 .foregroundStyle(Theme.ember)
                 .symbolEffect(.pulse, isActive: isUnlocking)
-            Text("Coffre KeyForge verrouillé")
+                .accessibilityHidden(true)
+            Text(title)
                 .font(.title3.bold())
-            Text("Déverrouillez-le pour remplir ce champ.")
+                .multilineTextAlignment(.center)
+            Text(explanation)
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
             Button(action: unlock) {
-                Label("Déverrouiller avec \(BiometricAuth.label)", systemImage: BiometricAuth.symbol)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(Color.onAccent)
+                ForgeLabel("Continuer avec \(BiometricAuth.label)", symbol: BiometricAuth.symbol)
             }
             .disabled(isUnlocking)
             .padding(.horizontal, 32)
@@ -87,103 +97,255 @@ private struct LockedView: View {
         .scrollsWhenTooTall()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var isCreating: Bool {
+        if case .create = request { true } else { false }
+    }
+
+    private var title: String {
+        switch request {
+        case .create: "Créer une passkey pour \(place.name ?? "ce site")"
+        case .signIn: "Se connecter à \(place.name ?? "ce site")"
+        default: "Coffre KeyForge verrouillé"
+        }
+    }
+
+    private var explanation: String {
+        switch request {
+        case .create(let creation):
+            "Compte : \(creation.request.username). La passkey est gardée dans votre coffre KeyForge et remplace le mot de passe sur ce site."
+        case .signIn: "Confirmez pour utiliser votre passkey."
+        case .save: "Déverrouillez-le pour enregistrer cet identifiant."
+        case .configuration: "Déverrouillez-le pour proposer vos identifiants au-dessus du clavier."
+        default: "Déverrouillez-le pour remplir ce champ."
+        }
+    }
+}
+
+/// Le libellé d'un bouton d'accent, sur toute la largeur.
+private struct ForgeLabel: View {
+    let title: String
+    let symbol: String?
+
+    init(_ title: String, symbol: String? = nil) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        Group {
+            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+        }
+        .font(.headline)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+        .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .foregroundStyle(Color.onAccent)
+    }
 }
 
 // MARK: Liste
 
 private struct CredentialListView: View {
     @Bindable var model: AutoFillModel
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let sections = model.sections
         List {
-            if !sections.suggested.isEmpty {
+            if let notice {
                 Section {
-                    ForEach(sections.suggested) { row($0) }
+                    Label(notice, systemImage: "info.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Color.textSecondary)
+                        .listRowBackground(Color.surface)
+                }
+            }
+            if !model.visiblePasskeys.isEmpty {
+                Section {
+                    ForEach(model.visiblePasskeys, id: \.credentialId) { passkey in
+                        PasskeyRow(passkey: passkey) { Task { await model.choose(passkey) } }
+                    }
+                } header: {
+                    Text("Passkeys").formNote()
+                }
+            }
+            if !model.list.suggested.isEmpty {
+                Section {
+                    ForEach(model.list.suggested) { EntryRow(model: model, entry: $0, isSuggested: true) }
                 } header: {
                     Text("Pour ce site").formNote()
                 }
             }
-            if !sections.others.isEmpty {
+            if !model.list.others.isEmpty {
                 Section {
-                    ForEach(sections.others) { row($0) }
+                    ForEach(model.list.others) { EntryRow(model: model, entry: $0, isSuggested: false) }
                 } header: {
-                    Text(sections.suggested.isEmpty
-                        ? (model.wantsCode ? "Vos codes de validation" : "Votre coffre")
-                        : (model.wantsCode ? "Autres codes" : "Autres identifiants"))
+                    Text(othersTitle).formNote()
+                } footer: {
+                    Text("Ces entrées ne sont pas celles de ce site : KeyForge demande confirmation avant de les remplir.")
                         .formNote()
                 }
             }
         }
         .scrollContentBackground(.hidden)
         .searchable(text: $model.search, prompt: "Rechercher dans le coffre")
-        .overlay {
-            if sections.suggested.isEmpty && sections.others.isEmpty {
-                if model.wantsCode && model.search.isEmpty {
-                    MessageView(
-                        symbol: "clock.badge.checkmark",
-                        title: "Aucun code de validation",
-                        message: "Ajoutez un code de validation à une entrée dans l'app KeyForge : il apparaîtra ici."
-                    )
-                } else {
-                    MessageView(
-                        symbol: model.items.isEmpty ? "tray" : "magnifyingglass",
-                        title: model.items.isEmpty ? "Coffre vide" : "Aucun résultat",
-                        message: model.items.isEmpty
-                            ? "Enregistrez vos identifiants dans l'app KeyForge : ils apparaîtront ici."
-                            : "Aucune entrée ne correspond à « \(model.search) »."
-                    )
-                }
-            }
+        .task(id: model.search) { await model.refresh() }
+        .overlay { if isEmpty { emptyMessage } }
+        .alert(
+            "Ce n'est pas le site de cette entrée", isPresented: isWarning, presenting: model.chosenElsewhere
+        ) { entry in
+            Button("Remplir quand même", role: .destructive) { Task { await model.giveElsewhere(entry) } }
+            Button("Annuler", role: .cancel) {}
+        } message: { entry in
+            Text(model.warning(for: entry))
         }
     }
 
-    private func row(_ item: VaultItem) -> some View {
+    private var isWarning: Binding<Bool> {
+        Binding(get: { model.chosenElsewhere != nil }, set: { if !$0 { model.chosenElsewhere = nil } })
+    }
+
+    private var notice: String? {
+        if model.isKeyForge1 {
+            return "KeyForge a été mis à jour. Ouvrez l'app une fois : d'ici là, vos identifiants se remplissent, mais rien ne peut être enregistré."
+        }
+        if model.hasUnreadableDeposits {
+            return "Un enregistrement récent n'est pas lisible ici. Il est gardé : ouvrez l'app KeyForge pour le retrouver."
+        }
+        if let app = model.place.app {
+            return "\(app) n'est lié à aucun site : KeyForge ne peut pas savoir quel identifiant lui revient."
+        }
+        return nil
+    }
+
+    private var othersTitle: String {
+        if model.list.suggested.isEmpty && model.passkeys.isEmpty {
+            return model.wantsCode ? "Vos codes de validation" : "Votre coffre"
+        }
+        return model.wantsCode ? "Autres codes" : "Autres identifiants"
+    }
+
+    private var isEmpty: Bool {
+        model.list.suggested.isEmpty && model.list.others.isEmpty && model.visiblePasskeys.isEmpty
+    }
+
+    @ViewBuilder
+    private var emptyMessage: some View {
+        if !model.search.isEmpty {
+            MessageView(
+                symbol: "magnifyingglass", title: "Aucun résultat",
+                message: "Aucune entrée ne correspond à « \(model.search) »."
+            )
+        } else if model.wantsCode {
+            MessageView(
+                symbol: "clock.badge.checkmark", title: "Aucun code de validation",
+                message: "Ajoutez un code de validation à une entrée dans l'app KeyForge : il apparaîtra ici."
+            )
+        } else {
+            MessageView(
+                symbol: "tray", title: "Aucun identifiant",
+                message: "Enregistrez vos identifiants dans l'app KeyForge : ils apparaîtront ici."
+            )
+        }
+    }
+}
+
+private struct EntryRow: View {
+    let model: AutoFillModel
+    let entry: AutofillEntry
+    let isSuggested: Bool
+
+    var body: some View {
         Button {
-            model.choose(item)
+            Task { await model.choose(entry) }
         } label: {
-            HStack(spacing: 14) {
-                Text(item.initial)
-                    .font(.headline)
-                    .foregroundStyle(Color.onAccent)
-                    .frame(width: 40, height: 40)
-                    .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(item.title.isEmpty ? item.displayHost : item.title)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.textPrimary)
-                        if item.isFavorite {
-                            Image(systemName: "star.fill")
-                                .font(.caption2)
-                                .foregroundStyle(Color.gold)
-                        }
-                    }
-                    Text(item.username.isEmpty ? item.displayHost : item.username)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.textSecondary)
-                }
-                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-                Spacer()
-                if model.wantsCode, let generator = item.oneTimeCode {
-                    // Le code du moment, rafraîchi chaque seconde.
-                    TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                        Text(generator.displayCode(at: timeline.date))
-                            .font(.system(.body, design: .monospaced).weight(.semibold))
-                            .foregroundStyle(Color.gold)
-                            .contentTransition(.numericText())
-                    }
+            RowLabel(
+                title: entry.title.isEmpty ? entry.site ?? "Sans titre" : entry.title,
+                subtitle: entry.username.isEmpty ? entry.site ?? "" : entry.username
+            ) {
+                if model.wantsCode && isSuggested {
+                    LiveCode(model: model, entry: entry)
                 } else {
-                    Image(systemName: "key.fill")
+                    Image(systemName: model.wantsCode ? "clock.fill" : "key.fill")
                         .foregroundStyle(Color.ember)
                 }
             }
-            .contentShape(Rectangle())
         }
         .listRowBackground(Color.surface)
-        .accessibilityLabel("\(item.title), \(item.username)")
+        .accessibilityLabel([entry.title, entry.username].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHint(model.wantsCode ? "Remplit le code de validation" : "Remplit cet identifiant et son mot de passe")
+    }
+}
+
+private struct PasskeyRow: View {
+    let passkey: PasskeyChoice
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            RowLabel(title: passkey.username.isEmpty ? passkey.title : passkey.username, subtitle: passkey.title) {
+                Image(systemName: "person.badge.key.fill").foregroundStyle(Color.ember)
+            }
+        }
+        .listRowBackground(Color.surface)
+        .accessibilityLabel("Passkey, \(passkey.username), \(passkey.title)")
+        .accessibilityHint("Se connecte avec cette passkey")
+    }
+}
+
+private struct RowLabel<Accessory: View>: View {
+    let title: String
+    let subtitle: String
+    @ViewBuilder let accessory: Accessory
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(title.trimmingCharacters(in: .whitespaces).prefix(1).uppercased())
+                .font(.headline)
+                .foregroundStyle(Color.onAccent)
+                .frame(width: 40, height: 40)
+                .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.textPrimary)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.textSecondary)
+                }
+            }
+            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+            Spacer()
+            accessory
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+/// Le code du moment. Un code à compteur ne se montre pas : le demander le consomme.
+private struct LiveCode: View {
+    let model: AutoFillModel
+    let entry: AutofillEntry
+    @State private var code: SecretString?
+
+    var body: some View {
+        Group {
+            if let code {
+                Text(groupedCode(code: code).value)
+                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .foregroundStyle(Color.gold)
+                    .contentTransition(.numericText())
+            } else {
+                Image(systemName: "number").foregroundStyle(Color.ember)
+            }
+        }
+        .task {
+            while !Task.isCancelled, let live = await model.liveCode(of: entry) {
+                code = live.code
+                try? await Task.sleep(for: .seconds(max(1, live.seconds)))
+            }
+        }
     }
 }
 
@@ -192,10 +354,11 @@ private struct CredentialListView: View {
 /// La confirmation d'un enregistrement demandé par iOS : ce qui sera ajouté ou remplacé.
 private struct SaveView: View {
     let model: AutoFillModel
-    let draft: SaveDraft
+    let draft: SaveRequest
+    let place: AutofillPlace
 
-    private var updated: VaultItem? {
-        if case .update(let item) = model.savePlan { return item }
+    private var updated: AutofillEntry? {
+        if case .update(let entry) = model.savePlan { return entry }
         return nil
     }
 
@@ -208,32 +371,32 @@ private struct SaveView: View {
             Text(updated == nil ? "Enregistrer dans KeyForge ?" : "Mettre à jour dans KeyForge ?")
                 .font(.title3.bold())
             VStack(alignment: .leading, spacing: 12) {
-                line("Site", AutoFillMatch.host(of: draft.service), symbol: "globe")
-                if !draft.user.isEmpty {
-                    line("Identifiant", draft.user, symbol: "person.fill")
+                if let name = place.name {
+                    line(
+                        place.sites.isEmpty ? "App" : "Site", name,
+                        symbol: place.sites.isEmpty ? "app.fill" : "globe"
+                    )
                 }
-                line("Mot de passe", String(repeating: "•", count: min(draft.password.count, 20)), symbol: "key.fill")
+                if !draft.username.isEmpty {
+                    line("Identifiant", draft.username, symbol: "person.fill")
+                }
+                line("Mot de passe", "••••••••••••", symbol: "key.fill")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .forgeCard()
             if let updated {
-                Text("Le mot de passe de « \(updated.title) » sera remplacé par celui-ci.")
+                Text("Le mot de passe de « \(updated.title) » sera remplacé par celui-ci. L'ancien reste dans l'historique de l'entrée.")
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
                     .multilineTextAlignment(.center)
             }
             Button {
-                model.confirmSave()
+                Task { await model.confirmSave() }
             } label: {
-                Label(updated == nil ? "Enregistrer" : "Mettre à jour", systemImage: "lock.shield.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(Color.onAccent)
+                ForgeLabel(updated == nil ? "Enregistrer" : "Mettre à jour", symbol: "lock.shield.fill")
             }
             Button {
-                model.onCancel?()
+                model.cancel()
             } label: {
                 Text("Ne pas enregistrer")
                     .foregroundStyle(Color.textSecondary)
@@ -260,10 +423,10 @@ private struct SaveView: View {
 // MARK: Forger et insérer
 
 private struct ForgeInsertView: View {
-    let insert: (String) -> Void
+    let insert: (SecretString) -> Void
     @State private var mode: GeneratorMode = .password
-    @State private var secret = ""
-    @State private var bits = 0.0
+    @State private var forged: ForgedSecret?
+    @State private var attempt = 0
 
     var body: some View {
         VStack(spacing: 20) {
@@ -273,22 +436,23 @@ private struct ForgeInsertView: View {
             .pickerStyle(.segmented)
 
             VStack(alignment: .leading, spacing: 12) {
-                Text(secret)
+                Text(forged?.value.value ?? " ")
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
                     .foregroundStyle(Color.textPrimary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentTransition(.numericText())
-                let level = StrengthLevel(bits: bits)
-                Label("\(level.title) · \(Int(bits.rounded())) bits", systemImage: level.symbol)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(level.color)
+                if let strength = forged?.strength {
+                    Label("\(strength.title) · \(Int(strength.bits.rounded())) bits", systemImage: strength.level.symbol)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(strength.level.color)
+                }
             }
             .forgeCard()
 
             AdaptiveRow {
                 Button {
-                    forge()
+                    attempt += 1
                 } label: {
                     Label("Reforger", systemImage: "arrow.triangle.2.circlepath")
                         .frame(maxWidth: .infinity)
@@ -297,15 +461,11 @@ private struct ForgeInsertView: View {
                         .foregroundStyle(Color.textPrimary)
                 }
                 Button {
-                    insert(secret)
+                    if let forged { insert(forged.value) }
                 } label: {
-                    Label("Insérer", systemImage: "text.insert")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(Color.onAccent)
+                    ForgeLabel("Insérer", symbol: "text.insert")
                 }
+                .disabled(forged == nil)
             }
 
             Text("Pensez à enregistrer ce nouveau mot de passe dans votre coffre KeyForge.")
@@ -317,30 +477,19 @@ private struct ForgeInsertView: View {
         .padding(20)
         .forgeColumn()
         .scrollsWhenTooTall()
-        .onAppear(perform: forge)
-        .onChange(of: mode) { forge() }
+        .task(id: [mode.rawValue, String(attempt)]) { await forge() }
     }
 
-    /// Le même moteur que l'app, avec ses réglages par défaut.
-    private func forge() {
-        switch mode {
-        case .password:
-            let options = PasswordOptions()
-            secret = Generator.password(options)
-            bits = Generator.passwordEntropy(options)
-        case .passphrase:
-            let options = PassphraseOptions()
-            secret = Generator.passphrase(options, words: .bundled)
-            bits = Generator.passphraseEntropy(options, words: .bundled)
-        case .pin:
-            let options = PinOptions()
-            secret = Generator.pin(options)
-            bits = Generator.pinEntropy(options)
-        case .gibberish:
-            let options = GibberishOptions()
-            secret = Generator.gibberish(options)
-            bits = Generator.gibberishEntropy(options)
+    /// Le même moteur que l'app, avec ses réglages par défaut : l'extension ne lit pas les vôtres.
+    private func forge() async {
+        let recipe = switch mode {
+        case .password: PasswordOptions().recipe
+        case .passphrase: PassphraseOptions().recipe
+        case .pin: PinOptions().recipe
+        case .gibberish: GibberishOptions().recipe
         }
+        let secret = await Task.detached { try? forgeSecret(recipe: recipe) }.value
+        if !Task.isCancelled { forged = secret }
     }
 }
 
@@ -355,20 +504,15 @@ private struct ConfiguredView: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.system(size: 56, weight: .semibold))
                 .foregroundStyle(Theme.ember)
-            Text("KeyForge remplit vos mots de passe")
+            Text("KeyForge remplit vos mots de passe et vos passkeys")
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
-            Text("Vos identifiants KeyForge sont proposés au-dessus du clavier, dans Safari et dans vos apps. Chaque mot de passe reste dans le coffre et n'en sort qu'après \(BiometricAuth.label).")
+            Text("Vos identifiants KeyForge sont proposés au-dessus du clavier, dans Safari et dans vos apps. Chaque secret reste dans KeyForge et n'en sort qu'après \(BiometricAuth.label).")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
             Button(action: done) {
-                Text("Terminé")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-                    .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(Color.onAccent)
+                ForgeLabel("Terminé")
             }
             .padding(.top, 8)
             Spacer()
@@ -376,6 +520,41 @@ private struct ConfiguredView: View {
         .padding(28)
         .forgeColumn()
         .scrollsWhenTooTall()
+    }
+}
+
+/// Rien ne peut être rempli : pourquoi, et quoi faire. iOS ne laisse pas une extension de remplissage
+/// ouvrir son app : le texte dit de le faire.
+private struct TroubleView: View {
+    let title: String
+    let message: String
+    let isConfiguring: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "exclamationmark.shield.fill")
+                .font(.system(size: 50, weight: .semibold))
+                .foregroundStyle(Theme.ember)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title3.bold())
+                .multilineTextAlignment(.center)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(Color.textSecondary)
+                .multilineTextAlignment(.center)
+            Button(action: retry) {
+                ForgeLabel(isConfiguring ? "Terminé" : "Réessayer")
+            }
+            .padding(.top, 8)
+            Spacer()
+        }
+        .padding(28)
+        .forgeColumn()
+        .scrollsWhenTooTall()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

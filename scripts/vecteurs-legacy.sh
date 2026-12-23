@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Produit vectors/legacy avec le VRAI code Swift de KeyForge 1 (ios/KeyForge/Core), compilé
+# Produit vectors/legacy avec le VRAI code Swift de KeyForge 1 (legacy-vectors/keyforge-1), compilé
 # sur Linux, puis fait relire à ce même code une sauvegarde écrite par le cœur Rust.
 #
 #     scripts/vecteurs-legacy.sh [dossier de travail]
@@ -8,9 +8,6 @@
 # faite avec RustCrypto dans une crate jetable du dossier de travail (jamais dans le
 # dépôt), fournit AES-GCM, X25519, Ed25519, PBKDF2 et HMAC. Le hasard est reproductible :
 # relancer le script redonne les mêmes fichiers.
-#
-# KEYFORGE_1=<révision git> prend le code Swift d'une révision passée, quand l'app actuelle
-# n'est plus KeyForge 1.
 set -euo pipefail
 
 racine="$(cd "$(dirname "$0")/.." && pwd)"
@@ -154,16 +151,8 @@ C
 printf 'module CLegacy { header "legacy.h" export * }\n' > "$travail/include/module.modulemap"
 cargo build --release --quiet --manifest-path "$travail/shim/Cargo.toml"
 
-# --- Le code de l'app -----------------------------------------------------------------
-fichiers=(Argon2 Blake2b Brocolis BrocolisHasard BrocolisV4 Keccak MLKEM SHA256 TOTP VaultItem VaultSeal)
-for f in "${fichiers[@]}"; do
-    chemin="ios/KeyForge/Core/$f.swift"
-    if [[ -n "${KEYFORGE_1:-}" ]]; then
-        git -C "$racine" show "$KEYFORGE_1:$chemin" > "$travail/swift/$f.swift"
-    else
-        cp "$racine/$chemin" "$travail/swift/$f.swift"
-    fi
-done
+# --- Le code de KeyForge 1 ------------------------------------------------------------
+cp "$sources"/keyforge-1/*.swift "$travail/swift/"
 # Seul changement : TOTP.swift importe CryptoKit, que l'adaptateur remplace.
 sed -i '/^import CryptoKit$/d' "$travail/swift/TOTP.swift"
 cp "$sources"/*.swift "$travail/swift/"

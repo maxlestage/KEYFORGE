@@ -5,68 +5,327 @@ import XCTest
 
 /// Les écrans, dessinés dans l'app pendant les tests et joints aux résultats : la CI les
 /// publie (artefact « KeyForge-captures »), pour les regarder sans Mac ni appareil.
+///
+/// Le coffre est vrai, ouvert sur un appareil simulé (`FakeDevice`), rempli de données inventées.
 @MainActor
 final class ScreenshotTests: XCTestCase {
-    private static let phone = CGSize(width: 402, height: 874)
-    private static let pad = CGSize(width: 1032, height: 1376)
+    private nonisolated static let phone = CGSize(width: 402, height: 874)
+    /// Une page entière, plus haute que l'écran.
+    private nonisolated static let tall = CGSize(width: 402, height: 2_600)
+    private nonisolated static let pad = CGSize(width: 1_032, height: 1_376)
+    /// Un iPad couché.
+    private nonisolated static let wide = CGSize(width: 1_376, height: 1_032)
 
-    private let settings = AppSettings(defaults: UserDefaults(suiteName: "ScreenshotTests")!, cloud: nil)
-    private let entry = VaultItem(
-        title: "Banque", username: "ada@example.com", website: "https://banque.example",
-        password: "Tr0uv3-moi!Si_tu(Peux)", notes: "Code client 0042",
-        totp: "otpauth://totp/Banque:ada?secret=JBSWY3DPEHPK3PXP&issuer=Banque", isFavorite: true
-    )
+    /// Ce que les écrans lisent dans leur environnement.
+    private struct Stage {
+        let vault: VaultStore
+        let settings: AppSettings
+        let generator: GeneratorModel
 
-    func testScreens() throws {
-        try shoot("generer", GeneratorView())
-        try shoot("coffre", VaultView())
-        try shoot("analyse", AnalyzerView())
-        try shoot("reglages", SettingsView())
-        try shoot("accueil", OnboardingView {})
-        try shoot("editeur", VaultEditView(item: entry, isNew: false) { _ in })
+        @MainActor
+        init(_ device: FakeDevice) {
+            (vault, settings) = device.store()
+            generator = GeneratorModel(settings: settings)
+        }
     }
 
-    /// Les très grands textes : rien ne doit disparaître ni se chevaucher.
-    func testLargestText() throws {
-        try shoot("generer-grand", GeneratorView().dynamicTypeSize(.accessibility3), styles: [.light])
-        try shoot("reglages-grand", SettingsView().dynamicTypeSize(.accessibility3), styles: [.light])
+    /// Un écran à dessiner.
+    private struct Shot {
+        var name: String
+        var screen: AnyView
+        var size: CGSize
+        var styles: [UIUserInterfaceStyle]
+        var navigation: AppNavigation
     }
 
-    func testWideScreen() throws {
-        try shoot("generer-ipad", GeneratorView(), size: Self.pad, styles: [.light])
-        try shoot("reglages-ipad", SettingsView(), size: Self.pad, styles: [.dark])
+    /// `isLarge` : en très grand texte ; une seule apparence suffit.
+    private func shot(
+        _ name: String, _ screen: some View, size: CGSize = phone, isLarge: Bool = false,
+        styles: [UIUserInterfaceStyle] = [.light, .dark], _ prepare: (AppNavigation) -> Void = { _ in }
+    ) -> Shot {
+        let navigation = AppNavigation()
+        prepare(navigation)
+        return Shot(
+            name: isLarge ? name + "-grand" : name,
+            screen: isLarge ? AnyView(screen.dynamicTypeSize(.accessibility3)) : AnyView(screen),
+            size: size, styles: isLarge ? [.light] : styles, navigation: navigation
+        )
+    }
+
+    // MARK: Le coffre d'exemple
+
+    private func openStage() async throws -> Stage {
+        let stage = Stage(try FakeDevice(self))
+        try await stage.vault.startNew()
+        return stage
+    }
+
+    private func filledStage() async throws -> (Stage, SampleVault) {
+        let stage = try await openStage()
+        return (stage, try await SampleVault.fill(stage.vault, for: self))
+    }
+
+    // MARK: Navigation
+
+    /// Les cinq onglets de l'iPhone, clair, sombre et en très grand texte.
+    func testTabs() async throws {
+        let (stage, _) = try await filledStage()
+        let names: [(String, AppDestination)] = [
+            ("onglet-accueil", .home), ("onglet-coffre", .vault), ("onglet-generer", .generator),
+            ("onglet-outils", .tools), ("onglet-reglages", .settings),
+        ]
+        try await shoot(stage, names.map { name, destination in shot(name, MainShell()) { $0.destination = destination } })
+        try await shoot(stage, names.map { name, destination in
+            shot(name, MainShell(), isLarge: true) { $0.destination = destination }
+        })
+    }
+
+    /// L'iPad : la barre latérale à côté de chaque écran, puis repliée dans une fenêtre étroite.
+    func testPad() async throws {
+        let (stage, sample) = try await filledStage()
+        let destinations: [(String, AppDestination)] = [
+            ("ipad-accueil", .home), ("ipad-coffre", .vault), ("ipad-generer", .generator), ("ipad-reglages", .settings),
+            ("ipad-identites", .tool(.identities)), ("ipad-partage", .tool(.sharing)),
+            ("ipad-developpeur", .tool(.developer)), ("ipad-recuperation", .tool(.recovery)), ("ipad-journal", .tool(.journal)),
+        ]
+        try await shoot(stage, destinations.enumerated().map { index, screen in
+            // Une apparence par écran, en alternance.
+            shot(screen.0, SidebarShell(), size: Self.wide, styles: index % 2 == 0 ? [.light] : [.dark]) {
+                $0.destination = screen.1
+            }
+        })
+        let narrow = CGSize(width: 700, height: 1_032), one = [UIUserInterfaceStyle.light]
+        try await shoot(stage, [
+            shot("ipad-etroit", SidebarShell(), size: narrow, styles: one) { $0.destination = .home },
+            shot("ipad-identite", NavigationStack { IdentitiesView(opening: .identity(sample.identity)) }, size: Self.pad, styles: one),
+            shot("ipad-contact", NavigationStack { SharingView(opening: .contact(sample.contact)) }, size: Self.pad, styles: one),
+            shot("ipad-securite", NavigationStack { GuardView { _ in } }, size: Self.pad, styles: one),
+        ])
+    }
+
+    // MARK: Les modules
+
+    func testVaultModule() async throws {
+        let (stage, sample) = try await filledStage()
+        func page(_ name: String, _ title: String, isLarge: Bool = false) throws -> Shot {
+            let id = try sample.item(title)
+            return shot(name, NavigationStack { VaultDetailView(id: id) }, isLarge: isLarge)
+        }
+        let bank = try sample.item("Banque")
+        let login = try await stage.vault.item(bank)
+        try await shoot(stage, [
+            page("fiche", "Banque"), page("fiche-carte", "Carte bleue"), page("fiche-cle-ssh", "Serveur"),
+            page("fiche-codes-de-secours", "GitHub"), page("fiche-document", "Bail"),
+            shot("fiche-secret", NavigationStack { VaultDetailView(id: sample.secret) }),
+            shot("codes", VaultView()) { $0.vaultPath = [.codes] },
+            shot("corbeille", VaultView()) { $0.vaultPath = [.list(.trashed)] },
+            shot("coffres", VaultView()) { $0.vaultPath = [.vaults] },
+            shot("coffre-neuf", VaultEditorView(edited: nil)),
+            shot("editeur", LoginEditView(item: login) {}),
+            shot("historique", ItemHistoryView(id: bank)),
+            shot("ajouter-document", AddDocumentsView()),
+            shot("code-a-ranger", OneTimeCodeSetupView(details: try readOtp(text: SampleVault.link))),
+            page("fiche", "Banque", isLarge: true), page("fiche-codes-de-secours", "GitHub", isLarge: true),
+            shot("codes", VaultView(), isLarge: true) { $0.vaultPath = [.codes] },
+        ])
+        try await shoot(stage, ContentDraft.kinds.map { shot("nouveau-\($0)", NewItemView(kind: $0), styles: [.light]) })
+    }
+
+    func testGenerator() async throws {
+        let stage = try await openStage()
+        try await shoot(stage, [
+            shot("analyse", NavigationStack { AnalyzerView() }),
+            shot("profils", ProfileListView()),
+        ])
+        stage.generator.mode = .recoveryCodes
+        try await shoot(stage, [shot("generer-secours", GeneratorView())])
+        stage.generator.mode = .template
+        try await shoot(stage, [
+            shot("generer-modele", GeneratorView()), shot("generer-modele", GeneratorView(), size: Self.tall, isLarge: true),
+        ])
+    }
+
+    /// Développeur et Récupération.
+    func testDeveloperAndRecovery() async throws {
+        let (stage, sample) = try await filledStage()
+        let project = sample.project, secret = sample.secret
+        let summary = try await stage.vault.read { try $0.project(project) }
+        let compare = CompareEnvironmentsView(project: summary, left: "test", right: "production")
+        try await shoot(stage, [
+            shot("developpeur", NavigationStack { DeveloperView() }),
+            shot("projet", NavigationStack { ProjectView(id: project) }),
+            shot("environnement", NavigationStack { EnvironmentView(project: project, name: "production") }),
+            shot("comparer", NavigationStack { compare }),
+            shot("secret", NavigationStack { DeveloperSecretView(id: secret) }),
+            shot("renouveler", RenewSecretView(id: secret, name: "API_KEY")),
+            shot("recuperation", NavigationStack { RecoveryView() }),
+            shot("sauvegardes-faites", NavigationStack { BackupHistoryView() }),
+            shot("fichiers-joints", NavigationStack { DamagedFilesView() }),
+            shot("sauvegarder", BackupView(mode: .exporting)),
+            shot("restaurer", BackupView(mode: .importing)),
+            shot("verifier", VerifyBackupView()),
+            shot("importer", ImportItemsView()),
+            shot("exporter-en-clair", PlaintextExportView()),
+            shot("developpeur", NavigationStack { DeveloperView() }, isLarge: true),
+            shot("secret", NavigationStack { DeveloperSecretView(id: secret) }, isLarge: true),
+            shot("recuperation", NavigationStack { RecoveryView() }, isLarge: true),
+        ])
+    }
+
+    func testIdentitiesAndSharing() async throws {
+        let (stage, sample) = try await filledStage()
+        let id = sample.contact
+        let contact = try await stage.vault.read { try $0.contact(id: id) }
+        func page(_ name: String, _ route: ControlRoute) -> Shot {
+            shot(name, NavigationStack { ControlScreen(route: route) { _ in } })
+        }
+        try await shoot(stage, [
+            shot("identites", NavigationStack { IdentitiesView() }),
+            page("identite", .identity(sample.identity)),
+            shot("identite-creer", CreateIdentityView { _ in }),
+            shot("partage", NavigationStack { SharingView() }),
+            page("contact", .contact(id)),
+            shot("mon-paquet", NavigationStack { CurrentIdentityPane(close: {}).toolScreen("Mon paquet de clés") }),
+            shot("envoyer", SendEncryptedView(secret: "Tr0uv3-moi!", subject: "Banque")),
+            shot("recevoir", NavigationStack { ReceivePane().toolScreen("Recevoir") }),
+            shot("empreintes", CompareFingerprintView(contact: contact)),
+            shot("partage", NavigationStack { SharingView() }, isLarge: true),
+            shot("empreintes", CompareFingerprintView(contact: contact), isLarge: true),
+        ])
+    }
+
+    /// Accueil, sécurité, confidentialité, protections et réglages.
+    func testControlAndSettings() async throws {
+        let (stage, _) = try await filledStage()
+        try await stage.vault.setSync(true)
+        func page(_ name: String, _ route: ControlRoute, size: CGSize = ScreenshotTests.phone, isLarge: Bool = false) -> Shot {
+            shot(name, NavigationStack { ControlScreen(route: route) { _ in } }, size: size, isLarge: isLarge)
+        }
+        try await shoot(stage, [
+            shot("accueil", HomeView { _ in }, size: Self.tall),
+            shot("reglages", SettingsView { _ in }, size: Self.tall),
+            page("securite", .security, size: Self.tall), page("fuites", .leaks), page("journal", .journal),
+            page("confidentialite", .privacy, size: Self.tall), page("protections", .crypto, size: Self.tall),
+            page("icloud", .sync), page("remplissage", .autofill), page("licences", .licences),
+            shot("accueil", HomeView { _ in }, size: Self.tall, isLarge: true),
+            page("securite", .security, size: Self.tall, isLarge: true),
+        ])
+        stage.vault.lock()
+        await stage.vault.refresh()
+        try await shoot(stage, [shot("accueil-verrouille", HomeView { _ in })])
+        let empty = try await openStage()
+        try await shoot(empty, [shot("accueil-vide", HomeView { _ in }), shot("coffre-vide", VaultView())])
+    }
+
+    // MARK: Coffre fermé
+
+    /// Chaque état du démarrage, avec les choix que ses règles donnent.
+    func testEveryClosedState() async throws {
+        let stage = Stage(try FakeDevice(self))
+        let old: OldParts = [.vault, .identity]
+        let states: [(String, StartupState, StartupFacts)] = [
+            ("premiere-ouverture", .fresh(.none), facts(.new)),
+            ("premiere-ouverture-icloud", .fresh(.ready), facts(.new, cloud: .ready)),
+            ("premiere-ouverture-attente", .fresh(.keyPending), facts(.new, cloud: .keyPending)),
+            ("mise-a-jour", .upgrade(old), facts(.new, old: old)),
+            ("verrouille", .closed(nil), facts(.present)),
+            ("verrouille-renouvellement", .closed(.renewal), facts(.present)),
+            ("panne-disparu", .blocked(.databaseMissing), facts(.missing, old: .vault, cloud: .ready)),
+            ("panne-abime", .blocked(.databaseDamaged), facts(.present)),
+            ("panne-ancien", .blocked(.databaseOlder), facts(.present, cloud: .ready)),
+            ("panne-version", .blocked(.databaseNewer), facts(.present)),
+            ("panne-cles-perdues", .blocked(.keysLost), facts(.present)),
+            ("panne-cles-etrangeres", .blocked(.wrongKeys), facts(.present)),
+            ("panne-enclave", .blocked(.keysRefused), facts(.present)),
+            ("panne-reprise", .blocked(.oldDataUnreadable(old)), facts(.new, old: old)),
+            ("panne-passagere", .blocked(.unavailable), facts(.present)),
+        ]
+        var shots = [shot("presentation", OnboardingView {}), shot("masque", PrivacyOverlay())]
+        for (name, state, facts) in states {
+            let status = VaultStatus(
+                state: state, choices: Startup.choices(state, facts), protection: .secureEnclave,
+                needsAuthentication: true, sync: SyncStatus(), hasAside: false,
+                message: state == .blocked(.unavailable) ? "Le trousseau n'a pas répondu." : nil
+            )
+            let screen = VaultStatusView(status: status) { _ in }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ForgeBackground(intensity: 0.6))
+            // Les pannes ont toutes le même dessin : une seule apparence suffit.
+            shots.append(shot(name, screen, styles: name.hasPrefix("panne") ? [.light] : [.light, .dark]))
+            if state == .blocked(.databaseMissing) { shots.append(shot(name, screen, isLarge: true)) }
+        }
+        let working = WorkingView(title: "Mise à jour du coffre", message: "Chaque entrée est reprise, puis relue.")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ForgeBackground(intensity: 0.6))
+        shots.append(shot("mise-a-jour-en-cours", working))
+        try await shoot(stage, shots)
+    }
+
+    /// La mise à jour depuis un vrai coffre de KeyForge 1, de l'écran d'accueil au compte rendu.
+    func testUpgrade() async throws {
+        let device = try FakeDevice(self)
+        try device.installKeyForge1("vault-v2.sealed.txt")
+        try device.installIdentity()
+        let stage = Stage(device)
+        await stage.vault.refresh()
+        try await shoot(stage, [shot("mise-a-jour-coffre", VaultView(), styles: [.light])])
+        let isOpen = await stage.vault.unlock()
+        XCTAssertTrue(isOpen)
+        let report = try XCTUnwrap(stage.vault.upgradeReport)
+        try await shoot(stage, [shot("mise-a-jour-compte-rendu", UpgradeReportView(report: report) {})])
     }
 
     // MARK: Dessin
 
-    private func shoot(
-        _ name: String, _ screen: some View, size: CGSize = phone,
-        styles: [UIUserInterfaceStyle] = [.light, .dark]
-    ) throws {
-        for style in styles {
-            let image = try render(screen, size: size, style: style)
-            XCTAssertTrue(hasContent(image), "\(name) est vide")
-            let attachment = XCTAttachment(image: image)
-            attachment.name = "\(name)-\(style == .light ? "clair" : "sombre")"
-            attachment.lifetime = .keepAlways
-            add(attachment)
+    private func facts(
+        _ folder: VaultFolder.Status, old: OldParts = [], cloud: CloudCopy = .none
+    ) -> StartupFacts {
+        StartupFacts(folder: folder, keys: .ready, old: old, cloud: cloud)
+    }
+
+    /// Dessine les écrans dans chaque apparence et les joint aux résultats. Par lots, pour ne pas attendre
+    /// chacun d'eux.
+    private func shoot(_ stage: Stage, _ shots: [Shot]) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for start in stride(from: 0, to: shots.count, by: 4) {
+            let batch = shots[start..<min(start + 4, shots.count)].flatMap { shot in shot.styles.map { (shot, $0) } }
+            let windows = batch.map { shot, style in window(shot, style, stage, scene) }
+            defer { windows.forEach { $0.isHidden = true } }
+            // Le temps de lire le coffre, et que les apparitions en cascade se terminent. Attendre ainsi, et
+            // non en faisant tourner la boucle, laisse le fil principal aux tâches des vues.
+            try await Task.sleep(for: .seconds(5))
+            // Personne ne touche l'écran : sur un banc d'essai lent, le coffre se verrouillerait en route.
+            stage.vault.noteActivity()
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            for ((shot, style), window) in zip(batch, windows) {
+                let image = UIGraphicsImageRenderer(size: shot.size, format: format).image { _ in
+                    _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                XCTAssertTrue(hasContent(image), "\(shot.name) est vide")
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "\(shot.name)-\(style == .light ? "clair" : "sombre")"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
         }
     }
 
-    private func render(_ screen: some View, size: CGSize, style: UIUserInterfaceStyle) throws -> UIImage {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    private func window(_ shot: Shot, _ style: UIUserInterfaceStyle, _ stage: Stage, _ scene: UIWindowScene) -> UIWindow {
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(origin: .zero, size: size)
+        window.frame = CGRect(origin: .zero, size: shot.size)
         window.overrideUserInterfaceStyle = style
         let host = UIHostingController(
-            rootView: screen
-                .environment(settings)
-                .environment(VaultStore())
-                .environment(GeneratorModel(settings: settings))
+            rootView: shot.screen
+                .environment(shot.navigation)
+                .environment(stage.settings)
+                .environment(stage.vault)
+                .environment(stage.generator)
                 .environment(ToastCenter())
-                .environment(IdentityStore())
                 .tint(.ember)
         )
+        // Le simulateur est un iPhone : un écran d'iPad se croit large.
+        if shot.size.width >= 700 { host.traitOverrides.horizontalSizeClass = .regular }
         window.rootViewController = host
         window.isHidden = false
         window.layoutIfNeeded()
@@ -75,14 +334,7 @@ final class ScreenshotTests: XCTestCase {
         host.additionalSafeAreaInsets = UIEdgeInsets(
             top: 59 - real.top, left: -real.left, bottom: 34 - real.bottom, right: -real.right
         )
-        defer { window.isHidden = true }
-        // Le temps que les apparitions en cascade se terminent.
-        RunLoop.main.run(until: Date().addingTimeInterval(6))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
+        return window
     }
 
     /// Vrai si l'image n'est pas d'une seule couleur.

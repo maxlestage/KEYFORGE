@@ -8,29 +8,44 @@ struct GeneratorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
 
-    @Namespace private var modeNamespace
     @State private var spin = 0.0
     @State private var copied = 0
-    @State private var saving: VaultItem?
-    @State private var sharing: String?
+    @State private var saving: NewLogin?
+    @State private var storing: SecretToStore?
+    @State private var sharing: SecretToSend?
+    @State private var showsProfiles = false
+    @State private var showsWholeHistory = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    header.entrance()
-                    modePicker.entrance(delay: 0.05)
-                    secretCard.entrance(delay: 0.1)
-                    actions.entrance(delay: 0.15)
-                    brocolisCard.entrance(delay: 0.18)
-                    options.entrance(delay: 0.2)
-                    history.entrance(delay: 0.25)
+                // Sur un grand écran, les réglages d'un côté, le secret de l'autre.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(spacing: 20) { settingsColumn }.frame(maxWidth: .infinity)
+                        VStack(spacing: 20) { secretColumn }.frame(maxWidth: .infinity)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 12)
+                    .frame(minWidth: 860, idealWidth: 860, maxWidth: 1160)
+                    VStack(spacing: 20) {
+                        header.entrance()
+                        ModePicker().entrance(delay: 0.05)
+                        secretCard.entrance(delay: 0.1)
+                        actions.entrance(delay: 0.15)
+                        brocolisCard.entrance(delay: 0.18)
+                        shortcuts.entrance(delay: 0.19)
+                        GeneratorOptionsCard().entrance(delay: 0.2)
+                        history.entrance(delay: 0.25)
+                    }
+                    .padding(.horizontal, 20)
+                    .forgeColumn()
                 }
-                .padding(.horizontal, 20)
                 .padding(.bottom, 32)
-                .forgeColumn()
+                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(ForgeBackground(intensity: 0.8))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -38,24 +53,38 @@ struct GeneratorView: View {
                     Text("Générateur").font(.headline)
                 }
             }
-            .sheet(item: $saving) { item in
-                VaultEditView(item: item, isNew: true) { saved in
-                    Task {
-                        guard await vault.add(saved) else {
-                            toasts.show("Non enregistré : le coffre est resté fermé", symbol: "lock.slash.fill")
-                            Haptics.warning()
-                            return
-                        }
-                        toasts.show("Enregistré dans le coffre", symbol: "lock.shield.fill")
-                        Haptics.success()
-                    }
-                }
+            .sidebarButton()
+            .sheet(item: $saving) { new in
+                LoginEditView(new: new.draft, onSaved: saved)
             }
-            .sheet(isPresented: Binding(get: { sharing != nil }, set: { if !$0 { sharing = nil } })) {
-                SendEncryptedView(secret: sharing ?? "")
-                    .presentationDragIndicator(.visible)
+            .sheet(item: $storing) { new in
+                StoreSecretView(secret: new.secret, onSaved: saved)
             }
+            .sheet(item: $sharing) { secret in
+                SendEncryptedView(secret: secret.value)
+            }
+            .sheet(isPresented: $showsProfiles) { ProfileListView() }
         }
+    }
+
+    @ViewBuilder
+    private var settingsColumn: some View {
+        header.entrance()
+        ModePicker().entrance(delay: 0.05)
+        shortcuts.entrance(delay: 0.08)
+        GeneratorOptionsCard().entrance(delay: 0.12)
+    }
+
+    @ViewBuilder
+    private var secretColumn: some View {
+        secretCard.entrance(delay: 0.08)
+        actions.entrance(delay: 0.12)
+        brocolisCard.entrance(delay: 0.16)
+        history.entrance(delay: 0.2)
+    }
+
+    private func saved() {
+        toasts.show("Enregistré dans le coffre", symbol: "lock.shield.fill")
     }
 
     // MARK: Header
@@ -67,7 +96,7 @@ struct GeneratorView: View {
                 Text("Forgez une clé")
                     .font(.title2.weight(.heavy))
                     .foregroundStyle(Color.textPrimary)
-                Text("Aléatoire, robuste, sur votre iPhone")
+                Text("Aléatoire, robuste, sur votre appareil")
                     .font(.subheadline)
                     .foregroundStyle(Color.textSecondary)
             }
@@ -76,82 +105,33 @@ struct GeneratorView: View {
         .padding(.top, 8)
     }
 
-    // MARK: Mode
+    // MARK: Profils et analyse
 
-    private var modePicker: some View {
-        HStack(spacing: 4) {
-            ForEach(GeneratorMode.allCases) { mode in
-                Button {
-                    Haptics.selection()
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) {
-                        model.mode = mode
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: mode.symbol)
-                        Text(mode.shortTitle).lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(model.mode == mode ? Color.onAccent : Color.textSecondary)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        if model.mode == mode {
-                            Capsule()
-                                .fill(Theme.ember)
-                                .matchedGeometryEffect(id: "mode", in: modeNamespace)
-                                .shadow(color: .ember.opacity(0.4), radius: 10)
-                        }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.title)
-                .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
-                .accessibilityShowsLargeContentViewer {
-                    Label(mode.title, systemImage: mode.symbol)
-                }
+    private var shortcuts: some View {
+        VStack(spacing: 10) {
+            Button { showsProfiles = true } label: {
+                Label("Profils prêts à l'emploi", systemImage: "wand.and.stars").wideLabel()
             }
+            .accessibilityHint("Site, administrateur, développeur, code temporaire…")
+            NavigationLink { AnalyzerView() } label: {
+                Label("Analyser un mot de passe", systemImage: "gauge.with.needle.fill").wideLabel()
+            }
+            .accessibilityHint("Sa robustesse, le temps pour le casser et des conseils")
         }
-        // Quatre modes côte à côte : aux grandes tailles, un appui prolongé les agrandit,
-        // comme sur une barre d'onglets.
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(4)
-        .background(Capsule().fill(Color.surface))
-        .overlay(Capsule().strokeBorder(Color.line))
+        .buttonStyle(.bordered)
+        .tint(.ember)
     }
 
     // MARK: Secret
 
     private var secretCard: some View {
         VStack(spacing: 18) {
-            SecretText(
-                value: model.secret.value,
-                font: model.secret.mode == .pin
-                    ? .system(size: pinSize, weight: .bold, design: .monospaced)
-                    : .system(.title2, design: .monospaced).weight(.semibold)
-            )
-            .frame(maxWidth: .infinity, minHeight: 90)
-            .padding(.top, 6)
-            .overlay { SparkBurst(trigger: copied) }
-
-            StrengthBar(bits: model.secret.entropy)
-            StrengthLabel(bits: model.secret.entropy)
-
-            HStack(spacing: 6) {
-                Image(systemName: "clock.arrow.circlepath")
-                Text("Temps de craquage estimé : ")
-                    + Text(CrackTime.describe(bits: model.secret.entropy)).bold()
+            if let problem = model.problem {
+                // Un modèle ou un préfixe refusé : rien à copier tant qu'il n'est pas corrigé.
+                ErrorLine(message: problem).frame(minHeight: 90)
+            } else {
+                secretContents
             }
-            .font(.footnote)
-            .foregroundStyle(Color.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentTransition(.interpolate)
-            .animation(.snappy, value: model.secret.entropy)
-
-            Label("Hasard de Brocolis 🥦 : le générateur cryptographique de l'iPhone", systemImage: "dice.fill")
-                .font(.caption)
-                .foregroundStyle(Color.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .forgeCard(padding: 20)
         .overlay(
@@ -168,22 +148,57 @@ struct GeneratorView: View {
         )
     }
 
+    /// Un PIN en grand ; des codes ou un long jeton plus serrés.
+    private var secretFont: Font {
+        switch model.secret.mode {
+        case .pin: .system(size: pinSize, weight: .bold, design: .monospaced)
+        case .apiKey, .token, .recoveryCodes, .uuid: .system(.title3, design: .monospaced).weight(.semibold)
+        default: .system(.title2, design: .monospaced).weight(.semibold)
+        }
+    }
+
+    private var secretContents: some View {
+        VStack(spacing: 18) {
+            SecretText(value: model.secret.value.value, font: secretFont)
+                .frame(maxWidth: .infinity, minHeight: 90)
+                .padding(.top, 6)
+                .overlay { SparkBurst(trigger: copied) }
+
+            StrengthBar(strength: model.secret.strength)
+            StrengthLabel(strength: model.secret.strength)
+
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath")
+                Text("Temps de craquage estimé : ")
+                    + Text(model.secret.strength.crackTime).bold()
+            }
+            .font(.footnote)
+            .foregroundStyle(Color.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.interpolate)
+            .animation(.snappy, value: model.secret.strength)
+
+            Label("Hasard de Brocolis 🥦 : le générateur cryptographique de l'iPhone", systemImage: "dice.fill")
+                .font(.caption)
+                .foregroundStyle(Color.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     // MARK: Actions
 
     private var actions: some View {
         AdaptiveRow(alignment: .top, spacing: nil) {
             RoundAction(title: "Copier", symbol: copied > 0 ? "checkmark" : "doc.on.doc", tint: .gold, bounce: copied) {
-                Clipboard.copy(model.secret.value, expiry: settings.clipboardExpiry)
+                copy(model.secret.value)
                 copied += 1
-                Haptics.success()
-                let note = settings.clipboardExpiry == .never ? "" : " · effacé dans \(settings.clipboardExpiry.label)"
-                toasts.show("Copié\(note)", symbol: "doc.on.doc.fill")
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))
                     copied = 0
                 }
             }
             .frame(maxWidth: .infinity)
+            .disabled(model.problem != nil)
 
             Button {
                 Haptics.tap(.medium)
@@ -206,17 +221,29 @@ struct GeneratorView: View {
 
             RoundAction(title: "Enregistrer", symbol: "tray.and.arrow.down.fill", tint: .violet) {
                 Haptics.tap()
-                saving = VaultItem(title: "", password: model.secret.value)
+                if model.secret.isForLogin {
+                    saving = NewLogin(draft: LoginDraft(password: model.secret.value))
+                } else {
+                    storing = SecretToStore(secret: model.secret)
+                }
             }
             .frame(maxWidth: .infinity)
+            .disabled(model.problem != nil)
 
             RoundAction(title: "Envoyer", symbol: "paperplane.fill", tint: .forgePink) {
                 Haptics.tap()
-                sharing = model.secret.value
+                sharing = SecretToSend(value: model.secret.value)
             }
             .frame(maxWidth: .infinity)
+            .disabled(model.problem != nil)
             .accessibilityHint("Chiffre ce secret en post-quantique pour un destinataire")
         }
+    }
+
+    private func copy(_ secret: SecretString) {
+        Clipboard.copy(secret, policy: settings.policy)
+        Haptics.success()
+        toasts.show("Copié · effacé dans \(durationLabel(settings.policy.clipboardClear))", symbol: "doc.on.doc.fill")
     }
 
     // MARK: Brocolis
@@ -225,7 +252,7 @@ struct GeneratorView: View {
     private var brocolisCard: some View {
         Button {
             Haptics.tap()
-            sharing = model.secret.value
+            sharing = SecretToSend(value: model.secret.value)
         } label: {
             HStack(spacing: 14) {
                 Text("🥦")
@@ -253,85 +280,8 @@ struct GeneratorView: View {
             )
         }
         .buttonStyle(PressableStyle())
+        .disabled(model.problem != nil)
         .accessibilityHint("Chiffre ce secret avec le protocole Brocolis v4 pour un destinataire")
-    }
-
-    // MARK: Options
-
-    @ViewBuilder
-    private var options: some View {
-        @Bindable var model = model
-        VStack(alignment: .leading, spacing: 16) {
-            SectionTitle(title: "Options", symbol: "slider.horizontal.3")
-            switch model.mode {
-            case .password:
-                LengthSlider(
-                    title: "Longueur",
-                    value: $model.password.length,
-                    range: PasswordOptions.lengthRange,
-                    unit: "caractères"
-                )
-                Divider().overlay(Color.line)
-                OptionToggle(title: "Majuscules", detail: "A–Z", isOn: $model.password.uppercase)
-                OptionToggle(title: "Minuscules", detail: "a–z", isOn: $model.password.lowercase)
-                OptionToggle(title: "Chiffres", detail: "0–9", isOn: $model.password.digits)
-                OptionToggle(title: "Symboles", detail: "!@#$%…", isOn: $model.password.symbols)
-                OptionToggle(title: "Exclure les caractères ambigus", detail: "0 O o 1 l I |", isOn: $model.password.excludeAmbiguous)
-            case .passphrase:
-                LengthSlider(
-                    title: "Nombre de mots",
-                    value: $model.passphrase.wordCount,
-                    range: PassphraseOptions.wordRange,
-                    unit: "mots"
-                )
-                Divider().overlay(Color.line)
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Séparateur").font(.subheadline.weight(.medium))
-                    Picker("Séparateur", selection: $model.passphrase.separator) {
-                        ForEach(PassphraseSeparator.allCases) { separator in
-                            Text(separator.label).tag(separator)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                OptionToggle(title: "Capitaliser", detail: "Chaque mot commence par une majuscule", isOn: $model.passphrase.capitalize)
-                OptionToggle(title: "Ajouter un chiffre", detail: "Un chiffre au hasard dans un mot", isOn: $model.passphrase.includeNumber)
-                Label("Liste de \(model.words.words.count) mots français : \(Int(model.words.bitsPerWord)) bits par mot.", systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(Color.textSecondary)
-            case .gibberish:
-                LengthSlider(
-                    title: "Longueur",
-                    value: $model.gibberish.length,
-                    range: GibberishOptions.lengthRange,
-                    unit: "caractères"
-                )
-                Divider().overlay(Color.line)
-                OptionToggle(
-                    title: "Unicode",
-                    detail: "Accents, grec et symboles : é ø ß λ Ω € § ¶ …",
-                    isOn: $model.gibberish.unicode
-                )
-                Label(
-                    "\(model.gibberish.pool.count) caractères possibles : \(String(format: "%.1f", log2(Double(model.gibberish.pool.count)))) bits par caractère. Certains sites refusent l'Unicode : coupez-le pour s'en tenir à l'ASCII.",
-                    systemImage: "info.circle"
-                )
-                .font(.footnote)
-                .foregroundStyle(Color.textSecondary)
-            case .pin:
-                LengthSlider(
-                    title: "Nombre de chiffres",
-                    value: $model.pin.length,
-                    range: PinOptions.lengthRange,
-                    unit: "chiffres"
-                )
-                Label("Un code PIN se protège surtout par le nombre d'essais autorisés : réservez-le aux cartes et aux appareils.", systemImage: "info.circle")
-                    .font(.footnote)
-                    .foregroundStyle(Color.textSecondary)
-            }
-        }
-        .forgeCard()
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: model.mode)
     }
 
     // MARK: History
@@ -341,23 +291,21 @@ struct GeneratorView: View {
         if !model.history.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 SectionTitle(title: "Cette session", symbol: "clock")
-                ForEach(Array(model.history.prefix(5).enumerated()), id: \.offset) { _, secret in
+                ForEach(Array(model.history.prefix(showsWholeHistory ? .max : 5).enumerated()), id: \.offset) { _, secret in
                     HStack {
-                        Text(secret.value)
+                        Text(secret.value.value)
                             .font(.system(.footnote, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(Color.textPrimary.opacity(0.85))
                         Spacer()
                         Circle()
-                            .fill(secret.strength.color)
+                            .fill(secret.strength.level.color)
                             .frame(width: 8, height: 8)
                             .accessibilityElement()
                             .accessibilityLabel("Robustesse : \(secret.strength.title)")
                         Button {
-                            Clipboard.copy(secret.value, expiry: settings.clipboardExpiry)
-                            Haptics.success()
-                            toasts.show("Copié", symbol: "doc.on.doc.fill")
+                            copy(secret.value)
                         } label: {
                             Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
                         }
@@ -365,6 +313,19 @@ struct GeneratorView: View {
                     }
                     .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
                 }
+                AdaptiveRow {
+                    if model.history.count > 5 {
+                        Button(showsWholeHistory ? "Réduire" : "Tout voir (\(model.history.count))") {
+                            withAnimation(.snappy) { showsWholeHistory.toggle() }
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Effacer l'historique", role: .destructive) { model.clearHistory() }
+                        .tint(.danger)
+                        .frame(minHeight: 44)
+                }
+                .font(.subheadline.weight(.semibold))
                 Text("Effacé dès que l'app passe en arrière-plan.")
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
@@ -382,18 +343,20 @@ struct LengthSlider: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     let unit: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.subheadline.weight(.medium))
-                Spacer()
-                Text("\(value)")
-                    .font(.title2.monospacedDigit().weight(.heavy))
-                    .foregroundStyle(Theme.ember)
-                    .contentTransition(.numericText(value: Double(value)))
-                    .animation(.snappy, value: value)
-                Text(unit).font(.caption).foregroundStyle(Color.textSecondary)
+            if typeSize.isAccessibilitySize {
+                // Côte à côte, de grands mots se couperaient lettre par lettre.
+                name
+                amount
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    name
+                    Spacer()
+                    amount
+                }
             }
             HStack(spacing: 12) {
                 StepButton(symbol: "minus") { if value > range.lowerBound { value -= 1 } }
@@ -404,6 +367,23 @@ struct LengthSlider: View {
             }
         }
         .onChange(of: value) { _, _ in Haptics.selection() }
+    }
+
+    private var name: some View { Text(title).font(.subheadline.weight(.medium)) }
+
+    /// « 20 caractères », que le curseur dit déjà à VoiceOver.
+    private var amount: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("\(value)")
+                .font(.title2.monospacedDigit().weight(.heavy))
+                .foregroundStyle(Theme.ember)
+                .contentTransition(.numericText(value: Double(value)))
+                .animation(.snappy, value: value)
+            Text(unit).font(.caption).foregroundStyle(Color.textSecondary)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .accessibilityHidden(true)
     }
 }
 
@@ -523,15 +503,28 @@ struct OptionToggle: View {
     let title: String
     let detail: String
     @Binding var isOn: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium))
-                Text(detail).font(.caption).foregroundStyle(Color.textSecondary)
+        Group {
+            if typeSize.isAccessibilitySize {
+                // L'interrupteur sous le texte, à qui il laisse toute la largeur.
+                VStack(alignment: .leading, spacing: 8) {
+                    texts.accessibilityHidden(true)
+                    Toggle(title, isOn: $isOn).labelsHidden().accessibilityHint(detail)
+                }
+            } else {
+                Toggle(isOn: $isOn) { texts }
             }
         }
         .onChange(of: isOn) { _, _ in Haptics.selection() }
         .tint(.ember)
+    }
+
+    private var texts: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline.weight(.medium))
+            Text(detail).font(.caption).foregroundStyle(Color.textSecondary)
+        }
     }
 }

@@ -32,10 +32,15 @@ extension KeychainAccess {
 
 enum KeychainItemsError: LocalizedError, Equatable {
     case notReadBack
+    /// Le trousseau a refusé.
+    case status(OSStatus)
 
     var errorDescription: String? {
         switch self {
-        case .notReadBack: "Le trousseau n'a pas rendu ce qui vient d'y être rangé."
+        case .notReadBack:
+            "Le trousseau n'a pas rendu ce qui vient d'y être rangé."
+        case .status(let status):
+            "Erreur du trousseau : \(SecCopyErrorMessageString(status, nil) as String? ?? "code \(status)")"
         }
     }
 }
@@ -135,7 +140,7 @@ struct KeychainItems: KeychainAccess {
     }
 
     fileprivate static func error(_ status: OSStatus) -> any Error {
-        KeychainStore.KeychainError.unexpectedStatus(status)
+        KeychainItemsError.status(status)
     }
 }
 
