@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The ink background with slowly drifting glows and rising embers (all 2D).
+/// The ink background with slowly drifting glows and rising embers (all 2D). The glows
+/// are softer in light mode, where they pass under dark text.
 struct ForgeBackground: View {
     var intensity: Double = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
@@ -13,17 +15,17 @@ struct ForgeBackground: View {
                 GeometryReader { proxy in
                     let size = proxy.size
                     ZStack {
-                        glow(.ember, size: size.width * 1.1)
+                        glow(.glowEmber, size: size.width * 1.1)
                             .position(
                                 x: size.width * (0.2 + 0.12 * sin(t / 7)),
                                 y: size.height * (0.12 + 0.05 * cos(t / 9))
                             )
-                        glow(.violet, size: size.width * 1.2)
+                        glow(.glowViolet, size: size.width * 1.2)
                             .position(
                                 x: size.width * (0.9 + 0.1 * cos(t / 8)),
                                 y: size.height * (0.55 + 0.08 * sin(t / 11))
                             )
-                        glow(.forgePink, size: size.width * 0.9)
+                        glow(.glowPink, size: size.width * 0.9)
                             .position(
                                 x: size.width * (0.35 + 0.15 * sin(t / 10 + 1)),
                                 y: size.height * (0.95 + 0.04 * cos(t / 6))
@@ -31,7 +33,7 @@ struct ForgeBackground: View {
                     }
                 }
             }
-            .opacity(0.55 * intensity)
+            .opacity(ThemeRole.glowStrength(dark: colorScheme == .dark) * intensity)
             SparksView(count: 26, intensity: intensity)
         }
         .ignoresSafeArea()
@@ -70,7 +72,7 @@ struct SparksView: View {
                         let radius = 1.2 + fract(sin(seed * 5.3) * 71.7) * 2.4
                         let alpha = sin(phase * .pi) * 0.85 * intensity
                         let rect = CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
-                        let color: Color = i % 3 == 0 ? .gold : (i % 3 == 1 ? .ember : .forgePink)
+                        let color: Color = i % 3 == 0 ? .glowGold : (i % 3 == 1 ? .glowEmber : .glowPink)
                         context.fill(Path(ellipseIn: rect.insetBy(dx: -radius * 1.5, dy: -radius * 1.5)),
                                      with: .color(color.opacity(alpha * 0.18)))
                         context.fill(Path(ellipseIn: rect), with: .color(color.opacity(alpha)))
@@ -103,7 +105,7 @@ struct SparkBurst: View {
                     let distance = 20 + 70 * (1 - pow(1 - p, 3))
                     let point = CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance + 30 * p * p)
                     let r = 3 * (1 - p)
-                    let color: Color = i.isMultiple(of: 2) ? .gold : .ember
+                    let color: Color = i.isMultiple(of: 2) ? .glowGold : .glowEmber
                     context.fill(Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)),
                                  with: .color(color.opacity(1 - p)))
                 }

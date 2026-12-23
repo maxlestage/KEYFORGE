@@ -6,6 +6,7 @@ struct GeneratorView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
 
     @Namespace private var modeNamespace
     @State private var spin = 0.0
@@ -27,6 +28,7 @@ struct GeneratorView: View {
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 32)
+                .forgeColumn()
             }
             .scrollIndicators(.hidden)
             .background(ForgeBackground(intensity: 0.8))
@@ -64,7 +66,7 @@ struct GeneratorView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Forgez une clé")
                     .font(.title2.weight(.heavy))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.textPrimary)
                 Text("Aléatoire, robuste, sur votre iPhone")
                     .font(.subheadline)
                     .foregroundStyle(Color.textSecondary)
@@ -90,7 +92,7 @@ struct GeneratorView: View {
                         Text(mode.shortTitle).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(model.mode == mode ? .white : Color.textSecondary)
+                    .foregroundStyle(model.mode == mode ? Color.onAccent : Color.textSecondary)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity)
                     .background {
@@ -105,8 +107,14 @@ struct GeneratorView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(mode.title)
                 .accessibilityAddTraits(model.mode == mode ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer {
+                    Label(mode.title, systemImage: mode.symbol)
+                }
             }
         }
+        // Quatre modes côte à côte : aux grandes tailles, un appui prolongé les agrandit,
+        // comme sur une barre d'onglets.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(4)
         .background(Capsule().fill(Color.surface))
         .overlay(Capsule().strokeBorder(Color.line))
@@ -119,7 +127,7 @@ struct GeneratorView: View {
             SecretText(
                 value: model.secret.value,
                 font: model.secret.mode == .pin
-                    ? .system(size: 40, weight: .bold, design: .monospaced)
+                    ? .system(size: pinSize, weight: .bold, design: .monospaced)
                     : .system(.title2, design: .monospaced).weight(.semibold)
             )
             .frame(maxWidth: .infinity, minHeight: 90)
@@ -163,7 +171,7 @@ struct GeneratorView: View {
     // MARK: Actions
 
     private var actions: some View {
-        HStack(alignment: .top) {
+        AdaptiveRow(alignment: .top, spacing: nil) {
             RoundAction(title: "Copier", symbol: copied > 0 ? "checkmark" : "doc.on.doc", tint: .gold, bounce: copied) {
                 Clipboard.copy(model.secret.value, expiry: settings.clipboardExpiry)
                 copied += 1
@@ -186,7 +194,7 @@ struct GeneratorView: View {
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
                     .rotationEffect(.degrees(spin))
                     .frame(width: 84, height: 84)
                     .background(Circle().fill(Theme.ember))
@@ -223,11 +231,11 @@ struct GeneratorView: View {
                 Text("🥦")
                     .font(.system(size: 30))
                     .frame(width: 52, height: 52)
-                    .background(Circle().fill(Color.green.opacity(0.18)))
+                    .background(Circle().fill(Color.success.opacity(0.18)))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Envoyer avec Brocolis")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.textPrimary)
                     Text("Chiffrée en post-quantique (X25519 + ML-KEM-768) : seul l'iPhone du destinataire pourra l'ouvrir.")
                         .font(.caption)
                         .foregroundStyle(Color.textSecondary)
@@ -241,7 +249,7 @@ struct GeneratorView: View {
             .forgeCard(padding: 14)
             .overlay(
                 RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
-                    .strokeBorder(Color.green.opacity(0.35))
+                    .strokeBorder(Color.success.opacity(0.35))
             )
         }
         .buttonStyle(PressableStyle())
@@ -339,15 +347,19 @@ struct GeneratorView: View {
                             .font(.system(.footnote, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .foregroundStyle(.white.opacity(0.85))
+                            .foregroundStyle(Color.textPrimary.opacity(0.85))
                         Spacer()
-                        Circle().fill(secret.strength.color).frame(width: 8, height: 8)
+                        Circle()
+                            .fill(secret.strength.color)
+                            .frame(width: 8, height: 8)
+                            .accessibilityElement()
+                            .accessibilityLabel("Robustesse : \(secret.strength.title)")
                         Button {
                             Clipboard.copy(secret.value, expiry: settings.clipboardExpiry)
                             Haptics.success()
                             toasts.show("Copié", symbol: "doc.on.doc.fill")
                         } label: {
-                            Image(systemName: "doc.on.doc").foregroundStyle(Color.gold)
+                            Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
                         }
                         .accessibilityLabel("Copier")
                     }
@@ -425,15 +437,17 @@ struct ScrollSafeSlider: View {
                     .fill(Theme.ember)
                     .frame(width: offset + thumb / 2, height: 6)
                 Circle()
-                    .fill(.white)
+                    .fill(Color.knob)
+                    .overlay(Circle().strokeBorder(Color.line))
                     .frame(width: thumb, height: thumb)
-                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                    .shadow(color: .shadow, radius: 4, y: 2)
                     .scaleEffect(touching && axis == .horizontal ? 1.15 : 1)
                     .animation(.snappy(duration: 0.15), value: touching && axis == .horizontal)
                     .offset(x: offset)
             }
             .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
+            // 34 points de haut, 44 au toucher.
+            .contentShape(Rectangle().inset(by: -5))
             // En même temps que le défilement, jamais à sa place : la page défile toujours.
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6)
@@ -498,6 +512,7 @@ private struct StepButton: View {
                 .font(.footnote.weight(.bold))
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(Color.surfaceHigh))
+                .tapTarget(margin: 6)
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel(symbol == "plus" ? "Augmenter" : "Diminuer")

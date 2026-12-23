@@ -22,8 +22,19 @@ struct KeyForgeApp: App {
                 .environment(generator)
                 .environment(toasts)
                 .environment(identity)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(.ember)
+        }
+    }
+}
+
+private extension AppAppearance {
+    /// `nil` : l'app suit le système.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 }

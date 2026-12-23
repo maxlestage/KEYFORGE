@@ -10,27 +10,16 @@ struct LogoMark: View {
     var animated = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The gradient of the logo (`#7c5cff` → `#ff2e7e` → `#ff8a3d`, bottom left to top right).
-    static let gradient = LinearGradient(
-        stops: [
-            .init(color: Color(hex: 0x7C5CFF), location: 0),
-            .init(color: Color(hex: 0xFF2E7E), location: 0.5),
-            .init(color: Color(hex: 0xFF8A3D), location: 1),
-        ],
-        startPoint: UnitPoint(x: 4 / 60, y: 56 / 60),
-        endPoint: UnitPoint(x: 56 / 60, y: 4 / 60)
-    )
-
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 16 / 60, style: .continuous)
-                .fill(Self.gradient)
+                .fill(Theme.logo)
             RoundedRectangle(cornerRadius: size * 16 / 60, style: .continuous)
-                .strokeBorder(.white.opacity(0.22), lineWidth: 1)
+                .strokeBorder(Color.onAccent.opacity(0.22), lineWidth: 1)
             LogoKey()
-                .stroke(.white, style: StrokeStyle(lineWidth: size * 4.5 / 60, lineCap: .round, lineJoin: .round))
+                .stroke(Color.onAccent, style: StrokeStyle(lineWidth: size * 4.5 / 60, lineCap: .round, lineJoin: .round))
             LogoSpark()
-                .fill(.white)
+                .fill(Color.onAccent)
                 .phaseAnimator(animated && !reduceMotion ? [1.0, 0.55] : [1.0]) { view, opacity in
                     view.opacity(opacity)
                 } animation: { _ in
@@ -39,7 +28,7 @@ struct LogoMark: View {
         }
         .frame(width: size, height: size)
         .phaseAnimator(animated && !reduceMotion ? [false, true] : [false]) { view, glowing in
-            view.shadow(color: Color(hex: 0xFF2E7E).opacity(glowing ? 0.6 : 0.28), radius: glowing ? size * 0.32 : size * 0.18)
+            view.shadow(color: Color.glowPink.opacity(glowing ? 0.6 : 0.28), radius: glowing ? size * 0.32 : size * 0.18)
         } animation: { _ in
             .easeInOut(duration: 1.6)
         }
@@ -116,7 +105,7 @@ struct EmberButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.onAccent)
                 .padding(.vertical, compact ? 10 : 16)
                 .padding(.horizontal, compact ? 16 : 22)
                 .frame(maxWidth: compact ? nil : .infinity)
@@ -126,7 +115,7 @@ struct EmberButtonStyle: ButtonStyle {
                         .overlay {
                             GeometryReader { proxy in
                                 LinearGradient(
-                                    colors: [.clear, .white.opacity(0.35), .clear],
+                                    colors: [.clear, .shine, .clear],
                                     startPoint: .leading,
                                     endPoint: .trailing
                                 )
@@ -154,7 +143,7 @@ struct EmberButtonStyle: ButtonStyle {
 struct RoundAction: View {
     let title: String
     let symbol: String
-    var tint: Color = .white
+    var tint: Color = .textPrimary
     var bounce = 0
     let action: () -> Void
 
@@ -171,6 +160,7 @@ struct RoundAction: View {
                     .symbolEffect(.bounce, value: bounce)
                 Text(title)
                     .font(.caption.weight(.medium))
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(Color.textSecondary)
             }
         }
@@ -199,7 +189,7 @@ struct StrengthBar: View {
         let level = StrengthLevel(bits: bits)
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.08))
+                Capsule().fill(Color.track)
                 Capsule()
                     .fill(
                         LinearGradient(
@@ -255,8 +245,8 @@ struct StrengthLabel: View {
 
 // MARK: - Secrets
 
-/// A secret, character by character: letters in white, digits in gold, symbols in
-/// pink. When it changes, it "decodes": random glyphs settle from left to right.
+/// A secret, character by character: letters in the main text colour, digits in gold,
+/// symbols in pink. When it changes, it "decodes": random glyphs settle from left to right.
 struct SecretText: View {
     let value: String
     var font: Font = .system(.title2, design: .monospaced).weight(.semibold)
@@ -282,7 +272,7 @@ struct SecretText: View {
     }
 
     private func color(of character: Character) -> Color {
-        CharacterClass.of(character)?.color ?? .white
+        CharacterClass.of(character)?.color ?? .textPrimary
     }
 
     private func scramble(to target: String) {
@@ -344,7 +334,7 @@ struct ToastView: View {
                 .symbolEffect(.bounce, value: toast.id)
             Text(toast.message)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.textPrimary)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -366,14 +356,14 @@ struct AnimatedCheck: View {
     var body: some View {
         ZStack {
             Circle()
-                .strokeBorder(checked ? Color.clear : Color.white.opacity(0.2), lineWidth: 1.5)
+                .strokeBorder(checked ? Color.clear : Color.outline, lineWidth: 1.5)
             Circle()
-                .fill(Color(hex: 0x4ADE80))
+                .fill(StrengthLevel.strong.color)
                 .scaleEffect(checked ? 1 : 0.2)
                 .opacity(checked ? 1 : 0)
             CheckShape()
                 .trim(from: 0, to: checked ? 1 : 0)
-                .stroke(Color.ink, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                .stroke(Color.onSuccess, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
                 .padding(size * 0.27)
         }
         .frame(width: size, height: size)

@@ -5,6 +5,8 @@ struct AnalyzerView: View {
     @State private var password = ""
     @State private var visible = false
     @FocusState private var focused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var gaugeSize: CGFloat = 210
+    @ScaledMetric(relativeTo: .largeTitle) private var bitsSize: CGFloat = 52
 
     private var analysis: PasswordAnalysis { PasswordAnalyzer.analyze(password) }
 
@@ -22,6 +24,7 @@ struct AnalyzerView: View {
                         .entrance(delay: 0.24)
                 }
                 .padding(20)
+                .forgeColumn()
             }
             .scrollDismissesKeyboard(.interactively)
             .background(ForgeBackground(intensity: 0.6))
@@ -37,9 +40,9 @@ struct AnalyzerView: View {
                 .foregroundStyle(Theme.ember)
             Group {
                 if visible {
-                    TextField("Tapez un mot de passe", text: $password)
+                    TextField("Tapez un mot de passe", text: $password, prompt: .hint("Tapez un mot de passe"))
                 } else {
-                    SecureField("Tapez un mot de passe", text: $password)
+                    SecureField("Tapez un mot de passe", text: $password, prompt: .hint("Tapez un mot de passe"))
                 }
             }
             .font(.system(.body, design: .monospaced))
@@ -51,7 +54,9 @@ struct AnalyzerView: View {
                 Button {
                     withAnimation(.snappy) { password = "" }
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Color.textSecondary)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.textSecondary)
+                        .tapTarget()
                 }
                 .accessibilityLabel("Effacer")
                 .transition(.scale.combined(with: .opacity))
@@ -62,6 +67,7 @@ struct AnalyzerView: View {
                 Image(systemName: visible ? "eye.slash.fill" : "eye.fill")
                     .foregroundStyle(Color.gold)
                     .contentTransition(.symbolEffect(.replace))
+                    .tapTarget()
             }
             .accessibilityLabel(visible ? "Masquer" : "Afficher")
         }
@@ -82,7 +88,7 @@ struct AnalyzerView: View {
             ZStack {
                 Circle()
                     .trim(from: 0, to: 0.75)
-                    .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                    .stroke(Color.track, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                     .rotationEffect(.degrees(135))
                 Circle()
                     .trim(from: 0, to: 0.75 * progress)
@@ -94,14 +100,18 @@ struct AnalyzerView: View {
                     .shadow(color: level.color.opacity(0.5), radius: 10)
                 VStack(spacing: 4) {
                     Text("\(Int(analysis.bits.rounded()))")
-                        .font(.system(size: 52, weight: .heavy, design: .rounded))
+                        .font(.system(size: bitsSize, weight: .heavy, design: .rounded))
                         .contentTransition(.numericText(value: analysis.bits))
                     Text("bits d'entropie")
                         .font(.caption)
                         .foregroundStyle(Color.textSecondary)
                 }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: min(gaugeSize, 280) * 0.7)
             }
-            .frame(width: 210, height: 210)
+            // L'anneau grandit avec le texte, sans dépasser l'écran.
+            .frame(width: min(gaugeSize, 280), height: min(gaugeSize, 280))
             .padding(.top, 8)
 
             if password.isEmpty {
@@ -143,7 +153,7 @@ struct AnalyzerView: View {
                     AnimatedCheck(checked: ok)
                     Text(criterion.title)
                         .font(.subheadline)
-                        .foregroundStyle(ok ? .white : Color.textSecondary)
+                        .foregroundStyle(ok ? Color.textPrimary : Color.textSecondary)
                     Spacer()
                 }
                 .accessibilityElement(children: .combine)

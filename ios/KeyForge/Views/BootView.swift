@@ -54,7 +54,7 @@ struct BootView: View {
         VStack(spacing: 14) {
             Text("KeyForge")
                 .font(.title.weight(.heavy))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.textPrimary)
                 .opacity(lit ? 1 : 0)
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(steps) { step in
@@ -65,10 +65,10 @@ struct BootView: View {
                         Text(step.label)
                             .foregroundStyle(Color.textSecondary)
                         Text(step.status)
-                            .foregroundStyle(step.ok ? Color.mint : Color.gold)
+                            .foregroundStyle(step.ok ? Color.statusReady : Color.gold)
                         Image(systemName: step.ok ? "checkmark" : "exclamationmark.triangle.fill")
                             .font(.caption2.weight(.bold))
-                            .foregroundStyle(step.ok ? Color.mint : Color.gold)
+                            .foregroundStyle(step.ok ? Color.statusReady : Color.gold)
                     }
                     .font(.system(.footnote, design: .monospaced))
                     .opacity(step.id < revealed ? 1 : 0)
@@ -76,6 +76,8 @@ struct BootView: View {
                 }
             }
         }
+        // Le bloc ne passe pas à la ligne : au-delà, il sortirait de l'écran.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 
     /// La séquence : le logo s'allume, les lignes arrivent une à une, puis l'app.

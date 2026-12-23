@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The boot screen at launch, then onboarding on the first launch or the tabs; a privacy
+/// The boot screen at launch, then onboarding on the first launch or the app; a privacy
 /// screen hides everything as soon as the app is not in the foreground.
 struct RootView: View {
     @Environment(AppSettings.self) private var settings
@@ -48,7 +48,7 @@ struct RootView: View {
                 .transition(.opacity.combined(with: .scale(scale: 1.12)))
                 .zIndex(30)
             } else if settings.onboardingDone {
-                MainTabView()
+                MainShell()
                     .transition(.opacity.combined(with: .scale(scale: 1.04)))
             } else {
                 OnboardingView {
@@ -109,7 +109,7 @@ struct PrivacyOverlay: View {
                 LogoMark(size: 84, animated: false)
                 Text("KeyForge")
                     .font(.title2.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.textPrimary)
             }
         }
         .ignoresSafeArea()
@@ -117,28 +117,98 @@ struct PrivacyOverlay: View {
     }
 }
 
-struct MainTabView: View {
-    enum Tab: Hashable {
-        case generator, vault, analyzer, settings
+// MARK: - Navigation
+
+/// Les destinations de l'app, dans l'ordre où elles sont présentées : les onglets de
+/// l'iPhone et la barre latérale de l'iPad viennent toutes deux de cette liste.
+enum AppDestination: String, CaseIterable, Identifiable, Hashable {
+    case generator, vault, analyzer, settings
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .generator: "Générer"
+        case .vault: "Coffre"
+        case .analyzer: "Analyse"
+        case .settings: "Réglages"
+        }
     }
 
-    @State private var tab: Tab = .generator
+    var symbol: String {
+        switch self {
+        case .generator: "wand.and.stars"
+        case .vault: "lock.shield.fill"
+        case .analyzer: "gauge.with.needle.fill"
+        case .settings: "gearshape.fill"
+        }
+    }
+
+    /// L'écran de la destination, le même sur iPhone et sur iPad.
+    @MainActor @ViewBuilder
+    var screen: some View {
+        switch self {
+        case .generator: GeneratorView()
+        case .vault: VaultView()
+        case .analyzer: AnalyzerView()
+        case .settings: SettingsView()
+        }
+    }
+}
+
+/// La coquille de l'app : des onglets sur iPhone, une barre latérale sur iPad. Elle dépend
+/// de l'appareil et non de la largeur : dans une fenêtre d'iPad étroite, la barre latérale
+/// se replie d'elle-même, sans refermer l'écran ni la saisie en cours.
+struct MainShell: View {
+    var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            SidebarShell()
+        } else {
+            TabShell()
+        }
+    }
+}
+
+private struct TabShell: View {
+    @State private var destination: AppDestination = .generator
 
     var body: some View {
-        TabView(selection: $tab) {
-            GeneratorView()
-                .tabItem { Label("Générer", systemImage: "wand.and.stars") }
-                .tag(Tab.generator)
-            VaultView()
-                .tabItem { Label("Coffre", systemImage: "lock.shield.fill") }
-                .tag(Tab.vault)
-            AnalyzerView()
-                .tabItem { Label("Analyse", systemImage: "gauge.with.needle.fill") }
-                .tag(Tab.analyzer)
-            SettingsView()
-                .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
-                .tag(Tab.settings)
+        TabView(selection: $destination) {
+            ForEach(AppDestination.allCases) { item in
+                item.screen
+                    .tabItem { Label(item.title, systemImage: item.symbol) }
+                    .tag(item)
+            }
         }
-        .onChange(of: tab) { _, _ in Haptics.selection() }
+        .onChange(of: destination) { _, _ in Haptics.selection() }
+    }
+}
+
+private struct SidebarShell: View {
+    /// La ligne choisie. iOS la vide quand on revient à la liste, dans une fenêtre étroite.
+    @State private var selection: AppDestination? = .generator
+    /// L'écran affiché : le dernier choisi.
+    @State private var destination: AppDestination = .generator
+    @State private var columns: NavigationSplitViewVisibility = .automatic
+    @State private var compactColumn: NavigationSplitViewColumn = .detail
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
+            List(selection: $selection) {
+                ForEach(AppDestination.allCases) { item in
+                    NavigationLink(value: item) {
+                        Label(item.title, systemImage: item.symbol)
+                    }
+                }
+            }
+            .navigationTitle("KeyForge")
+        } detail: {
+            destination.screen
+        }
+        .onChange(of: selection) { _, new in
+            guard let new else { return }
+            destination = new
+            Haptics.selection()
+        }
     }
 }

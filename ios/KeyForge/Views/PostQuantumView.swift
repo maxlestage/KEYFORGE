@@ -16,7 +16,7 @@ struct PQBadge: View {
     var body: some View {
         Label("Post-quantique · X25519 + ML-KEM-768", systemImage: "atom")
             .font(.caption.weight(.bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Color.textPrimary)
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(Capsule().fill(Color.surfaceHigh))
@@ -53,7 +53,7 @@ struct LatticeView: View {
                         let x = CGFloat(column) * dx + CGFloat(sin(t + Double(row))) * 3
                         let y = CGFloat(row) * dy + CGFloat(wave) * 4
                         let radius = 2.2 + CGFloat(wave + 1) * 1.4
-                        let color: Color = (column + row) % 5 == 0 ? .gold : ((column * row) % 3 == 0 ? .forgePink : .ember)
+                        let color: Color = (column + row) % 5 == 0 ? .glowGold : ((column * row) % 3 == 0 ? .glowPink : .glowEmber)
                         canvas.fill(
                             Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: 2 * radius, height: 2 * radius)),
                             with: .color(color.opacity(0.35 + 0.3 * (wave + 1) / 2))
@@ -102,11 +102,11 @@ private struct FingerprintRow: View {
     let symbol: String
 
     var body: some View {
-        HStack {
+        AdaptiveRow(spacing: nil) {
             Label(title, systemImage: symbol)
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
-            Spacer()
+            Spacer(minLength: 0)
             Text(value)
                 .font(.system(.subheadline, design: .monospaced).weight(.bold))
                 .foregroundStyle(Color.gold)
@@ -122,7 +122,7 @@ private struct ErrorBanner: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.octagon.fill")
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.forgePink)
+            .foregroundStyle(Color.failure)
             .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.move(edge: .top).combined(with: .opacity))
     }
@@ -141,15 +141,17 @@ private struct TokenEditor: View {
                 .scrollContentBackground(.hidden)
                 .frame(minHeight: minHeight)
                 .padding(8)
-                .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .accessibilityLabel(placeholder)
             if text.isEmpty {
                 Text(placeholder)
                     .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(Color.textSecondary.opacity(0.6))
+                    .foregroundStyle(Color.textPlaceholder)
                     .padding(16)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -181,7 +183,7 @@ struct IdentityView: View {
                         QRCodeImage(text: bundle.base64)
                             .frame(maxWidth: 260)
                             .padding(12)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
+                            .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
                         FingerprintRow(title: "Empreinte", value: bundle.fingerprint, symbol: "touchid")
                         FingerprintRow(title: "Clé d'échange", value: bundle.exchangeFingerprint, symbol: "key.horizontal.fill")
                         Text(bundle.base64)
@@ -191,10 +193,10 @@ struct IdentityView: View {
                             .foregroundStyle(Color.gold.opacity(0.85))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(12)
-                            .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
-                        HStack(spacing: 12) {
+                            .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
+                        AdaptiveRow {
                             ShareLink(item: bundle.base64) {
-                                Label("Partager", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                                Label("Partager", systemImage: "square.and.arrow.up").wideLabel()
                             }
                             Button {
                                 Clipboard.copy(bundle.base64, expiry: .never)
@@ -204,7 +206,7 @@ struct IdentityView: View {
                             } label: {
                                 Label("Copier", systemImage: "doc.on.doc")
                                     .symbolEffect(.bounce, value: copied)
-                                    .frame(maxWidth: .infinity)
+                                    .wideLabel()
                             }
                         }
                         .buttonStyle(.bordered)
@@ -231,11 +233,13 @@ struct IdentityView: View {
                     confirmRegenerate = true
                 } label: {
                     Label("Nouvelle identité", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(minHeight: 30)
                 }
                 .buttonStyle(.bordered)
                 .tint(.forgePink)
             }
             .padding(20)
+            .forgeColumn()
         }
         .background(ForgeBackground(intensity: 0.45))
         .navigationTitle("Identité post-quantique")
@@ -280,6 +284,7 @@ struct SendEncryptedView: View {
                     }
                 }
                 .padding(20)
+                .forgeColumn()
                 .animation(.spring(response: 0.5, dampingFraction: 0.82), value: result?.token)
             }
             .scrollDismissesKeyboard(.interactively)
@@ -301,13 +306,13 @@ struct SendEncryptedView: View {
             TokenEditor(text: $message, placeholder: "Un mot de passe, un code, une note…", minHeight: 80)
             Label("Le paquet de clés du destinataire", systemImage: "person.badge.key.fill").font(.headline)
             TokenEditor(text: $recipient, placeholder: "Collez le paquet (base64) que le destinataire vous a partagé")
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Button {
                     if let pasted = UIPasteboard.general.string {
                         withAnimation(.snappy) { recipient = pasted }
                     }
                 } label: {
-                    Label("Coller", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                    Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
                 }
                 Button {
                     identity.ensure()
@@ -315,7 +320,7 @@ struct SendEncryptedView: View {
                         withAnimation(.snappy) { recipient = mine.base64 }
                     }
                 } label: {
-                    Label("Pour moi (test)", systemImage: "person.fill").frame(maxWidth: .infinity)
+                    Label("Pour moi (test)", systemImage: "person.fill").wideLabel()
                 }
             }
             .buttonStyle(.bordered)
@@ -355,7 +360,7 @@ struct SendEncryptedView: View {
                 .foregroundStyle(Color.gold.opacity(0.9))
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
                 .textSelection(.enabled)
             ShareLink(item: result.token) {
                 Label("Partager le message", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
@@ -368,7 +373,7 @@ struct SendEncryptedView: View {
             } label: {
                 Label(copied ? "Copié" : "Copier", systemImage: copied ? "checkmark" : "doc.on.doc")
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(maxWidth: .infinity)
+                    .wideLabel()
             }
             .buttonStyle(.bordered)
             .tint(.ember)
@@ -417,6 +422,7 @@ struct ReceiveEncryptedView: View {
                 }
             }
             .padding(20)
+            .forgeColumn()
             .animation(.spring(response: 0.5, dampingFraction: 0.82), value: received)
         }
         .scrollDismissesKeyboard(.interactively)
@@ -434,7 +440,7 @@ struct ReceiveEncryptedView: View {
                     withAnimation(.snappy) { token = pasted }
                 }
             } label: {
-                Label("Coller", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
             }
             .buttonStyle(.bordered)
             .tint(.ember)
@@ -467,13 +473,13 @@ struct ReceiveEncryptedView: View {
             Text("Comparez l'empreinte de l'expéditeur avec sa clé d'échange avant de faire confiance au message.")
                 .font(.caption)
                 .foregroundStyle(Color.textSecondary)
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Button {
                     Clipboard.copy(received.text, expiry: settings.clipboardExpiry)
                     Haptics.success()
                     toasts.show("Copié", symbol: "doc.on.doc.fill")
                 } label: {
-                    Label("Copier", systemImage: "doc.on.doc").frame(maxWidth: .infinity)
+                    Label("Copier", systemImage: "doc.on.doc").wideLabel()
                 }
                 .buttonStyle(.bordered)
                 .tint(.ember)
@@ -501,12 +507,14 @@ struct ReceiveEncryptedView: View {
                 .buttonStyle(EmberButtonStyle())
                 .disabled(saved)
             }
-            Button("Ouvrir un autre message") {
+            Button {
                 withAnimation(.spring) {
                     self.received = nil
                     token = ""
                     saved = false
                 }
+            } label: {
+                Text("Ouvrir un autre message").tapTarget()
             }
             .frame(maxWidth: .infinity)
         }

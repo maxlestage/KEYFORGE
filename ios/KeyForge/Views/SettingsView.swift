@@ -60,6 +60,25 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var appearanceSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Picker(selection: $settings.appearance) {
+                ForEach(AppAppearance.allCases) { appearance in
+                    Text(appearance.label).tag(appearance)
+                }
+            } label: {
+                Label("Apparence", systemImage: "circle.lefthalf.filled")
+            }
+        } header: {
+            Text("Affichage").formNote()
+        } footer: {
+            Text("« Système » suit le réglage clair ou sombre de l'appareil. Ce choix ne vaut que pour cet appareil.").formNote()
+        }
+        .listRowBackground(Color.surface)
+    }
+
     var body: some View {
         @Bindable var settings = settings
         NavigationStack {
@@ -97,9 +116,9 @@ struct SettingsView: View {
                         Label("Effacer le presse-papiers", systemImage: "doc.on.clipboard")
                     }
                 } header: {
-                    Text("Sécurité")
+                    Text("Sécurité").formNote()
                 } footer: {
-                    Text("Le coffre demande \(BiometricAuth.label) à chaque ouverture et se verrouille dès que l'app passe en arrière-plan. Avec ce verrouillage, la clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone, qui ne la libère qu'à vous. Les copies restent sur cet appareil (pas de presse-papiers universel).")
+                    Text("Le coffre demande \(BiometricAuth.label) à chaque ouverture et se verrouille dès que l'app passe en arrière-plan. Avec ce verrouillage, la clé du coffre est gardée par la Secure Enclave, la puce de sécurité de l'iPhone, qui ne la libère qu'à vous. Les copies restent sur cet appareil (pas de presse-papiers universel).").formNote()
                 }
                 .listRowBackground(Color.surface)
 
@@ -118,15 +137,17 @@ struct SettingsView: View {
                     }
                     .disabled(switchingSync)
                 } header: {
-                    Text("Synchronisation")
+                    Text("Synchronisation").formNote()
                 } footer: {
-                    Text("Comme l'app Mots de passe d'Apple : le coffre (identifiants, codes de validation, notes, favoris) et les réglages passent par votre trousseau iCloud, chiffré de bout en bout. Le coffre y reste scellé par Brocolis. Activée ici, la synchronisation l'est sur tous vos appareils connectés au même compte Apple, avec le trousseau iCloud activé (Réglages → votre nom → iCloud → Mots de passe et trousseau). Sa clé est alors la même partout : elle quitte la Secure Enclave. Votre identité Brocolis reste propre à chaque appareil.")
+                    Text("Comme l'app Mots de passe d'Apple : le coffre (identifiants, codes de validation, notes, favoris) et les réglages passent par votre trousseau iCloud, chiffré de bout en bout. Le coffre y reste scellé par Brocolis. Activée ici, la synchronisation l'est sur tous vos appareils connectés au même compte Apple, avec le trousseau iCloud activé (Réglages → votre nom → iCloud → Mots de passe et trousseau). Sa clé est alors la même partout : elle quitte la Secure Enclave. Votre identité Brocolis reste propre à chaque appareil.").formNote()
                 }
                 .listRowBackground(Color.surface)
 
                 AutoFillSection()
 
-                Section("Générateur") {
+                appearanceSection
+
+                Section {
                     Picker(selection: $settings.defaultMode) {
                         ForEach(GeneratorMode.allCases) { mode in
                             Label(mode.title, systemImage: mode.symbol).tag(mode)
@@ -137,6 +158,8 @@ struct SettingsView: View {
                     Toggle(isOn: $settings.haptics) {
                         Label("Retours haptiques", systemImage: "hand.tap.fill")
                     }
+                } header: {
+                    Text("Générateur").formNote()
                 }
                 .listRowBackground(Color.surface)
 
@@ -147,7 +170,7 @@ struct SettingsView: View {
                         HStack(spacing: 12) {
                             Text("🥦").font(.title2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Envoyer avec Brocolis").font(.headline).foregroundStyle(.white)
+                                Text("Envoyer avec Brocolis").font(.headline).foregroundStyle(Color.textPrimary)
                                 Text("Un mot de passe, un code, un secret : chiffré pour un seul destinataire")
                                     .font(.caption)
                                     .foregroundStyle(Color.textSecondary)
@@ -166,9 +189,9 @@ struct SettingsView: View {
                         Label("Recevoir un message Brocolis", systemImage: "envelope.open.fill")
                     }
                 } header: {
-                    Text("Brocolis 🥦 · chiffrement post-quantique")
+                    Text("Brocolis 🥦 · chiffrement post-quantique").formNote()
                 } footer: {
-                    Text("Protocole Brocolis v4 🥦 : X25519 + ML-KEM-768. Un secret envoyé reste protégé tant que l'une des deux protections tient, même face à un ordinateur quantique. Votre identité ne quitte pas cet iPhone.")
+                    Text("Protocole Brocolis v4 🥦 : X25519 + ML-KEM-768. Un secret envoyé reste protégé tant que l'une des deux protections tient, même face à un ordinateur quantique. Votre identité ne quitte pas cet iPhone.").formNote()
                 }
                 .listRowBackground(Color.surface)
 
@@ -184,9 +207,9 @@ struct SettingsView: View {
                         Label("Importer une sauvegarde", systemImage: "square.and.arrow.down.on.square.fill")
                     }
                 } header: {
-                    Text("Sauvegarde chiffrée")
+                    Text("Sauvegarde chiffrée").formNote()
                 } footer: {
-                    Text("Format Brocolis 🥦 v4, compatible avec les apps Brocolis : votre coffre est chiffré sur cet iPhone (Argon2id, puis une clé de 256 bits résistante aux ordinateurs quantiques) avec une phrase que vous seul connaissez. Le fichier se garde où vous voulez.")
+                    Text("Format Brocolis 🥦 v4, compatible avec les apps Brocolis : votre coffre est chiffré sur cet iPhone (Argon2id, puis une clé de 256 bits résistante aux ordinateurs quantiques) avec une phrase que vous seul connaissez. Le fichier se garde où vous voulez.").formNote()
                 }
                 .listRowBackground(Color.surface)
 
@@ -194,51 +217,53 @@ struct SettingsView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(vault.isSealed ? "Chiffré par Brocolis 🥦" : "Vide : chiffré par Brocolis 🥦 dès la première entrée")
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.textPrimary)
                             Text("Protocole v4, AES-256-GCM, clé de 256 bits propre au coffre")
                                 .font(.caption)
                                 .foregroundStyle(Color.textSecondary)
                         }
                     } icon: {
-                        Image(systemName: "lock.shield.fill").foregroundStyle(Color.green)
+                        Image(systemName: "lock.shield.fill").foregroundStyle(Color.success)
                     }
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(vault.isSyncEnabled ? "Clé dans le trousseau iCloud"
                                 : (vault.isEnclaveProtected ? "Clé gardée par la Secure Enclave" : "Clé dans le trousseau de cet iPhone"))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.textPrimary)
                             Text(enclaveDetail)
                                 .font(.caption)
                                 .foregroundStyle(Color.textSecondary)
                         }
                     } icon: {
                         Image(systemName: vault.isSyncEnabled ? "icloud.fill" : (vault.isEnclaveProtected ? "cpu.fill" : "key.fill"))
-                            .foregroundStyle(vault.isEnclaveProtected || vault.isSyncEnabled ? Color.green : Color.gold)
+                            .foregroundStyle(vault.isEnclaveProtected || vault.isSyncEnabled ? Color.success : Color.gold)
                     }
                     Button(role: .destructive) {
                         confirmErase = true
                     } label: {
                         Label("Effacer le coffre", systemImage: "trash.fill")
-                            .foregroundStyle(.red)
+                            .foregroundStyle(Color.danger)
                     }
                 } header: {
-                    Text("Coffre")
+                    Text("Coffre").formNote()
                 } footer: {
                     Text(vault.isSyncEnabled
                         ? "Le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Avec la synchronisation, cette clé est dans votre trousseau iCloud, chiffré de bout en bout par Apple, comme les mots de passe de l'app Mots de passe. Effacer le coffre l'efface sur cet iPhone et coupe la synchronisation : vos autres appareils gardent le leur."
-                        : "Sur cet iPhone, le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Cette clé ne quitte pas l'appareil (ni iCloud, ni sauvegarde) et, gardée par la Secure Enclave, elle n'est libérée qu'après \(BiometricAuth.label) ou le code : lire le trousseau ne suffit pas. Elle dépend du code de l'iPhone : gardez une sauvegarde chiffrée. Effacer le coffre supprime toutes les entrées et cette clé.")
+                        : "Sur cet iPhone, le coffre n'est jamais rangé en clair : c'est du charabia au format Brocolis, que seule sa clé déchiffre. Cette clé ne quitte pas l'appareil (ni iCloud, ni sauvegarde) et, gardée par la Secure Enclave, elle n'est libérée qu'après \(BiometricAuth.label) ou le code : lire le trousseau ne suffit pas. Elle dépend du code de l'iPhone : gardez une sauvegarde chiffrée. Effacer le coffre supprime toutes les entrées et cette clé.").formNote()
                 }
                 .listRowBackground(Color.surface)
 
                 Section {
-                    LabeledContent("Version", value: version)
+                    LabeledContent("Version") {
+                        Text(version).formNote()
+                    }
                     LabeledContent {
-                        Text(Self.author)
+                        Text(Self.author).formNote()
                     } label: {
                         Label("Créé par", systemImage: "person.fill")
                     }
                     Label("Aucune donnée ne quitte votre iPhone sans votre accord", systemImage: "iphone.and.arrow.forward")
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.textPrimary)
                     Label("Aucun compte, aucun traceur, aucune publicité", systemImage: "eye.slash.fill")
                     if let url = URL(string: "https://github.com/maxlestage/KEYFORGE") {
                         Link(destination: url) {
@@ -251,9 +276,9 @@ struct SettingsView: View {
                         Label("Revoir la présentation", systemImage: "sparkles")
                     }
                 } header: {
-                    Text("À propos")
+                    Text("À propos").formNote()
                 } footer: {
-                    Text("© 2026 \(Self.author). Tous droits réservés.")
+                    Text("© 2026 \(Self.author). Tous droits réservés.").formNote()
                 }
                 .listRowBackground(Color.surface)
             }

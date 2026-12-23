@@ -89,11 +89,15 @@ struct VaultView: View {
                 Section {
                     ForEach(filteredOthers) { row($0) }
                 } header: {
-                    Text("Toutes les clés")
+                    Text("Toutes les clés").formNote()
                 }
             }
             if filteredFavorites.isEmpty && filteredOthers.isEmpty {
-                ContentUnavailableView.search(text: search)
+                ContentUnavailableView {
+                    Label("Aucun résultat", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Aucune clé ne correspond à « \(search) ».").formNote()
+                }
                     .listRowBackground(Color.clear)
             }
         }
@@ -147,19 +151,23 @@ struct VaultView: View {
 
 struct VaultRow: View {
     let item: VaultItem
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// Une ligne par texte, davantage aux tailles d'accessibilité, où tout serait coupé.
+    private var lines: Int { typeSize.isAccessibilitySize ? 3 : 1 }
 
     var body: some View {
         HStack(spacing: 14) {
             Text(item.initial)
                 .font(.headline.weight(.heavy))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.onAccent)
                 .frame(width: 42, height: 42)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.ember))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(item.title.isEmpty ? "Sans titre" : item.title)
                         .font(.body.weight(.semibold))
-                        .lineLimit(1)
+                        .lineLimit(lines)
                     if item.isFavorite {
                         Image(systemName: "star.fill")
                             .font(.caption2)
@@ -172,7 +180,7 @@ struct VaultRow: View {
                     Text(subtitle)
                         .font(.subheadline)
                         .foregroundStyle(Color.textSecondary)
-                        .lineLimit(1)
+                        .lineLimit(lines)
                 }
             }
             Spacer()
@@ -192,6 +200,7 @@ struct LockedVaultView: View {
     let unlock: () -> Void
     @Environment(VaultStore.self) private var vault
     @State private var wiggle = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 26) {
@@ -200,13 +209,13 @@ struct LockedVaultView: View {
                 Circle()
                     .fill(Color.ember.opacity(0.12))
                     .frame(width: 190, height: 190)
-                    .phaseAnimator([1.0, 1.12]) { view, scale in
+                    .phaseAnimator(reduceMotion ? [1.0] : [1.0, 1.12]) { view, scale in
                         view.scaleEffect(scale)
                     } animation: { _ in .easeInOut(duration: 1.8) }
                 Circle()
                     .strokeBorder(Theme.ember, style: StrokeStyle(lineWidth: 2, dash: [6, 10]))
                     .frame(width: 150, height: 150)
-                    .phaseAnimator([0.0, 360.0]) { view, angle in
+                    .phaseAnimator(reduceMotion ? [0.0] : [0.0, 360.0]) { view, angle in
                         view.rotationEffect(.degrees(angle))
                     } animation: { phase in
                         phase == 0 ? nil : .linear(duration: 12)
@@ -233,15 +242,18 @@ struct LockedVaultView: View {
                 Label("Déverrouiller avec \(BiometricAuth.label)", systemImage: BiometricAuth.symbol)
             }
             .buttonStyle(EmberButtonStyle())
+            .forgeColumn()
             .padding(.horizontal, 32)
             .disabled(vault.isAuthenticating)
             Spacer()
         }
+        .scrollsWhenTooTall()
     }
 }
 
 struct EmptyVaultView: View {
     let add: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 22) {
@@ -249,8 +261,8 @@ struct EmptyVaultView: View {
             Image(systemName: "key.viewfinder")
                 .font(.system(size: 72, weight: .semibold))
                 .foregroundStyle(Theme.ember)
-                .symbolEffect(.pulse, options: .repeating)
-                .keyframeAnimator(initialValue: 0.0, repeating: true) { view, offset in
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .keyframeAnimator(initialValue: 0.0, repeating: !reduceMotion) { view, offset in
                     view.offset(y: offset)
                 } keyframes: { _ in
                     KeyframeTrack {
@@ -271,6 +283,8 @@ struct EmptyVaultView: View {
             .buttonStyle(EmberButtonStyle(compact: true))
             Spacer()
         }
+        .frame(maxWidth: .infinity)
+        .scrollsWhenTooTall()
     }
 }
 
@@ -297,7 +311,7 @@ struct VaultDetailView: View {
                         VStack(spacing: 10) {
                             Text(item.initial)
                                 .font(.largeTitle.weight(.heavy))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.onAccent)
                                 .frame(width: 84, height: 84)
                                 .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Theme.ember))
                                 .shadow(color: .ember.opacity(0.45), radius: 18)
@@ -331,12 +345,13 @@ struct VaultDetailView: View {
                                     } label: {
                                         Label(revealed ? "Masquer" : "Afficher", systemImage: revealed ? "eye.slash" : "eye")
                                             .contentTransition(.symbolEffect(.replace))
+                                            .tapTarget()
                                     }
                                     Spacer()
                                     Button {
                                         copy(item.password, label: "Mot de passe copié", expiry: settings.clipboardExpiry)
                                     } label: {
-                                        Label("Copier", systemImage: "doc.on.doc")
+                                        Label("Copier", systemImage: "doc.on.doc").tapTarget()
                                     }
                                 }
                                 .font(.subheadline.weight(.semibold))
@@ -383,6 +398,7 @@ struct VaultDetailView: View {
                             .foregroundStyle(Color.textSecondary)
                     }
                     .padding(20)
+                    .forgeColumn()
                 }
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -410,6 +426,7 @@ struct VaultDetailView: View {
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
+                        .accessibilityLabel("Actions")
                     }
                 }
                 .confirmationDialog("Supprimer cette clé ?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -451,7 +468,7 @@ struct VaultDetailView: View {
             }
             Spacer()
             Button(action: copy) {
-                Image(systemName: "doc.on.doc").foregroundStyle(Color.gold)
+                Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
             }
             .accessibilityLabel("Copier \(title.lowercased())")
         }
@@ -488,26 +505,28 @@ struct VaultEditView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Compte") {
-                    TextField("Titre (ex. Banque)", text: $item.title)
+                Section {
+                    TextField("Titre (ex. Banque)", text: $item.title, prompt: .hint("Titre (ex. Banque)"))
                         .textInputAutocapitalization(.sentences)
-                    TextField("Identifiant ou e-mail", text: $item.username)
+                    TextField("Identifiant ou e-mail", text: $item.username, prompt: .hint("Identifiant ou e-mail"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.emailAddress)
                         .textContentType(.username)
-                    TextField("Site web", text: $item.website)
+                    TextField("Site web", text: $item.website, prompt: .hint("Site web"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                } header: {
+                    Text("Compte").formNote()
                 }
                 Section {
                     HStack {
                         Group {
                             if showPassword {
-                                TextField("Mot de passe", text: $item.password)
+                                TextField("Mot de passe", text: $item.password, prompt: .hint("Mot de passe"))
                             } else {
-                                SecureField("Mot de passe", text: $item.password)
+                                SecureField("Mot de passe", text: $item.password, prompt: .hint("Mot de passe"))
                             }
                         }
                         .font(.system(.body, design: .monospaced))
@@ -518,6 +537,7 @@ struct VaultEditView: View {
                         } label: {
                             Image(systemName: showPassword ? "eye.slash" : "eye")
                                 .contentTransition(.symbolEffect(.replace))
+                                .tapTarget()
                         }
                         .buttonStyle(.borderless)
                         .accessibilityLabel(showPassword ? "Masquer" : "Afficher")
@@ -535,12 +555,12 @@ struct VaultEditView: View {
                         }
                     }
                 } header: {
-                    Text("Mot de passe")
+                    Text("Mot de passe").formNote()
                 } footer: {
-                    Text("20 caractères, majuscules, minuscules, chiffres et symboles.")
+                    Text("20 caractères, majuscules, minuscules, chiffres et symboles.").formNote()
                 }
                 Section {
-                    TextField("Clé secrète ou lien otpauth://", text: codeText, axis: .vertical)
+                    TextField("Clé secrète ou lien otpauth://", text: codeText, prompt: .hint("Clé secrète ou lien otpauth://"), axis: .vertical)
                         .font(.system(.footnote, design: .monospaced))
                         .lineLimit(1...4)
                         .textInputAutocapitalization(.never)
@@ -561,16 +581,18 @@ struct VaultEditView: View {
                     } else if codeIsInvalid {
                         Label("Ce n'est ni une clé secrète ni un lien otpauth:// valide.", systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.warning)
                     }
                 } header: {
-                    Text("Code de validation (2FA)")
+                    Text("Code de validation (2FA)").formNote()
                 } footer: {
-                    Text("Sur le site, activez la validation en deux étapes avec une « application d'authentification », puis scannez son QR code ou collez la clé qu'il affiche. KeyForge calcule alors le code à 6 chiffres sur cet iPhone et le propose au-dessus du clavier.")
+                    Text("Sur le site, activez la validation en deux étapes avec une « application d'authentification », puis scannez son QR code ou collez la clé qu'il affiche. KeyForge calcule alors le code à 6 chiffres sur cet iPhone et le propose au-dessus du clavier.").formNote()
                 }
-                Section("Notes") {
-                    TextField("Notes", text: $item.notes, axis: .vertical)
+                Section {
+                    TextField("Notes", text: $item.notes, prompt: .hint("Notes"), axis: .vertical)
                         .lineLimit(3...8)
+                } header: {
+                    Text("Notes").formNote()
                 }
                 Section {
                     Toggle(isOn: $item.isFavorite) {

@@ -1,11 +1,26 @@
 import Foundation
 import Observation
 
+/// L'apparence de l'app : celle du système, ou toujours la même.
+enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: "Système"
+        case .light: "Clair"
+        case .dark: "Sombre"
+        }
+    }
+}
+
 /// The user's preferences, kept in `UserDefaults` (never a secret).
 ///
 /// With iCloud sync (`BrocolisVault.isSyncEnabled`), the shared preferences also travel
 /// between the account's devices, through one iCloud Keychain item: the newest change
-/// wins. The biometric lock and the onboarding stay per device.
+/// wins. The biometric lock, the appearance and the onboarding stay per device.
 @MainActor
 @Observable
 final class AppSettings {
@@ -15,6 +30,7 @@ final class AppSettings {
         static let haptics = "settings.haptics"
         static let defaultMode = "settings.defaultMode"
         static let onboardingDone = "settings.onboardingDone"
+        static let appearance = "settings.appearance"
         static let passwordOptions = "generator.passwordOptions"
         static let passphraseOptions = "generator.passphraseOptions"
         static let pinOptions = "generator.pinOptions"
@@ -64,6 +80,11 @@ final class AppSettings {
         didSet { defaults.set(onboardingDone, forKey: Keys.onboardingDone) }
     }
 
+    /// Propre à l'appareil, comme le réglage clair ou sombre d'iOS.
+    var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+
     /// `cloud`: where the shared preferences are kept in the iCloud Keychain; `nil` in
     /// the tests, which must not touch the account's keychain.
     init(
@@ -80,6 +101,7 @@ final class AppSettings {
         haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         defaultMode = GeneratorMode(rawValue: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
         onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
+        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
     }
 
     /// Generator options are remembered between launches.

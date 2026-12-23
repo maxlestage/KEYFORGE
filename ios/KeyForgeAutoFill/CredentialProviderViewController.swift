@@ -10,8 +10,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = .dark
-        view.backgroundColor = UIColor(red: 11 / 255, green: 10 / 255, blue: 18 / 255, alpha: 1)
+        view.backgroundColor = UIColor(Color.ink)
 
         model.onSelect = { [weak self] item in self?.complete(with: item) }
         model.onSelectCode = { [weak self] code in self?.complete(withCode: code) }

@@ -15,7 +15,7 @@ struct AutoFillSection: View {
         Section {
             if enabled {
                 Label("KeyForge remplit vos mots de passe", systemImage: "checkmark.shield.fill")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.textPrimary)
             } else {
                 Button {
                     Task { try? await ASSettingsHelper.openCredentialProviderAppSettings() }
@@ -32,9 +32,9 @@ struct AutoFillSection: View {
                 .disabled(exporting)
             }
         } header: {
-            Text("iPhone et Mots de passe")
+            Text("iPhone et Mots de passe").formNote()
         } footer: {
-            Text(footer)
+            Text(footer).formNote()
         }
         .listRowBackground(Color.surface)
         .task(id: scenePhase) {

@@ -11,13 +11,12 @@ struct AutoFillRootView: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Annuler") { model.onCancel?() }
-                            .tint(.white)
+                            .tint(.textPrimary)
                     }
                 }
                 .toolbarBackground(Color.ink, for: .navigationBar)
         }
         .tint(.ember)
-        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder
@@ -77,13 +76,15 @@ private struct LockedView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
             }
             .disabled(isUnlocking)
             .padding(.horizontal, 32)
             Spacer()
         }
         .padding()
+        .forgeColumn()
+        .scrollsWhenTooTall()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -92,20 +93,26 @@ private struct LockedView: View {
 
 private struct CredentialListView: View {
     @Bindable var model: AutoFillModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let sections = model.sections
         List {
             if !sections.suggested.isEmpty {
-                Section("Pour ce site") {
+                Section {
                     ForEach(sections.suggested) { row($0) }
+                } header: {
+                    Text("Pour ce site").formNote()
                 }
             }
             if !sections.others.isEmpty {
-                Section(sections.suggested.isEmpty
-                    ? (model.wantsCode ? "Vos codes de validation" : "Votre coffre")
-                    : (model.wantsCode ? "Autres codes" : "Autres identifiants")) {
+                Section {
                     ForEach(sections.others) { row($0) }
+                } header: {
+                    Text(sections.suggested.isEmpty
+                        ? (model.wantsCode ? "Vos codes de validation" : "Votre coffre")
+                        : (model.wantsCode ? "Autres codes" : "Autres identifiants"))
+                        .formNote()
                 }
             }
         }
@@ -139,14 +146,14 @@ private struct CredentialListView: View {
             HStack(spacing: 14) {
                 Text(item.initial)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
                     .frame(width: 40, height: 40)
                     .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(item.title.isEmpty ? item.displayHost : item.title)
                             .font(.body.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.textPrimary)
                         if item.isFavorite {
                             Image(systemName: "star.fill")
                                 .font(.caption2)
@@ -157,7 +164,7 @@ private struct CredentialListView: View {
                         .font(.subheadline)
                         .foregroundStyle(Color.textSecondary)
                 }
-                .lineLimit(1)
+                .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 Spacer()
                 if model.wantsCode, let generator = item.oneTimeCode {
                     // Le code du moment, rafraîchi chaque seconde.
@@ -223,13 +230,20 @@ private struct SaveView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
             }
-            Button("Ne pas enregistrer") { model.onCancel?() }
-                .foregroundStyle(Color.textSecondary)
+            Button {
+                model.onCancel?()
+            } label: {
+                Text("Ne pas enregistrer")
+                    .foregroundStyle(Color.textSecondary)
+                    .tapTarget()
+            }
             Spacer()
         }
         .padding(20)
+        .forgeColumn()
+        .scrollsWhenTooTall()
     }
 
     private func line(_ title: String, _ value: String, symbol: String) -> some View {
@@ -237,7 +251,7 @@ private struct SaveView: View {
             Image(systemName: symbol).foregroundStyle(Color.ember).frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(Color.textSecondary)
-                Text(value).foregroundStyle(.white).lineLimit(1).truncationMode(.middle)
+                Text(value).foregroundStyle(Color.textPrimary).lineLimit(1).truncationMode(.middle)
             }
         }
     }
@@ -261,7 +275,7 @@ private struct ForgeInsertView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(secret)
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.textPrimary)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentTransition(.numericText())
@@ -272,7 +286,7 @@ private struct ForgeInsertView: View {
             }
             .forgeCard()
 
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Button {
                     forge()
                 } label: {
@@ -280,6 +294,7 @@ private struct ForgeInsertView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(Color.surfaceHigh, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(Color.textPrimary)
                 }
                 Button {
                     insert(secret)
@@ -289,9 +304,9 @@ private struct ForgeInsertView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
                         .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(Color.onAccent)
                 }
             }
-            .foregroundStyle(.white)
 
             Text("Pensez à enregistrer ce nouveau mot de passe dans votre coffre KeyForge.")
                 .font(.footnote)
@@ -300,6 +315,8 @@ private struct ForgeInsertView: View {
             Spacer()
         }
         .padding(20)
+        .forgeColumn()
+        .scrollsWhenTooTall()
         .onAppear(perform: forge)
         .onChange(of: mode) { forge() }
     }
@@ -351,12 +368,14 @@ private struct ConfiguredView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
                     .background(Theme.ember, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
             }
             .padding(.top, 8)
             Spacer()
         }
         .padding(28)
+        .forgeColumn()
+        .scrollsWhenTooTall()
     }
 }
 
@@ -377,6 +396,8 @@ private struct MessageView: View {
                 .multilineTextAlignment(.center)
         }
         .padding(32)
+        .forgeColumn()
+        .scrollsWhenTooTall()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

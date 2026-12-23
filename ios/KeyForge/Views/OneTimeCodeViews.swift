@@ -20,7 +20,9 @@ struct OneTimeCodeCard: View {
                         .foregroundStyle(Color.textSecondary)
                     Text(generator.displayCode(at: timeline.date))
                         .font(.system(.title, design: .monospaced).weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
                         .contentTransition(.numericText())
                 }
                 Spacer()
@@ -28,17 +30,21 @@ struct OneTimeCodeCard: View {
                     Circle().stroke(Color.line, lineWidth: 4)
                     Circle()
                         .trim(from: 0, to: CGFloat(remaining) / CGFloat(generator.period))
-                        .stroke(remaining <= 5 ? Color.red : Color.gold, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .stroke(remaining <= 5 ? Color.danger : Color.gold, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Text("\(remaining)")
                         .font(.caption.monospacedDigit().weight(.bold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .padding(6)
                 }
                 .frame(width: 38, height: 38)
+                .accessibilityElement()
                 .accessibilityLabel("Encore \(remaining) secondes")
                 Button {
                     copy(generator.code())
                 } label: {
-                    Image(systemName: "doc.on.doc").foregroundStyle(Color.gold)
+                    Image(systemName: "doc.on.doc").foregroundStyle(Color.gold).tapTarget()
                 }
                 .accessibilityLabel("Copier le code de validation")
             }
@@ -110,17 +116,19 @@ struct QRScannerSheet: View {
                     .overlay(alignment: .bottom) {
                         Text("Visez le QR code affiché par le site. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge.")
                             .font(.footnote)
+                            .foregroundStyle(Color.textPrimary)
                             .multilineTextAlignment(.center)
                             .padding(14)
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            // Presque opaque : l'image de l'appareil photo peut être noire ou blanche.
+                            .background(Color.surface.opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .padding(20)
                     }
                 } else {
-                    ContentUnavailableView(
-                        "Scanner indisponible",
-                        systemImage: "qrcode.viewfinder",
-                        description: Text("Cet appareil ne peut pas scanner de QR code : collez la clé secrète affichée par le site.")
-                    )
+                    ContentUnavailableView {
+                        Label("Scanner indisponible", systemImage: "qrcode.viewfinder")
+                    } description: {
+                        Text("Cet appareil ne peut pas scanner de QR code : collez la clé secrète affichée par le site.").formNote()
+                    }
                 }
             }
             .background(Color.ink)
@@ -181,6 +189,8 @@ struct OneTimeCodeSetupView: View {
                         .buttonStyle(EmberButtonStyle())
                     }
                     .padding(32)
+                    .forgeColumn()
+                    .scrollsWhenTooTall()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     list
@@ -223,7 +233,7 @@ struct OneTimeCodeSetupView: View {
                 }
                 .padding(.vertical, 4)
             } footer: {
-                Text("Si le site demande un code pour terminer, copiez celui-ci.")
+                Text("Si le site demande un code pour terminer, copiez celui-ci.").formNote()
             }
             .listRowBackground(Color.surface)
 
@@ -239,7 +249,7 @@ struct OneTimeCodeSetupView: View {
             .listRowBackground(Color.surface)
 
             if !candidates.isEmpty {
-                Section("Ajouter à une entrée du coffre") {
+                Section {
                     ForEach(candidates) { item in
                         Button {
                             var updated = item
@@ -249,7 +259,7 @@ struct OneTimeCodeSetupView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title.isEmpty ? item.displayHost : item.title)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.textPrimary)
                                 Text(item.oneTimeCode == nil
                                     ? (item.username.isEmpty ? item.displayHost : item.username)
                                     : "A déjà un code : il sera remplacé")
@@ -258,6 +268,8 @@ struct OneTimeCodeSetupView: View {
                             }
                         }
                     }
+                } header: {
+                    Text("Ajouter à une entrée du coffre").formNote()
                 }
                 .listRowBackground(Color.surface)
             }

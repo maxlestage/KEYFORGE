@@ -23,6 +23,7 @@ struct BackupView: View {
                     BrocolisBadge()
                 }
                 .padding(20)
+                .forgeColumn()
             }
             .scrollDismissesKeyboard(.interactively)
             .background(ForgeBackground(intensity: 0.5))
@@ -133,6 +134,7 @@ private struct ExportPane: View {
             } label: {
                 Label("Générer une phrase de passe", systemImage: "wand.and.stars")
                     .font(.subheadline.weight(.semibold))
+                    .tapTarget()
             }
             .buttonStyle(PressableStyle())
             .foregroundStyle(Color.gold)
@@ -188,7 +190,7 @@ private struct ExportPane: View {
                 .foregroundStyle(Color.gold.opacity(0.9))
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+                .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
                 .textSelection(.enabled)
 
             if let fileURL {
@@ -198,10 +200,10 @@ private struct ExportPane: View {
                 }
                 .buttonStyle(EmberButtonStyle())
             }
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 ShareLink(item: backup) {
                     Label("Texte", systemImage: "text.alignleft")
-                        .frame(maxWidth: .infinity)
+                        .wideLabel()
                 }
                 Button {
                     UIPasteboard.general.string = backup
@@ -210,7 +212,7 @@ private struct ExportPane: View {
                 } label: {
                     Label(copied ? "Copié" : "Copier", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .contentTransition(.symbolEffect(.replace))
-                        .frame(maxWidth: .infinity)
+                        .wideLabel()
                 }
             }
             .buttonStyle(.bordered)
@@ -300,29 +302,31 @@ private struct ImportPane: View {
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 110)
                     .padding(8)
-                    .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+                    .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .accessibilityLabel("Texte de la sauvegarde")
                 if text.isEmpty {
                     Text("[[BROCOLIS-CLE:v2:…]]\n[[BROCOLIS:v4:…]]")
                         .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(Color.textSecondary.opacity(0.6))
+                        .foregroundStyle(Color.textPlaceholder)
                         .padding(16)
                         .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
-            HStack(spacing: 12) {
+            AdaptiveRow {
                 Button {
                     if let pasted = UIPasteboard.general.string {
                         withAnimation(.snappy) { text = pasted }
                     }
                 } label: {
-                    Label("Coller", systemImage: "doc.on.clipboard").frame(maxWidth: .infinity)
+                    Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
                 }
                 Button {
                     showFiles = true
                 } label: {
-                    Label("Ouvrir un fichier", systemImage: "folder").frame(maxWidth: .infinity)
+                    Label("Ouvrir un fichier", systemImage: "folder").wideLabel()
                 }
             }
             .buttonStyle(.bordered)
@@ -331,7 +335,7 @@ private struct ImportPane: View {
             if !text.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: looksValid ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(looksValid ? Color.green : Color.gold)
+                        .foregroundStyle(looksValid ? Color.success : Color.gold)
                         .symbolEffect(.bounce, value: looksValid)
                     Text(looksValid
                          ? "Sauvegarde Brocolis 🥦 détectée" + (params.map { " · \($0.summary)" } ?? "")
@@ -419,10 +423,10 @@ private struct PhraseField: View {
                 .foregroundStyle(Color.ember)
             Group {
                 if reveal {
-                    TextField(placeholder, text: $phrase)
+                    TextField(placeholder, text: $phrase, prompt: .hint(placeholder))
                         .font(.body.monospaced())
                 } else {
-                    SecureField(placeholder, text: $phrase)
+                    SecureField(placeholder, text: $phrase, prompt: .hint(placeholder))
                 }
             }
             .textInputAutocapitalization(.never)
@@ -433,11 +437,12 @@ private struct PhraseField: View {
                 Image(systemName: reveal ? "eye.slash.fill" : "eye.fill")
                     .contentTransition(.symbolEffect(.replace))
                     .foregroundStyle(Color.textSecondary)
+                    .tapTarget()
             }
             .accessibilityLabel(reveal ? "Masquer la phrase" : "Afficher la phrase")
         }
         .padding(14)
-        .background(Color.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 14))
+        .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(phrase.isEmpty ? Color.line : Color.ember.opacity(0.5), lineWidth: 1)
@@ -451,7 +456,7 @@ private struct ErrorLine: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.octagon.fill")
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(Color.forgePink)
+            .foregroundStyle(Color.failure)
             .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
@@ -468,7 +473,7 @@ private struct ForgingProgress: View {
         VStack(spacing: 18) {
             ZStack {
                 Circle()
-                    .stroke(Color.white.opacity(0.08), lineWidth: 10)
+                    .stroke(Color.track, lineWidth: 10)
                 Circle()
                     .trim(from: 0, to: max(progress, 0.02))
                     .stroke(
@@ -483,7 +488,7 @@ private struct ForgingProgress: View {
                     .rotationEffect(.degrees(spin ? 360 : 0))
                 Image(systemName: "lock.fill")
                     .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(Color.textPrimary)
                     .symbolEffect(.pulse, isActive: !reduceMotion)
                 Text("\(Int(progress * 100)) %")
                     .font(.caption.monospacedDigit().weight(.bold))
@@ -492,6 +497,7 @@ private struct ForgingProgress: View {
                     .offset(y: 36)
             }
             .frame(width: 140, height: 140)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .padding(18)
             Text("Chiffrement en cours…")
                 .font(.headline)

@@ -39,12 +39,15 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 HStack {
                     LogoMark(size: 36)
-                    Text("KeyForge").font(.headline).foregroundStyle(.white)
+                    Text("KeyForge").font(.headline).foregroundStyle(Color.textPrimary)
                     Spacer()
                     if page < pages.count - 1 {
-                        Button("Passer", action: onFinish)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.textSecondary)
+                        Button(action: onFinish) {
+                            Text("Passer")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.textSecondary)
+                                .tapTarget()
+                        }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -64,7 +67,7 @@ struct OnboardingView: View {
                 HStack(spacing: 8) {
                     ForEach(pages) { info in
                         Capsule()
-                            .fill(page == info.id ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(Color.white.opacity(0.2)))
+                            .fill(page == info.id ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(Color.outline))
                             .frame(width: page == info.id ? 28 : 8, height: 8)
                     }
                 }
@@ -88,6 +91,7 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(EmberButtonStyle())
+                .forgeColumn()
                 .padding(.horizontal, 24)
                 .padding(.bottom, 20)
                 .animation(.snappy, value: page)
@@ -103,6 +107,7 @@ private struct OnboardingPage: View {
     let colors: [Color]
     let isCurrent: Bool
     @State private var ring = false
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 40
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -127,7 +132,7 @@ private struct OnboardingPage: View {
                     .shadow(color: colors[0].opacity(0.6), radius: 30)
                 Image(systemName: symbol)
                     .font(.system(size: 62, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.onAccent)
                     .symbolEffect(.bounce, value: isCurrent)
                     .keyframeAnimator(initialValue: 0.0, trigger: isCurrent) { view, angle in
                         view.rotationEffect(.degrees(angle))
@@ -146,12 +151,13 @@ private struct OnboardingPage: View {
 
             VStack(spacing: 14) {
                 Text(title)
-                    .font(.system(size: 40, weight: .heavy, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [Color.white] + colors, startPoint: .leading, endPoint: .trailing))
+                    .font(.system(size: titleSize, weight: .heavy, design: .rounded))
+                    .foregroundStyle(LinearGradient(colors: [Color.textPrimary] + colors, startPoint: .leading, endPoint: .trailing))
                 Text(text)
                     .font(.body)
                     .foregroundStyle(Color.textSecondary)
                     .multilineTextAlignment(.center)
+                    .frame(maxWidth: Theme.columnWidth)
                     .padding(.horizontal, 32)
             }
             .offset(y: isCurrent || reduceMotion ? 0 : 30)
@@ -159,6 +165,8 @@ private struct OnboardingPage: View {
             .animation(.spring(response: 0.7, dampingFraction: 0.8).delay(0.1), value: isCurrent)
             Spacer()
         }
+        .frame(maxWidth: .infinity)
+        .scrollsWhenTooTall()
         .onAppear { ring = true }
         .accessibilityElement(children: .combine)
     }
