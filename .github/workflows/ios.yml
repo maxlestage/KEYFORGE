@@ -1,5 +1,6 @@
 # Builds the KeyForge iOS app and runs its unit tests on an iOS simulator.
-# No signing: CODE_SIGNING_ALLOWED=NO builds for the simulator only.
+# No signing: CODE_SIGNING_ALLOWED=NO builds for the simulator only. The runner and its
+# simulator are Apple Silicon: one architecture (arm64) is enough.
 
 name: iOS
 
@@ -8,11 +9,21 @@ on:
     paths:
       - "ios/**"
       - "!ios/**/*.md"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/build-ios.sh"
+      - ".github/actions/coeur-ios/**"
       - ".github/workflows/ios.yml"
   pull_request:
     paths:
       - "ios/**"
       - "!ios/**/*.md"
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/build-ios.sh"
+      - ".github/actions/coeur-ios/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
     inputs:
@@ -31,7 +42,7 @@ jobs:
     # Xcode 27 et le SDK iOS 27, exigés par App Store Connect à partir d'avril 2027
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ios
@@ -46,13 +57,19 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
+      - name: Build the Rust core
+        uses: ./.github/actions/coeur-ios
+        with:
+          cible: simulator-arm64
+          repos-token: ${{ secrets.REPOS_TOKEN }}
+
       - name: Build
         run: |
           set +e
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
           grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
@@ -88,7 +105,7 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/KeyForge.xcresult" \
-            CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
           status=$?
           grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|TEST (SUCCEEDED|FAILED)" "$RUNNER_TEMP/test.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
@@ -142,13 +159,19 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
+      - name: Build the Rust core
+        uses: ./.github/actions/coeur-ios
+        with:
+          cible: simulator-arm64
+          repos-token: ${{ secrets.REPOS_TOKEN }}
+
       - name: Build
         run: |
           set +e
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
           grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"

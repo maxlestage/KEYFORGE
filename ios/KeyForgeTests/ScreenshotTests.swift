@@ -58,7 +58,7 @@ final class ScreenshotTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)
         window.overrideUserInterfaceStyle = style
-        window.rootViewController = UIHostingController(
+        let host = UIHostingController(
             rootView: screen
                 .environment(settings)
                 .environment(VaultStore())
@@ -67,10 +67,17 @@ final class ScreenshotTests: XCTestCase {
                 .environment(IdentityStore())
                 .tint(.ember)
         )
+        window.rootViewController = host
         window.isHidden = false
+        window.layoutIfNeeded()
+        // Les marges viennent de l'appareil simulé, qui n'a pas la taille dessinée ici.
+        let real = window.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(
+            top: 59 - real.top, left: -real.left, bottom: 34 - real.bottom, right: -real.right
+        )
         defer { window.isHidden = true }
         // Le temps que les apparitions en cascade se terminent.
-        RunLoop.main.run(until: Date().addingTimeInterval(2))
+        RunLoop.main.run(until: Date().addingTimeInterval(6))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in

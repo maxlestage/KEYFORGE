@@ -1,5 +1,5 @@
-# Le cœur Rust : format, lints, tests, politique hors ligne, audit des
-# dépendances. Bloquant avant toute livraison.
+# Le cœur Rust : format, lints, tests, politique hors ligne, audit des dépendances, fuzzing
+# court, compilation pour iOS et pont Swift. Bloquant avant toute livraison.
 
 name: Cœur Rust
 
@@ -86,3 +86,54 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo deny --locked check advisories bans sources
+
+  fuzz:
+    name: Fuzzing court des entrées hostiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: |
+          for cible in $(cargo +nightly fuzz list); do
+            echo "::group::$cible"
+            mkdir -p "fuzz/corpus/$cible"
+            cargo +nightly fuzz run "$cible" "fuzz/corpus/$cible" "fuzz/seeds/$cible" -- \
+              -max_total_time=45 -timeout=20 -rss_limit_mb=2048
+            echo "::endgroup::"
+          done
+      # L'entrée fautive, à rejouer puis à garder comme test.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
+  ios:
+    name: Compilation iOS et pont Swift
+    runs-on: ubuntu-latest
+    container: swift:6.3-noble
+    timeout-minutes: 30
+    steps:
+      # L'image n'a que Swift : curl pour rustup, git avant checkout, cc pour les outils de Cargo.
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential ca-certificates curl git >/dev/null
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      # Sans Mac : une bibliothèque statique ne demande ni SDK ni éditeur de liens d'Apple.
+      - run: cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios
+      - run: scripts/generer-bindings.sh --verifier
+      - run: scripts/tester-pont-swift.sh
+      - run: scripts/tester-session-swift.sh

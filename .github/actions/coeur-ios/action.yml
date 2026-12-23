@@ -1,0 +1,30 @@
+# Compile le cœur Rust et l'emballe dans ios/Frameworks/KeyForgeCore.xcframework, avant
+# xcodebuild. Commun à la CI iOS et à TestFlight. À appeler après le choix d'Xcode.
+name: Cœur Rust pour iOS
+description: Compile keyforge-ffi et crée KeyForgeCore.xcframework
+inputs:
+  cible:
+    description: "device, simulator, simulator-arm64 ou all (voir scripts/build-ios.sh)"
+    required: true
+  repos-token:
+    description: "Jeton de lecture du dépôt brocolis, s'il est privé"
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ios-${{ inputs.cible }}
+    - shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        REPOS_TOKEN: ${{ inputs.repos-token }}
+        CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        GIT_CONFIG_COUNT: ${{ inputs.repos-token != '' && 1 || 0 }}
+        GIT_CONFIG_KEY_0: credential.https://github.com.helper
+        GIT_CONFIG_VALUE_0: '!f() { test "$1" = get && echo username=x-access-token && echo "password=$REPOS_TOKEN"; }; f'
+      run: scripts/build-ios.sh "${{ inputs.cible }}"

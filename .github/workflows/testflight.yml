@@ -121,6 +121,12 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
+      - name: Build the Rust core
+        uses: ./.github/actions/coeur-ios
+        with:
+          cible: device
+          repos-token: ${{ secrets.REPOS_TOKEN }}
+
       - name: Install the API key
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

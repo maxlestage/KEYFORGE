@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		4B0F00000000000000000026 /* KeyForgeAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4B0F00000000000000000020 /* KeyForgeAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4B0F00000000000000000041 /* KeyForgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B0F00000000000000000040 /* KeyForgeCore.xcframework */; };
+		4B0F00000000000000000042 /* KeyForgeCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B0F00000000000000000040 /* KeyForgeCore.xcframework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -45,6 +47,7 @@
 		4B0F00000000000000000004 /* KeyForge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeyForge.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B0F00000000000000000005 /* KeyForgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyForgeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B0F00000000000000000020 /* KeyForgeAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeyForgeAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4B0F00000000000000000040 /* KeyForgeCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = KeyForgeCore.xcframework; path = Frameworks/KeyForgeCore.xcframework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -109,6 +112,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B0F00000000000000000041 /* KeyForgeCore.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -123,6 +127,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B0F00000000000000000042 /* KeyForgeCore.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -135,8 +140,17 @@
 				4B0F00000000000000000006 /* KeyForge */,
 				4B0F00000000000000000007 /* KeyForgeTests */,
 				4B0F00000000000000000021 /* KeyForgeAutoFill */,
+				4B0F00000000000000000043 /* Frameworks */,
 				4B0F00000000000000000003 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		4B0F00000000000000000043 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				4B0F00000000000000000040 /* KeyForgeCore.xcframework */,
+			);
+			name = Frameworks;
 			sourceTree = "<group>";
 		};
 		4B0F00000000000000000003 /* Products */ = {
