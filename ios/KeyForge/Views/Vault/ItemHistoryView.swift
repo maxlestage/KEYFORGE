@@ -10,35 +10,27 @@ struct ItemHistoryView: View {
     @State private var problem: String?
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let revisions, !revisions.isEmpty {
-                    list(revisions)
-                } else if revisions != nil {
-                    ContentUnavailableView {
-                        Label("Aucune version passée", systemImage: "clock.arrow.circlepath")
-                    } description: {
-                        Text("À chaque modification, KeyForge garde ici le contenu précédent.").formNote()
-                    }
-                } else if let problem {
-                    ContentUnavailableView("Historique illisible", systemImage: "exclamationmark.triangle.fill", description: Text(problem))
-                } else {
-                    ProgressView()
+        Group {
+            if let revisions, !revisions.isEmpty {
+                list(revisions)
+            } else if revisions != nil {
+                ContentUnavailableView {
+                    Label("Aucune version passée", systemImage: "clock.arrow.circlepath")
+                } description: {
+                    Text("À chaque modification, KeyForge garde ici le contenu précédent.").formNote()
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.ink)
-            .navigationTitle("Historique")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: RevisionRoute.self) { route in
-                RevisionView(item: id, revision: route.id, replacedAt: route.replacedAt) { dismiss() }
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+            } else if let problem {
+                ContentUnavailableView("Historique illisible", systemImage: "exclamationmark.triangle.fill", description: Text(problem))
+            } else {
+                ProgressView()
             }
         }
-        .presentationDragIndicator(.visible)
-        .showsToasts()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.ink)
+        .navigationDestination(for: RevisionRoute.self) { route in
+            RevisionView(item: id, revision: route.id, replacedAt: route.replacedAt) { dismiss() }
+        }
+        .inSheet("Historique")
         .task(id: vault.revision) {
             do {
                 revisions = try await vault.revisions(of: id)

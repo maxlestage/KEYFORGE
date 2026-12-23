@@ -72,12 +72,29 @@ final class StartupTests: XCTestCase {
         )
         XCTAssertEqual(
             Startup.choices(.blocked(.oldDataUnreadable([.vault, .cloud])), facts),
-            [.retry, .continueWithout(.vault), .continueWithout(.cloud), .exportReport]
+            [.retry, .continueWithout([.vault, .cloud]), .exportReport],
+            "les écarter l'une après l'autre s'arrêterait encore"
         )
         XCTAssertEqual(Startup.choices(.fresh(.none), facts), [.start, .restoreBackup])
         XCTAssertEqual(Startup.choices(.fresh(.keyPending), facts), [.start, .restoreBackup])
         XCTAssertEqual(Startup.choices(.fresh(.keyForge1), facts), [.resumeFromCloud, .restoreBackup])
         XCTAssertEqual(Startup.choices(.closed(.renewal), facts), [.unlock])
+
+        // Un coffre mis de côté est une issue de plus, quand celui-ci est perdu ; jamais une raison de moins
+        // de réessayer.
+        var kept = facts
+        kept.hasAside = true
+        XCTAssertEqual(
+            Startup.choices(.blocked(.keysLost), kept), [.retry, .restoreBackup, .showAside, .exportReport, .startOver]
+        )
+        XCTAssertFalse(Startup.choices(.blocked(.unavailable), kept).contains(.showAside))
+        // Un retour commencé se termine en ouvrant, quoi qu'il manque entre-temps.
+        for folder in [VaultFolder.Status.missing, .present] {
+            for keys in [KeyRing.State.absent, .incomplete(missing: [.identity]), .ready] {
+                let facts = StartupFacts(folder: folder, keys: keys, isReturning: true)
+                XCTAssertEqual(Startup.state(facts), .closed(.returning))
+            }
+        }
     }
 
     /// Aucun code du cœur ne mène à une création, sauf celle qui n'était pas allée à son terme.

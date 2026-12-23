@@ -91,35 +91,120 @@ struct VaultFolder: Sendable {
 
     // MARK: Mettre de côté
 
-    /// Met de côté un coffre qui ne s'ouvre pas, avant d'en créer un autre à la demande de
-    /// l'utilisateur. Rien n'est effacé. Le repère est posé d'abord : interrompu, le lancement
-    /// suivant annonce une base disparue, pas une installation neuve.
-    func setAside() throws {
+    /// Ce que KeyForge note en mettant un coffre de côté, dans son dossier. Sans secret.
+    struct AsideNote: Codable, Equatable, Sendable {
+        var date: Date
+        /// Vrai si ce coffre s'ouvrait : l'utilisateur est revenu à un autre.
+        var wasReadable: Bool
+    }
+
+    /// Met de côté le coffre en place, sous ce nom, avant qu'un autre ne le remplace à la demande de
+    /// l'utilisateur. Rien n'est effacé. Le repère est posé d'abord : interrompu, le lancement suivant
+    /// annonce une base disparue, pas une installation neuve. Faux : il n'y avait rien à mettre de côté.
+    @discardableResult
+    func setAside(as id: UUID = UUID(), _ note: AsideNote? = nil) throws -> Bool {
         try markInstalled()
         guard try Self.type(of: url) != nil,
               try !FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty
-        else { return }
-        let aside = url.lastPathComponent + Self.asideMark + UUID().uuidString
-        try FileManager.default.moveItem(at: url, to: parent.appendingPathComponent(aside, isDirectory: true))
+        else { return false }
+        // Au mieux : sans cette note, l'écran dit seulement moins de choses.
+        if let note, let data = try? JSONEncoder().encode(note) {
+            try? data.write(to: url.appendingPathComponent(Self.noteName), options: .atomic)
+        }
+        try FileManager.default.moveItem(at: url, to: aside(id))
+        return true
     }
 
     /// Les coffres mis de côté.
-    func aside() throws -> [URL] {
+    func aside() throws -> [URL] { try asideIDs().map(aside) }
+
+    /// Leurs noms, triés.
+    func asideIDs() throws -> [UUID] {
         guard try Self.type(of: parent) != nil else { return [] }
+        let mark = url.lastPathComponent + Self.asideMark
         return try FileManager.default.contentsOfDirectory(atPath: parent.path)
-            .filter { $0.hasPrefix(url.lastPathComponent + Self.asideMark) }
-            .sorted()
-            .map { parent.appendingPathComponent($0, isDirectory: true) }
+            .filter { $0.hasPrefix(mark) }.sorted()
+            .compactMap { UUID(uuidString: String($0.dropFirst(mark.count))) }
+    }
+
+    /// Le dossier de ce coffre mis de côté, qu'il existe ou non.
+    func aside(_ id: UUID) -> URL {
+        parent.appendingPathComponent(url.lastPathComponent + Self.asideMark + id.uuidString, isDirectory: true)
+    }
+
+    /// La note laissée en le mettant de côté. `nil` : il n'en a pas.
+    func asideNote(_ id: UUID) -> AsideNote? {
+        (try? Data(contentsOf: aside(id).appendingPathComponent(Self.noteName)))
+            .flatMap { try? JSONDecoder().decode(AsideNote.self, from: $0) }
+    }
+
+    /// Remet ce coffre en place. L'emplacement doit être libre : `setAside` d'abord.
+    func bringBack(_ id: UUID) throws {
+        if try Self.type(of: url) != nil {
+            // Un dossier vide ne garde rien ; un autre fait échouer le déplacement, sans rien toucher.
+            guard try FileManager.default.contentsOfDirectory(atPath: url.path).isEmpty else {
+                throw CocoaError(.fileWriteFileExists)
+            }
+            try FileManager.default.removeItem(at: url)
+        }
+        try FileManager.default.moveItem(at: aside(id), to: url)
+        try? FileManager.default.removeItem(at: url.appendingPathComponent(Self.noteName))
     }
 
     /// Efface les coffres mis de côté, à la demande de l'utilisateur.
     func eraseAside() throws {
-        for url in try aside() { try FileManager.default.removeItem(at: url) }
+        for id in try asideIDs() { try eraseAside(id) }
+    }
+
+    /// Efface celui-ci, à la demande de l'utilisateur.
+    func eraseAside(_ id: UUID) throws {
+        let url = aside(id)
+        if try Self.type(of: url) != nil { try FileManager.default.removeItem(at: url) }
     }
 
     private static let asideMark = ".aside-"
+    private static let noteName = "mis-de-cote.json"
 
     private var parent: URL { url.deletingLastPathComponent() }
+
+    // MARK: Regarder un coffre mis de côté
+
+    /// Copie la base d'un coffre mis de côté dans un dossier à part, le temps de `body` : l'ouvrir pour
+    /// regarder y écrit (le journal, la corbeille échue), et ne doit rien changer à l'original.
+    func withCopy<T>(of id: UUID, _ body: (URL) throws -> T) throws -> T {
+        try? sweepCopies()
+        let copy = parent.appendingPathComponent(url.lastPathComponent + Self.copyMark + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: false)
+        try secure(copy)
+        let database = copy.appendingPathComponent(Self.databaseName, isDirectory: false)
+        try FileManager.default.copyItem(at: aside(id).appendingPathComponent(Self.databaseName), to: database)
+        try secure(database)
+        return try body(copy)
+    }
+
+    /// Efface les copies laissées par une app tuée : l'original est toujours de côté.
+    func sweepCopies() throws {
+        guard try Self.type(of: parent) != nil else { return }
+        for name in try FileManager.default.contentsOfDirectory(atPath: parent.path)
+        where name.hasPrefix(url.lastPathComponent + Self.copyMark) {
+            try FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+        }
+    }
+
+    private static let copyMark = ".apercu-"
+
+    /// La place prise par un dossier, et la date de sa base. Au mieux.
+    static func measure(_ folder: URL) -> (size: UInt64, changedAt: Date?) {
+        let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey])
+        var size: UInt64 = 0
+        while let file = files?.nextObject() as? URL {
+            size += UInt64(max((try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0, 0))
+        }
+        let database = folder.appendingPathComponent(databaseName).path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: database)
+        return (size, attributes?[.modificationDate] as? Date)
+    }
 
     // MARK: Effacer
 

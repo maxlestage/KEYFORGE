@@ -347,6 +347,7 @@ private struct OneTimeCodePicker: View {
     let details: OtpDetails
     let onDone: () -> Void
     @Environment(VaultStore.self) private var vault
+    @Environment(AppNavigation.self) private var navigation
     @Environment(ToastCenter.self) private var toasts
     @State private var creating: NewLogin?
     @State private var replacing: ItemSummary?
@@ -423,7 +424,7 @@ private struct OneTimeCodePicker: View {
             Text("L'ancien restera dans l'historique de l'entrée.")
         }
         .sheet(item: $creating) { new in
-            LoginEditView(new: new.draft) { finish() }
+            LoginEditView(new: new.draft) { finish($0) }
         }
     }
 
@@ -455,7 +456,7 @@ private struct OneTimeCodePicker: View {
                     item.payload = .login(login)
                     _ = try session.saveItem(item: item)
                 }
-                finish()
+                finish([id])
             } catch {
                 Haptics.warning()
                 problem = error.localizedDescription
@@ -463,9 +464,10 @@ private struct OneTimeCodePicker: View {
         }
     }
 
-    private func finish() {
+    private func finish(_ ids: [UUID]) {
         Haptics.success()
         toasts.show("Code de validation rangé dans le coffre", symbol: "clock.badge.checkmark.fill")
+        if vault.isOpen { navigation.showAdded(ids) }
         onDone()
     }
 }

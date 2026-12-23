@@ -224,7 +224,7 @@ private struct CopyExport: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(item: $copy, onDismiss: { vault.clearCopies() }) { copy in
-                ShareSheet(file: copy.url) { self.copy = nil }
+                ShareSheet(file: copy.url) { _ in self.copy = nil }
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
             }
@@ -234,10 +234,12 @@ private struct CopyExport: ViewModifier {
     }
 }
 
-/// Partage un fichier en clair autant de fois qu'il le faut. `ShareLink` proposerait aussi de le copier :
-/// son contenu resterait dans le presse-papiers, sans délai, sur tous les appareils.
+/// Partage un fichier autant de fois qu'il le faut. `ShareLink` proposerait aussi de le copier : un contenu
+/// en clair resterait dans le presse-papiers, sans délai, sur tous les appareils.
 struct ShareFileButton: View {
     let file: URL
+    /// Appelée quand le fichier est vraiment parti quelque part, et non quand la feuille se ferme.
+    var onShared: @MainActor () -> Void = {}
     @State private var isSharing = false
 
     var body: some View {
@@ -246,7 +248,10 @@ struct ShareFileButton: View {
         }
         .buttonStyle(EmberButtonStyle())
         .sheet(isPresented: $isSharing) {
-            ShareSheet(file: file) { isSharing = false }
+            ShareSheet(file: file) { isShared in
+                isSharing = false
+                if isShared { onShared() }
+            }
                 .presentationDetents([.medium, .large])
                 .ignoresSafeArea()
         }
@@ -256,13 +261,14 @@ struct ShareFileButton: View {
 /// La feuille de partage d'iOS, qui dit quand elle a fini : la copie en clair s'efface alors.
 private struct ShareSheet: UIViewControllerRepresentable {
     let file: URL
-    let onDone: @MainActor () -> Void
+    /// Reçoit vrai si le fichier a été donné à une autre app.
+    let onDone: @MainActor (Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         // Le presse-papiers garderait un contenu en clair, ou l'adresse d'un fichier déjà effacé.
         sheet.excludedActivityTypes = [.copyToPasteboard]
-        sheet.completionWithItemsHandler = { _, _, _, _ in onDone() }
+        sheet.completionWithItemsHandler = { _, isShared, _, _ in onDone(isShared) }
         return sheet
     }
 
@@ -287,9 +293,15 @@ struct AddDocumentsView: View {
         let id = UUID()
         var name: String
         var state = State.waiting
+        /// Son entrée, une fois chiffré.
+        var item: UUID?
     }
 
-    init(home: UUID? = nil) {
+    /// Reçoit les entrées créées, à la fermeture.
+    private let onDone: ([UUID]) -> Void
+
+    init(home: UUID? = nil, onDone: @escaping ([UUID]) -> Void = { _ in }) {
+        self.onDone = onDone
         _home = State(initialValue: home)
     }
 
@@ -335,7 +347,12 @@ struct AddDocumentsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(entries.isEmpty ? "Fermer" : "Terminé") { dismiss() }.bold().disabled(isWorking)
+                    Button(entries.isEmpty ? "Fermer" : "Terminé") {
+                        onDone(entries.compactMap(\.item))
+                        dismiss()
+                    }
+                    .bold()
+                    .disabled(isWorking)
                 }
             }
         }
@@ -395,8 +412,8 @@ struct AddDocumentsView: View {
                     do {
                         let file = try await source.load()
                         defer { file.discard() }
-                        try await store(file, in: home)
-                        set(entry.id) { ($0.name, $0.state) = (file.name, .done) }
+                        let item = try await store(file, in: home)
+                        set(entry.id) { ($0.name, $0.state, $0.item) = (file.name, .done, item) }
                     } catch {
                         set(entry.id) { $0.state = .failed(error.localizedDescription) }
                     }
@@ -407,12 +424,12 @@ struct AddDocumentsView: View {
         }
     }
 
-    private func store(_ file: PickedFile, in home: UUID?) async throws {
+    private func store(_ file: PickedFile, in home: UUID?) async throws -> UUID {
         try await Task.detached { try file.download() }.value
-        try await vault.change { session in
+        return try await vault.change { session in
             guard let vault = try home ?? session.vaults().first?.id else { throw KeyForgeError.locked }
             let document = NewDocument(vault: vault, mime: file.mime, fileName: file.name)
-            _ = try file.access { try session.addDocument(file: $0, document: document) }
+            return try file.access { try session.addDocument(file: $0, document: document) }
         }
     }
 

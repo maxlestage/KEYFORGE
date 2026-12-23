@@ -123,13 +123,19 @@ extension View {
             .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Une feuille d'outil, avec de quoi la fermer.
+    /// Une feuille d'outil : son titre, de quoi la fermer, et le coffre à ouvrir s'il s'est refermé.
     func toolSheet(_ title: String, close: String = "Fermer") -> some View {
-        ToolSheet(title: title, close: close, content: self)
+        toolScreen(title).inSheet(title, close: close)
+    }
+
+    /// Le cadre de toute feuille à lire : sa pile de navigation, son titre, de quoi la fermer, et les messages
+    /// qui passent. Ne demande rien au coffre.
+    func inSheet(_ title: String, close: String = "Fermer") -> some View {
+        SheetFrame(title: title, close: close, content: self)
     }
 }
 
-private struct ToolSheet<Content: View>: View {
+private struct SheetFrame<Content: View>: View {
     let title: String
     let close: String
     let content: Content
@@ -138,7 +144,8 @@ private struct ToolSheet<Content: View>: View {
     var body: some View {
         NavigationStack {
             content
-                .toolScreen(title)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button(close) { dismiss() }
@@ -147,6 +154,88 @@ private struct ToolSheet<Content: View>: View {
         }
         .presentationDragIndicator(.visible)
         .showsToasts()
+    }
+}
+
+// MARK: - Avancement
+
+/// Un travail long : ce qu'il fait, où il en est, et de quoi l'arrêter.
+///
+/// VoiceOver dit chaque étape quand elle commence, et l'avancement quand on le lui demande, par dizaines :
+/// jamais chaque pour cent.
+struct ProgressBlock: View {
+    let title: String
+    /// L'étape du moment.
+    let step: String
+    /// Où elle en est, en toutes lettres. Pas dit par VoiceOver, ou il ne se tairait plus.
+    var detail: String?
+    /// `nil` : l'étape ne dit pas où elle en est.
+    let percent: Int?
+    /// À savoir pendant ce temps.
+    let note: String
+    var stopTitle = "Annuler"
+    /// Vrai une fois l'arrêt demandé : il peut attendre la fin d'un calcul.
+    var isStopping = false
+    let stop: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Color.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 8) {
+                if let percent {
+                    ProgressView(value: Double(percent), total: 100).tint(.ember)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+                AdaptiveRow {
+                    Text(step)
+                    Spacer(minLength: 0)
+                    if let detail { Text(detail).monospacedDigit() }
+                    if let percent { Text("\(percent)\u{202F}%").monospacedDigit() }
+                }
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(step)
+            .accessibilityValue(percent.map { "\($0 / 10 * 10)\u{202F}%" } ?? "En cours")
+            Text(note)
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                Haptics.warning()
+                stop()
+            } label: {
+                Text(isStopping ? "Arrêt en cours…" : stopTitle).wideLabel()
+            }
+            .buttonStyle(.bordered)
+            .tint(.ember)
+            .disabled(isStopping)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: step) { _, step in VoiceOver.say(step) }
+    }
+}
+
+/// Une opération longue du cœur, tant qu'elle dure.
+struct OperationView: View {
+    let title: String
+    let note: String
+    let operation: LongOperation
+
+    /// Tout est écrit : seule la relecture s'arrête.
+    private var isDone: Bool { operation.progress.step == .verifying }
+
+    var body: some View {
+        ProgressBlock(
+            title: title, step: operation.progress.step.label, percent: operation.progress.percent,
+            note: isDone ? "Tout est déjà restauré\u{A0}: arrêter la relecture ne défait rien." : note,
+            stopTitle: isDone ? "Arrêter la relecture" : "Annuler", isStopping: operation.isStopped, stop: operation.stop
+        )
     }
 }
 
@@ -242,6 +331,19 @@ struct RemarkLine: View {
     }
 }
 
+/// Une opération arrêtée : ni un échec, ni un succès. Dite aussi à VoiceOver.
+struct HaltLine: View {
+    let message: String
+
+    init(_ message: String) { self.message = message }
+
+    var body: some View {
+        RemarkLine(message, symbol: "stop.circle.fill")
+            .onAppear { VoiceOver.say(message) }
+            .onChange(of: message) { _, message in VoiceOver.say(message) }
+    }
+}
+
 /// Un échec, dans une carte ou une feuille.
 struct ErrorLine: View {
     let message: String
@@ -314,15 +416,25 @@ struct SecretInput: View {
     let keyboard: UIKeyboardType
     /// Accepte plusieurs lignes. Sinon la touche Retour en ajouterait une au mot de passe, sans se voir.
     let allowsLines: Bool
-    @State private var isShown: Bool
+    @State private var ownChoice: Bool
+    /// Le choix de l'écran, quand il le fait lui-même. Sa valeur est lue par l'écran : elle le redessine.
+    private let choice: Binding<Bool>?
+    private let chosen: Bool?
 
     init(
         title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
-        isShown: Bool = false
+        isShown: Bool = false, reveals: Binding<Bool>? = nil
     ) {
         (self.title, self.keyboard, self.allowsLines) = (title, keyboard, allowsLines)
         _text = text
-        _isShown = State(initialValue: isShown)
+        _ownChoice = State(initialValue: isShown)
+        (choice, chosen) = (reveals, reveals?.wrappedValue)
+    }
+
+    private var isShown: Bool { chosen ?? ownChoice }
+
+    private func toggle() {
+        if let choice { choice.wrappedValue = !isShown } else { ownChoice.toggle() }
     }
 
     var body: some View {
@@ -344,7 +456,7 @@ struct SecretInput: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(keyboard)
-            Button { isShown.toggle() } label: {
+            Button(action: toggle) {
                 Image(systemName: isShown ? "eye.slash" : "eye")
                     .contentTransition(.symbolEffect(.replace))
                     .tapTarget()
@@ -352,6 +464,27 @@ struct SecretInput: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(isShown ? "Masquer\u{A0}: \(title)" : "Afficher\u{A0}: \(title)")
         }
+    }
+}
+
+/// La phrase d'une sauvegarde, masquée ou visible.
+struct PhraseField: View {
+    @Binding var phrase: SecretString
+    @Binding var reveals: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key.fill")
+                .foregroundStyle(Color.ember)
+                .accessibilityHidden(true)
+            SecretInput(title: "Phrase de la sauvegarde", text: $phrase.value, reveals: $reveals)
+        }
+        .padding(14)
+        .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(phrase.isEmpty ? Color.line : Color.ember.opacity(0.5), lineWidth: 1)
+        )
     }
 }
 
@@ -374,8 +507,8 @@ struct CardPicker<Value: Hashable, Choices: View>: View {
             Picker(title, selection: $selection) { choices }
                 .pickerStyle(.menu)
                 .tint(.ember)
-                // Sur deux lignes en très grand texte, plutôt que coupé à la hauteur d'une seule.
-                .fixedSize(horizontal: false, vertical: true)
+                // Un menu d'iOS n'a que la hauteur d'une ligne : la valeur doit y tenir.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
         }
     }

@@ -368,30 +368,126 @@ struct KeyRing: Sendable {
 
     /// Copie toutes les clés à côté du coffre mis de côté (`VaultFolder`), telles qu'elles sont
     /// rangées, celles d'un renouvellement interrompu comprises : les renouveler ensuite ne rend pas ce
-    /// coffre illisible.
-    func keepAside() throws {
-        let known = try own.accounts().filter { $0.contains(Self.asideMark) }.map { try own.read($0) }
-        let mark = Self.asideMark + UUID().uuidString
+    /// coffre illisible. `id` : le nom de ce coffre. Interrompue, se rappelle avec le même : ce qui est
+    /// déjà gardé sous ce nom ne change plus.
+    func keepAside(as id: UUID = UUID()) throws {
         for slot in [Slot.current, .renewed] {
             for role in Role.allCases {
-                guard let data = try read(role, slot), !known.contains(data) else { continue }
-                try own.store(data, in: slot.account(role) + mark)
+                let account = slot.account(role) + Self.asideMark + id.uuidString
+                guard let data = try read(role, slot), try own.read(account) == nil else { continue }
+                try own.store(data, in: account)
             }
         }
     }
 
-    /// Le même, puis libère la place pour des clés neuves : celles-ci ne se lisent pas. La Secure Enclave
-    /// les rendra peut-être un jour. La clé de remplissage sert encore aux dépôts pas encore versés.
-    func setAside() throws {
-        try keepAside()
+    /// Libère la place pour d'autres clés, une fois celles-ci gardées (`keepAside`). La clé de remplissage
+    /// sert encore aux dépôts pas encore versés.
+    func makeRoom() throws {
         try keepPreviousAutofill()
+        try clear()
+    }
+
+    private func clear() throws {
         for slot in Slot.allCases { try remove(slot) }
         try forgetGeneration()
+    }
+
+    /// Les coffres mis de côté dont le trousseau garde au moins une clé.
+    func asideIDs() throws -> Set<UUID> {
+        Set(try own.accounts().compactMap(Self.asideID))
+    }
+
+    private static func asideID(_ account: String) -> UUID? {
+        account.range(of: asideMark).flatMap { UUID(uuidString: String(account[$0.upperBound...])) }
+    }
+
+    /// Vrai si une clé mise de côté ne se lit qu'après authentification.
+    func asideNeedsAuthentication() throws -> Bool {
+        try own.accounts().contains { account in
+            guard Self.asideID(account) != nil, let data = try own.read(account) else { return false }
+            return (try? Self.form(of: data)) == .wrapped
+        }
+    }
+
+    /// Confie à la Secure Enclave les clés mises de côté avant que le verrouillage biométrique ne soit activé.
+    /// Chacune est remplacée d'un seul geste, une fois sa nouvelle forme ouverte. Interrompu, se rappelle.
+    func protectAside(with protector: any KeyProtector) throws {
+        for account in try own.accounts() where Self.asideID(account) != nil {
+            // Une clé abîmée reste telle quelle.
+            guard let old = try own.read(account), (try? Self.form(of: old)) == .plain,
+                  let key = try? Self.open(old, with: nil)
+            else { continue }
+            let new = try Self.pack(key, with: protector)
+            guard try Self.open(new, with: protector) == key else { throw KeyRingError.verification }
+            do {
+                try own.store(new, in: account)
+            } catch {
+                try? own.write(old, to: account)
+                throw error
+            }
+        }
+    }
+
+    /// Les séries à essayer sur ce coffre mis de côté : les siennes, puis, si une interruption les a
+    /// dispersées, toute autre paire que le trousseau garde. Vide : aucune clé n'est là. Des clés que la
+    /// Secure Enclave ne rend pas sont une erreur, et non une absence.
+    func asideKeys(for id: UUID, with protector: (any KeyProtector)?) throws -> [Keys] {
+        var failure: (any Error)?
+        var found: [Role: [[UInt8]]] = [:], series: [Keys] = []
+        func open(_ data: Data?, _ role: Role) -> [UInt8]? {
+            guard let data else { return nil }
+            do {
+                let key = try Self.open(data, with: protector)
+                if found[role]?.contains(key) != true { found[role, default: []].append(key) }
+                return key
+            } catch {
+                failure = failure ?? error
+                return nil
+            }
+        }
+        // La clé de remplissage n'ouvre pas la base : disparue, une autre la remplace.
+        func add(_ vault: [UInt8], _ identity: [UInt8], _ autofill: [UInt8]?) {
+            let keys = Keys(vault: vault, identity: identity, autofill: autofill ?? Keys.random().autofill)
+            guard (try? keys.check()) != nil else { return }
+            if !series.contains(where: { $0.vault == vault && $0.identity == identity }) { series.append(keys) }
+        }
+        let marks = [id] + (try asideIDs()).subtracting([id]).sorted { $0.uuidString < $1.uuidString }
+        for mark in marks {
+            for slot in [Slot.current, .renewed] {
+                func kept(_ role: Role) throws -> [UInt8]? {
+                    open(try own.read(slot.account(role) + Self.asideMark + mark.uuidString), role)
+                }
+                let (vault, identity, autofill) = try (kept(.vault), kept(.identity), kept(.autofill))
+                if mark == id, let vault, let identity { add(vault, identity, autofill) }
+            }
+        }
+        // Le coffre neuf a pu garder les clés de celui qu'il remplace.
+        for slot in [Slot.current, .renewed] {
+            for role in Role.allCases { _ = open(try read(role, slot), role) }
+        }
+        for vault in (found[.vault] ?? []).prefix(8) {
+            for identity in (found[.identity] ?? []).prefix(8) { add(vault, identity, nil) }
+        }
+        if series.isEmpty, let failure { throw failure }
+        return series
+    }
+
+    /// Met cette série à la place des clés actuelles, que `keepAside` a déjà gardées. Interrompue, se
+    /// rappelle.
+    func replace(with keys: Keys, protector: (any KeyProtector)?) throws {
+        try keys.check()
+        try makeRoom()
+        for role in Role.allCases { try lay(keys[role], role, .current, with: protector) }
     }
 
     /// Efface les clés mises de côté, avec leur coffre.
     func eraseAside() throws {
         for account in try own.accounts() where account.contains(Self.asideMark) { try own.delete(account) }
+    }
+
+    /// Efface celles de ce coffre.
+    func eraseAside(_ id: UUID) throws {
+        for account in try own.accounts() where Self.asideID(account) == id { try own.delete(account) }
     }
 
     private static let asideMark = ".aside-"

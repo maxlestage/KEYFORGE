@@ -5,6 +5,7 @@ struct GeneratorView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
 
@@ -83,8 +84,10 @@ struct GeneratorView: View {
         history.entrance(delay: 0.2)
     }
 
-    private func saved() {
+    private func saved(_ ids: [UUID]) {
         toasts.show("Enregistré dans le coffre", symbol: "lock.shield.fill")
+        // Fermé, le coffre le reste.
+        if vault.isOpen { navigation.showAdded(ids) }
     }
 
     // MARK: Header

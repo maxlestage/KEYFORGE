@@ -105,6 +105,8 @@ final class AppNavigation {
     var destination = AppDestination.generator
     var vaultPath: [VaultRoute] = []
     var sheet: AppSheet?
+    /// L'entrée qui vient d'être ajoutée, à montrer dans le coffre dès que sa liste est là.
+    var arriving: UUID?
 
     /// Le premier écran. Le générateur sert sans ouvrir le coffre ; un coffre à créer, à mettre à jour ou en
     /// panne se règle à l'accueil.
@@ -125,9 +127,17 @@ final class AppNavigation {
         case .backUp: sheet = .backUp
         case .verifyBackup: sheet = .verifyBackup
         case .restore: sheet = .restore
-        case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .item, .identity, .contact:
+        case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .asideVaults, .item, .identity, .contact:
             assertionFailure("Une page s'ouvre dans la pile qui la demande\u{A0}: ControlStack")
         }
+    }
+
+    /// Montre la fiche de ce qui vient d'être ajouté. Plusieurs entrées à la fois : rien ne bouge, le message
+    /// dit leur nombre. À n'appeler que coffre ouvert : ajouter ne demande pas de le déverrouiller.
+    func showAdded(_ ids: [UUID]) {
+        guard ids.count == 1, let id = ids.first else { return }
+        showVault([])
+        arriving = id
     }
 
     private func showVault(_ path: [VaultRoute]) {

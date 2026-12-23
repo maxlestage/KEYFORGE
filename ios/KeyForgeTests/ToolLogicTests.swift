@@ -313,4 +313,211 @@ final class ToolLogicTests: XCTestCase {
         let empty = PlaintextExport(path: unknown, count: 3, flattened: [UUID()], formulaLike: [UUID(), UUID()], documents: [UUID()])
         XCTAssertEqual(empty.remarks.count, 3)
     }
+
+    // MARK: Opérations longues
+
+    /// Un coffre qui a un gros document : chaque lecture dure assez pour être arrêtée en route.
+    @MainActor
+    private func heavy() async throws -> VaultStore {
+        let (store, _, _) = try await started()
+        let source = try file("film.bin")
+        try Data(count: 64 << 20).write(to: source)
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        try await store.change {
+            _ = try $0.addDocument(file: source, document: NewDocument(vault: home, mime: "video/mp4", title: "Film"))
+        }
+        try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "secret")))
+        return store
+    }
+
+    private let quick = BackupRequest(scope: .complete, cost: .minimum)
+
+    /// Attend cette étape de l'une des opérations, puis fait `body`. L'écran, lui, ne regarde que quelques
+    /// fois par seconde.
+    @MainActor
+    private func at(_ step: OperationStep, _ trackers: [OperationTracker], _ body: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        Task {
+            for _ in 0..<10_000 where !Task.isCancelled {
+                if trackers.contains(where: { $0.progress().step == step }) { return body() }
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+            if !Task.isCancelled { XCTFail("jamais arrivée à l'étape \(step)") }
+        }
+    }
+
+    /// L'avancement vient du cœur, étape par étape, et ne dépasse jamais la fin.
+    @MainActor
+    func testProgressIsReal() async throws {
+        let store = try await heavy(), target = try file("copie.keyforge"), request = quick
+        let operation = LongOperation()
+        var seen: [LongOperation.Progress] = []
+        let watch = Task { @MainActor in
+            while !Task.isCancelled {
+                if seen.last != operation.progress { seen.append(operation.progress) }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        _ = try await operation.run { trackers in
+            try await store.change(.none) {
+                try $0.createBackup(file: target, phrase: "une longue phrase", request: request, tracker: trackers[0])
+            }
+        }
+        watch.cancel()
+        XCTAssertFalse(operation.isRunning || operation.isStopped)
+        XCTAssertTrue(seen.contains { ($0.percent ?? 0) > 0 && ($0.percent ?? 100) < 100 }, "\(seen)")
+        XCTAssertTrue(seen.allSatisfy { (0...100).contains($0.percent ?? 0) })
+        XCTAssertFalse(OperationStep.allCases.contains { $0.label.isEmpty })
+    }
+
+    /// Arrêtée, chaque opération échoue avec `cancelled`, sans rien laisser ni rien changer.
+    @MainActor
+    func testStoppingLeavesNothing() async throws {
+        let store = try await heavy(), request = quick, phrase: SecretString = "une longue phrase"
+        let target = try file("copie.keyforge"), folder = target.deletingLastPathComponent()
+        let operation = LongOperation()
+
+        /// Lance `work`, l'arrête à cette étape, et rend ce que l'écran en dira.
+        func stopped<T>(at step: OperationStep, _ work: @MainActor ([OperationTracker]) async throws -> T) async -> OperationHalt? {
+            do {
+                _ = try await operation.run(calls: 2) { trackers in
+                    let stop = at(step, trackers) { operation.stop() }
+                    defer { stop.cancel() }
+                    return try await work(trackers)
+                }
+                XCTFail("allée à son terme : \(step)")
+                return nil
+            } catch {
+                XCTAssertTrue(operation.isStopped && !operation.isRunning)
+                return OperationHalt(error)
+            }
+        }
+
+        var halt = await stopped(at: .writing) { trackers in
+            try await store.change(.none) {
+                try $0.createBackup(file: target, phrase: phrase, request: request, tracker: trackers[0])
+            }
+        }
+        XCTAssertEqual(halt, .stopped)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "aucun fichier partiel")
+        halt = await stopped(at: .checking) { trackers in try await store.read { try $0.damagedEntries(tracker: trackers[0]) } }
+        XCTAssertEqual(halt, .stopped)
+
+        _ = try await store.change(.none) { try $0.createBackup(file: target, phrase: phrase, request: request) }
+        halt = await stopped(at: .reading) { trackers in
+            try await store.change(.none) {
+                try $0.checkBackup(target, phrase: phrase, format: .keyForge, limit: nil, tracker: trackers[0]).isKnown
+            }
+        }
+        XCTAssertEqual(halt, .stopped)
+        halt = await stopped(at: .reading) { trackers in
+            try await store.read {
+                let opened = try $0.openBackup(file: target, phrase: phrase, limit: nil, tracker: trackers[0])
+                return try $0.previewRestore(backup: opened, strategy: .merge, tracker: trackers[1]).settings
+            }
+        }
+        XCTAssertEqual(halt, .stopped)
+        // Rien ne reste en travers : la même opération refaite aboutit.
+        let isKnown = try await operation.run { trackers in
+            try await store.change(.none) {
+                try $0.checkBackup(target, phrase: phrase, format: .keyForge, limit: nil, tracker: trackers[0]).isKnown
+            }
+        }
+        XCTAssertTrue(isKnown && !operation.isStopped)
+        // Hors de toute opération, le bouton ne fait rien.
+        operation.stop()
+        XCTAssertFalse(operation.isStopped)
+    }
+
+    /// Une restauration arrêtée avant d'être écrite ne change rien ; arrêtée pendant sa relecture, elle est
+    /// faite, et l'écran ne prétend ni qu'elle a échoué, ni qu'elle est vérifiée.
+    @MainActor
+    func testStoppingARestoreIsToldHonestly() async throws {
+        let store = try await heavy(), request = quick, phrase: SecretString = "une longue phrase"
+        let target = try file("copie.keyforge")
+        _ = try await store.change(.none) { try $0.createBackup(file: target, phrase: phrase, request: request) }
+
+        // Un appareil neuf, où tout est à ranger.
+        let (other, _, _) = try await started()
+        let backup = try await other.read { try $0.openBackup(file: target, phrase: phrase, limit: nil) }
+        let operation = LongOperation()
+        do {
+            _ = try await operation.run { trackers in
+                let stop = at(.installing, trackers) { operation.stop() }
+                defer { stop.cancel() }
+                return try await other.restore(backup, .merge, changesSettings: false, tracker: trackers[0])
+            }
+            XCTFail("restaurée malgré l'arrêt")
+        } catch { XCTAssertEqual(OperationHalt(error), .stopped) }
+        XCTAssertEqual(other.vaults.map(\.active).reduce(0, +), 0, "rien n'a changé")
+
+        let report = try await operation.run { trackers in
+            let stop = at(.verifying, trackers) { operation.stop() }
+            defer { stop.cancel() }
+            return try await other.restore(backup, .merge, changesSettings: false, tracker: trackers[0])
+        }
+        XCTAssertFalse(report.verified)
+        XCTAssertTrue(operation.isStopped)
+        XCTAssertEqual(other.vaults.map(\.active).reduce(0, +), 2, "la restauration est entière")
+        let damaged = try await other.read { try $0.damagedEntries() }
+        XCTAssertEqual(damaged, [])
+        let told = report.conclusion(isInterrupted: true)
+        XCTAssertFalse(told.isSure)
+        XCTAssertTrue(told.text.contains("est faite") && told.text.contains("arrêtée"))
+        XCTAssertFalse(report.conclusion(isInterrupted: false).isSure)
+        var whole = report
+        whole.verified = true
+        XCTAssertTrue(whole.conclusion(isInterrupted: true).isSure)
+        XCTAssertNil(other.unseenRestore)
+    }
+
+    @MainActor
+    func testMessagesLeftOutOfABackup() async throws {
+        let (store, _, _) = try await started()
+        let target = try file("copie.keyforge"), request = quick
+        var report = try await store.change(.none) {
+            try $0.createBackup(file: target, phrase: "une longue phrase", request: request)
+        }
+        XCTAssertNil(report.waitingNote)
+        report.waitingMessages = 1
+        XCTAssertEqual(report.waitingNote?.contains("1 message reçu attend d'être rangé"), true)
+        report.waitingMessages = 3
+        XCTAssertEqual(report.waitingNote?.contains("3 messages reçus attendent d'être rangés"), true)
+    }
+
+    /// « Permet d'y revenir » ne se dit que d'une sauvegarde qui a tout.
+    @MainActor
+    func testOnlyAWholeBackupIsCalledSafe() async throws {
+        let (store, _, _) = try await started()
+        try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "secret")))
+        for (scope, isWhole) in [(BackupScope.archive, true), (.complete, false), (.selective(BackupSelection(settings: true)), false)] {
+            let target = try file("copie-\(scope).keyforge")
+            var report = try await store.change(.none) {
+                try $0.createBackup(
+                    file: target, phrase: "une longue phrase", request: BackupRequest(scope: scope, cost: .minimum)
+                )
+            }
+            XCTAssertEqual(report.holdsEverything, isWhole, "\(scope)")
+            report.waitingMessages = 1
+            XCTAssertFalse(report.holdsEverything)
+            (report.waitingMessages, report.omitted) = (0, [DamagedFile(file: UUID(), items: [], missing: true)])
+            XCTAssertFalse(report.holdsEverything)
+        }
+    }
+
+    /// Une sauvegarde d'abord : proposée dès que « Remplacer » ferait disparaître quelque chose.
+    @MainActor
+    func testReplacingWarnsWhenSomethingWouldBeLost() async throws {
+        let (store, _, _) = try await started()
+        let target = try file("copie.keyforge"), request = quick
+        _ = try await store.change(.none) { try $0.createBackup(file: target, phrase: "une longue phrase", request: request) }
+        func changes(_ strategy: RestoreStrategy) async throws -> RestoreChanges {
+            try await store.read {
+                try $0.previewRestore(backup: $0.openBackup(file: target, phrase: "une longue phrase", limit: nil), strategy: strategy)
+            }
+        }
+        try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "secret")))
+        let replacing = try await changes(.replace), merging = try await changes(.merge)
+        XCTAssertTrue(replacing.losesContent)
+        XCTAssertFalse(merging.losesContent)
+    }
 }

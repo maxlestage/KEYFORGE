@@ -19,6 +19,8 @@ enum OpeningRequest: Equatable, Sendable {
     case acceptOlder
     /// Mettre de côté un coffre qui ne s'ouvre pas, et en créer un autre.
     case replace
+    /// Revenir à un coffre mis de côté. Celui qui est en place l'est à son tour.
+    case returnTo(UUID)
 }
 
 /// L'état de la synchronisation, pour les réglages.
@@ -140,6 +142,10 @@ final class VaultKeeper: @unchecked Sendable {
     private var cloud: CloudSync { services.cloud }
     private var old: KeyForge1Store { services.old }
 
+    private func shelf() throws -> AsideShelf {
+        AsideShelf(ring: ring, folder: try services.folder(), exchange: exchange, gate: services.gate)
+    }
+
     /// Un geste sur le disque ou dans le cœur.
     private func step<T>(_ body: () throws -> T) throws -> T {
         try services.gate()
@@ -160,7 +166,8 @@ final class VaultKeeper: @unchecked Sendable {
         }
         return StartupFacts(
             folder: try step(folder.status), keys: try ring.state(), old: old,
-            progress: try step { try progress(in: folder) }, cloud: copy
+            progress: try step { try progress(in: folder) }, cloud: copy, hasAside: try !shelf().isEmpty(),
+            isReturning: try shelf().isReturning()
         )
     }
 
@@ -184,7 +191,7 @@ final class VaultKeeper: @unchecked Sendable {
             return VaultStatus(
                 state: state, choices: Startup.choices(state, facts), protection: try protection(facts.keys),
                 needsAuthentication: try needsAuthentication(facts), sync: sync,
-                hasAside: try hasAside(facts), message: trouble?.message,
+                hasAside: facts.hasAside, message: trouble?.message,
                 leftBehind: facts.old.intersection(facts.progress?.skipped ?? [])
             )
         } catch {
@@ -196,13 +203,6 @@ final class VaultKeeper: @unchecked Sendable {
         }
     }
 
-    /// Tant qu'aucun autre coffre ne l'a remplacé, ce qui est de côté est le seul : ne pas proposer de
-    /// l'effacer.
-    private func hasAside(_ facts: StartupFacts) throws -> Bool {
-        guard facts.folder == .present else { return false }
-        return try !services.folder().aside().isEmpty || exchange.hasAside()
-    }
-
     private func protection(_ keys: KeyRing.State) throws -> KeyProtection {
         if keys == .absent { return .none }
         return try ring.needsAuthentication() ? .secureEnclave : .keychain
@@ -210,6 +210,8 @@ final class VaultKeeper: @unchecked Sendable {
 
     private func needsAuthentication(_ facts: StartupFacts) throws -> Bool {
         if facts.folder != .new, try ring.needsAuthentication() { return true }
+        // Les clés du coffre à remettre en place sont encore de côté.
+        if facts.isReturning, try ring.asideNeedsAuthentication() { return true }
         // L'ancienne clé sert à la reprise, puis à la dernière vérification avant de l'effacer.
         let isLeft = (facts.awaitsUpgrade || facts.progress?.isRetired == false)
             && facts.progress?.skipped.contains(.vault) != true
@@ -262,6 +264,24 @@ final class VaultKeeper: @unchecked Sendable {
     private func attempt(_ request: OpeningRequest, with grant: OwnerGrant) throws -> Opening {
         self.grant = grant
         switch request {
+        case .returnTo(let id):
+            // Un retour coupé se finit d'abord : chaque coffre a alors son nom et ses clés. Au mieux, sinon
+            // `beginReturn` prend la suite.
+            if try shelf().isReturning() {
+                if let opening = try? open(.unlock) {
+                    // C'était celui-là.
+                    if try !folderHolds(aside: id) { return opening }
+                    close()
+                } else {
+                    forget()
+                }
+                self.grant = grant
+            }
+            // La preuve qu'il s'ouvre a été faite avant de fermer l'autre (`checkAside`).
+            let wasReadable = if case .closed = Startup.state(try facts()) { trouble == nil } else { false }
+            try shelf().beginReturn(to: id, wasReadable: wasReadable)
+            trouble = nil
+            return try open(.unlock, isReturning: true)
         case .replace where canReplace(Startup.state(try facts())):
             // La panne était peut-être passagère : un coffre qui s'ouvre n'est pas remplacé.
             do {
@@ -296,14 +316,31 @@ final class VaultKeeper: @unchecked Sendable {
         }
     }
 
+    private func folderHolds(aside id: UUID) throws -> Bool { try step(services.folder().asideIDs).contains(id) }
+
     /// Oublie la dernière panne : elle tenait à une authentification qui ne vaut plus.
     func forgetTrouble() {
         trouble = nil
     }
 
-    private func open(_ request: OpeningRequest) throws -> Opening {
+    /// `isReturning` : l'utilisateur vient de demander ce retour ; s'il ne se fait pas, une erreur le dit.
+    private func open(_ request: OpeningRequest, isReturning: Bool = false) throws -> Opening {
         let folder = try services.folder()
-        let facts = try self.facts()
+        // Un retour interrompu se termine d'abord, sauf si l'utilisateur vient de choisir autre chose.
+        var returned: UUID?
+        if request == .replace {
+            try shelf().dropReturn()
+        } else {
+            do {
+                returned = try finishReturn(in: folder)
+            } catch {
+                // Le retour vient d'être oublié : le coffre en place, qui n'a pas bougé, s'ouvre.
+                guard !isReturning, try !shelf().isReturning() else { throw error }
+            }
+        }
+        var facts = try self.facts()
+        // Chaque coffre est à sa place : les règles ordinaires valent de nouveau.
+        facts.isReturning = false
         let state = Startup.state(facts)
         var progress = facts.progress ?? UpgradeProgress()
         if request == .replace { progress = UpgradeProgress(sync: progress.sync) }
@@ -347,7 +384,19 @@ final class VaultKeeper: @unchecked Sendable {
         _ = try? ingestDeposits()
         needsSnapshot = true
         needsSync = true
+        if let returned { try? shelf().endReturn(to: returned) }
         return opening
+    }
+
+    /// La reprise de KeyForge 1 est à rejouer dans le coffre remis en place : il n'a peut-être pas ce que
+    /// l'autre avait repris. Noté avant qu'il ne le soit : l'ancien coffre ne s'efface pas d'ici là.
+    private func finishReturn(in folder: VaultFolder) throws -> UUID? {
+        guard try shelf().isReturning() else { return nil }
+        if var progress = try progress(in: folder), progress.verifiedIn != nil || progress.isRetired {
+            (progress.verifiedIn, progress.isRetired) = (nil, false)
+            try step { try save(progress, in: folder) }
+        }
+        return try shelf().finishReturn(with: grant)
     }
 
     /// Une base neuve ne remplace qu'un coffre que l'on sait illisible.
@@ -429,10 +478,8 @@ final class VaultKeeper: @unchecked Sendable {
     }
 
     private func replace(_ folder: VaultFolder, _ progress: UpgradeProgress) throws {
-        try step(folder.setAside)
         // Avec lui, de quoi l'ouvrir un jour, et la dernière copie lisible de ses mots de passe.
-        try ring.keepAside()
-        try exchange.keepAside()
+        try shelf().setAside(wasReadable: false)
         var keys: KeyRing.Keys
         do {
             keys = try ring.current(with: grant.protector)
@@ -440,7 +487,8 @@ final class VaultKeeper: @unchecked Sendable {
             try ring.forgetGeneration()
         } catch let error where error is KeyRingError || error is VaultEnclaveError {
             guard error as? KeyRingError != .authenticationRequired else { throw error }
-            try ring.setAside()
+            // Une copie vient d'en être gardée avec le coffre.
+            try ring.makeRoom()
             keys = try ring.create(with: grant.wrapper)
         }
         // La reprise de KeyForge 1 est à refaire dans la base neuve.
@@ -556,8 +604,10 @@ final class VaultKeeper: @unchecked Sendable {
     func settle() -> Changes {
         var changes = catchUp()
         try? retireOldData()
+        try? services.folder().sweepCopies()
         if grant.wrapsKeys, renewal == nil {
             do {
+                if let protector = grant.protector { try? ring.protectAside(with: protector) }
                 try protectKeys()
             } catch {
                 changes.protectionProblem = error.localizedDescription
@@ -644,6 +694,8 @@ final class VaultKeeper: @unchecked Sendable {
         guard try ring.state() != .absent, let protector = grant.protector else { return }
         if isProtected {
             try ring.protect(with: protector)
+            // Au mieux : la prochaine ouverture réessaie.
+            try? ring.protectAside(with: protector)
         } else {
             try ring.unprotect(with: protector)
         }
@@ -676,6 +728,19 @@ final class VaultKeeper: @unchecked Sendable {
         }
     }
 
+    /// Les parties que le cœur ne sait pas lire, toutes, et elles seules.
+    private func unreadable(in sources: KeyForge1Sources) -> OldParts {
+        let named = (try? step { try unreadableKeyforge1Sources(sources: sources) }) ?? []
+        let parts = named.reduce(into: OldParts()) { $0.formUnion($1.source.part) }
+        guard parts.isEmpty else { return parts }
+        // Le cœur a refusé sans pouvoir dire quoi : tout ce qui lui a été donné est en cause.
+        var given: OldParts = []
+        if sources.vault != nil { given.insert(.vault) }
+        if sources.identity != nil { given.insert(.identity) }
+        if sources.cloudVault != nil { given.insert(.cloud) }
+        return given.isEmpty ? .settings : given
+    }
+
     /// Verse les données de KeyForge 1 dans le coffre ouvert, et note où en est la reprise.
     private func upgrade(
         _ sources: KeyForge1Sources, _ progress: UpgradeProgress, in folder: VaultFolder
@@ -687,12 +752,7 @@ final class VaultKeeper: @unchecked Sendable {
             do {
                 report = try step { try session.migrateKeyforge1(sources: sources) }
             } catch let error as KeyForgeError where Startup.isUnreadable(error.code) {
-                var parts: OldParts = []
-                if sources.vault != nil { parts.insert(.vault) }
-                if sources.identity != nil { parts.insert(.identity) }
-                if sources.cloudVault != nil { parts.insert(.cloud) }
-                if parts.isEmpty { parts = .settings }
-                throw StartupError(trouble: .oldDataUnreadable(parts), message: error.message)
+                throw StartupError(trouble: .oldDataUnreadable(unreadable(in: sources)), message: error.message)
             }
         }
         // Incomplète, la reprise se rejouera à la prochaine ouverture, et rien n'est effacé.
@@ -958,18 +1018,43 @@ final class VaultKeeper: @unchecked Sendable {
         try cloud.key().map { SecretBytes(Data($0)) }
     }
 
+    // MARK: Coffres mis de côté
+
+    func asideVaults() throws -> [AsideVault] { try shelf().list() }
+
+    /// Prouve que ce coffre s'ouvre, sans rien changer : à faire avant `OpeningRequest.returnTo`.
+    /// Le coffre ouvert reçoit au passage ce que l'extension a enregistré : ce serait versé dans l'autre.
+    func checkAside(_ id: UUID, with grant: OwnerGrant) throws {
+        _ = try shelf().keys(for: id, with: grant)
+        if isOpen { _ = try? refreshAutofill() }
+    }
+
+    func asideContents(_ id: UUID, with grant: OwnerGrant) throws -> AsideContents {
+        try shelf().contents(of: id, with: grant)
+    }
+
+    /// Efface un coffre mis de côté, avec ses clés, à la demande de l'utilisateur. Refusé tant qu'aucun
+    /// autre n'est en place, ou que celui-là est en panne : c'est peut-être le seul.
+    func eraseAside(_ id: UUID) throws {
+        guard case .closed(let interruption) = status().state, interruption != .returning else {
+            throw StartupError(
+                trouble: .unavailable, message: "Aucun autre coffre en état n'est en place\u{A0}: celui-ci n'a pas été effacé."
+            )
+        }
+        try shelf().erase(id)
+    }
+
     // MARK: Effacer
 
-    /// Efface les coffres mis de côté, puis les clés gardées avec eux.
-    func eraseAside() throws {
-        try step { try services.folder().eraseAside() }
-        try exchange.eraseAside()
-        try ring.eraseAside()
-    }
+    /// Efface tous les coffres mis de côté, puis les clés gardées avec eux.
+    func eraseAside() throws { try shelf().eraseAll() }
 
     /// Efface tout de cet appareil : coffre, clés, échange avec l'extension, restes de KeyForge 1.
     /// `includingCloud` : la copie d'iCloud aussi, pour tout le compte ; sinon, un coffre recréé ici
     /// la retrouvera.
+    ///
+    /// La base part après tout ce qui porte encore un mot de passe : coupé avant, l'app a toujours un coffre
+    /// à montrer, et ne se dit pas neuve en gardant quelque chose. Les clés, sans base, n'ouvrent rien.
     func eraseEverything(includingCloud: Bool) throws {
         if let session { _ = try? session.lock() }
         forget()
@@ -979,16 +1064,29 @@ final class VaultKeeper: @unchecked Sendable {
             try old.eraseCloud()
         }
         try old.eraseLocal()
-        try step(folder.erase)
-        try step(folder.eraseAside)
-        try ring.erase()
-        try ring.eraseAside()
+        // Un retour commencé n'a plus d'objet, et ne doit pas survivre à ce qui suit.
+        try shelf().dropReturn()
+        try shelf().eraseAll()
         try exchange.erase()
-        try step { try removeProgress(in: folder) }
         services.suggestions.clear()
+        try step(folder.erase)
+        try ring.erase()
+        try step { try removeProgress(in: folder) }
         trouble = nil
         refusedDeposits = []
         sync = SyncStatus()
+    }
+}
+
+extension KeyForge1Source {
+    /// La partie à écarter pour s'en passer. Une clé ne sert qu'à son coffre.
+    var part: OldParts {
+        switch self {
+        case .vault, .key: .vault
+        case .cloudVault, .cloudKey: .cloud
+        case .identity: .identity
+        case .settings: .settings
+        }
     }
 }
 

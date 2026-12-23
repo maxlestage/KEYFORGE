@@ -168,6 +168,17 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(navigation.destination, .generator)
         XCTAssertEqual(navigation.vaultPath, [.codes], "changer d'écran garde celui qu'on quitte")
 
+        // La fiche de ce qui vient d'être ajouté ; plusieurs à la fois ne déplacent personne.
+        let id = UUID()
+        navigation.showAdded([id, UUID()])
+        navigation.showAdded([])
+        XCTAssertEqual(navigation.destination, .generator)
+        XCTAssertNil(navigation.arriving)
+        navigation.showAdded([id])
+        XCTAssertEqual(navigation.destination, .vault)
+        XCTAssertEqual(navigation.vaultPath, [])
+        XCTAssertEqual(navigation.arriving, id)
+
         let sheets: [(ControlRoute, AppSheet)] = [
             (.newItem(.document), .newItem(.document)), (.share, .send), (.backUp, .backUp),
             (.verifyBackup, .verifyBackup), (.restore, .restore),

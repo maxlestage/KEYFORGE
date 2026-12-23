@@ -27,8 +27,8 @@ extension KeyForgeSession {
     }
 
     /// Relit tous les fichiers joints : peut être long.
-    func damagedEntries() throws -> [DamagedEntry] {
-        let damaged = try damagedDocuments()
+    func damagedEntries(tracker: OperationTracker? = nil) throws -> [DamagedEntry] {
+        let damaged = try damagedDocuments(tracker: tracker)
         guard !damaged.isEmpty else { return [] }
         let items = try everyItem()
         return damaged.map { file in
@@ -43,14 +43,14 @@ extension KeyForgeSession {
     /// Relit une sauvegarde sans rien restaurer. Celles de KeyForge 1 aussi, que `verifyBackup` ne lit pas :
     /// les ouvrir n'écrit rien. `isKnown` : KeyForge l'a faite ici, et la note comme vérifiée.
     func checkBackup(
-        _ file: URL, phrase: SecretString, format: BackupFormat, limit: KeyCost?
+        _ file: URL, phrase: SecretString, format: BackupFormat, limit: KeyCost?, tracker: OperationTracker? = nil
     ) throws -> (preview: BackupPreview, isKnown: Bool) {
         switch format {
         case .keyForge:
-            let found = try verifyBackup(file: file, phrase: phrase, limit: limit)
+            let found = try verifyBackup(file: file, phrase: phrase, limit: limit, tracker: tracker)
             return (found.preview, found.known)
         case .keyForge1:
-            let opened = try openBackup(file: file, phrase: phrase, limit: limit)
+            let opened = try openBackup(file: file, phrase: phrase, limit: limit, tracker: tracker)
             defer { opened.close() }
             return (opened.preview(), false)
         }

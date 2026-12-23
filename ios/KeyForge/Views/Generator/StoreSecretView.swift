@@ -3,7 +3,8 @@ import SwiftUI
 /// Un secret technique à ranger : une clé d'API, un jeton, des codes de secours. Coffre fermé aussi.
 struct StoreSecretView: View {
     let secret: ForgedSecret
-    let onSaved: () -> Void
+    /// Reçoit l'entrée créée.
+    let onSaved: ([UUID]) -> Void
     @State private var title = ""
     @State private var name = ""
     @State private var service = ""
@@ -37,11 +38,11 @@ struct StoreSecretView: View {
     }
 
     private func save() async throws {
-        try await vault.add(
+        let id = try await vault.add(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
             payload: secret.payload(name: name, service: service), to: home
         )
-        onSaved()
+        onSaved([id])
     }
 }
 

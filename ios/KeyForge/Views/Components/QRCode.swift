@@ -73,24 +73,14 @@ struct QRCodeCard: View {
 private struct QRCodeSheet: View {
     let text: String
     let title: String
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            QRCodeImage(text: text, label: "QR code\u{A0}: \(title)")
-                .padding(12)
-                .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
-                .padding(16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.ink)
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Fermer") { dismiss() }
-                    }
-                }
-        }
-        .presentationDragIndicator(.visible)
+        QRCodeImage(text: text, label: "QR code\u{A0}: \(title)")
+            .padding(12)
+            .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.ink)
+            .inSheet(title)
     }
 }

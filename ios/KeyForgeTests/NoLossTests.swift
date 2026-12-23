@@ -136,6 +136,456 @@ final class NoLossTests: XCTestCase {
         XCTAssertNotNil(try device.ring.generation())
     }
 
+    // MARK: Revenir à un coffre mis de côté
+
+    /// Un appareil dont le coffre, « Banque », a été mis de côté pour un coffre neuf, « Mail ». Fermé.
+    /// `newKeys` : le coffre neuf a ses propres clés.
+    private func replaced(newKeys: Bool = false) throws -> FakeDevice {
+        let device = try installed()
+        let healthy = try Data(contentsOf: device.folder.database)
+        try damage(device)
+        let keeper = device.launch()
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        try keeper.open(.replace, with: .owner)
+        try keeper.add("Mail")
+        _ = keeper.settle()
+        if newKeys { try keeper.renewKeys(with: FakeProtector()) }
+        keeper.close()
+        // La panne était passagère : le fichier de côté se lit de nouveau.
+        let aside = try XCTUnwrap(device.folder.aside().first)
+        try healthy.write(to: aside.appendingPathComponent(VaultFolder.databaseName))
+        return device
+    }
+
+    /// Chaque base de cet appareil, en place ou de côté, et les titres qu'une série de clés du trousseau
+    /// permet d'y lire. Rien de ce que l'app note n'est cru.
+    private func everything(on device: FakeDevice) throws -> [[String]] {
+        let wrapped = device.own.items.filter { $0.key.hasPrefix("vault") || $0.key.hasPrefix("identity") }
+        func keys(_ prefix: String) throws -> [[UInt8]] {
+            try wrapped.filter { $0.key.hasPrefix(prefix) }.map { try FakeProtector().unwrap(Data($0.value.dropFirst())) }
+        }
+        let vaults = try Set(keys("vault")), identities = try Set(keys("identity"))
+        let folders = try ([device.folder.url] + device.folder.aside()).filter {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(VaultFolder.databaseName).path)
+        }
+        return try folders.map { folder in
+            for vault in vaults {
+                for identity in identities where identity != vault {
+                    let copy = folder.deletingLastPathComponent().appendingPathComponent("essai-" + UUID().uuidString)
+                    try FileManager.default.createDirectory(at: copy, withIntermediateDirectories: true)
+                    defer { try? FileManager.default.removeItem(at: copy) }
+                    try FileManager.default.copyItem(
+                        at: folder.appendingPathComponent(VaultFolder.databaseName),
+                        to: copy.appendingPathComponent(VaultFolder.databaseName)
+                    )
+                    let keys = KeyRing.Keys(vault: vault, identity: identity, autofill: randomBytes(32))
+                    if let session = try? KeyForgeSession.open(directory: copy, keys: keys.forCore, expectedGeneration: nil) {
+                        defer { _ = try? session.lock() }
+                        return try session.titles()
+                    }
+                }
+            }
+            XCTFail("aucune clé n'ouvre \(folder.lastPathComponent)")
+            return []
+        }.sorted { $0.joined() < $1.joined() }
+    }
+
+    /// Regarder dans un coffre mis de côté ne change rien, ni à lui, ni à celui qui est en place.
+    func testLookingInsideChangesNothing() throws {
+        for newKeys in [false, true] {
+            let device = try replaced(newKeys: newKeys)
+            let keeper = device.launch()
+            try keeper.open(.unlock, with: .owner)
+            _ = keeper.settle()
+            let vault = try XCTUnwrap(keeper.asideVaults().first)
+            XCTAssertTrue(vault.hasDatabase && !vault.wasReadable && vault.size > 0)
+            XCTAssertNotNil(vault.setAsideAt)
+            let database = device.folder.aside(vault.id).appendingPathComponent(VaultFolder.databaseName)
+            let before = try Data(contentsOf: database), keys = device.own.items
+            let contents = try keeper.asideContents(vault.id, with: .owner)
+            XCTAssertEqual(contents.items.map(\.title), ["Banque"])
+            XCTAssertEqual(contents.vaults.count, 1)
+            XCTAssertEqual(try Data(contentsOf: database), before)
+            XCTAssertEqual(device.own.items, keys)
+            XCTAssertEqual(try keeper.titles(), ["Mail"])
+            // Aucune copie ne traîne.
+            let names = try FileManager.default.contentsOfDirectory(atPath: database.deletingLastPathComponent().deletingLastPathComponent().path)
+            XCTAssertFalse(names.contains { $0.contains(".apercu-") }, "\(names)")
+        }
+    }
+
+    /// Revenir, puis revenir encore : à chaque fois l'autre coffre est mis de côté, et rien ne manque.
+    func testReturningBothWays() throws {
+        for newKeys in [false, true] {
+            let device = try replaced(newKeys: newKeys)
+            var keeper = device.launch()
+            try keeper.open(.unlock, with: .owner)
+            _ = keeper.settle()
+            for expected in [["Banque"], ["Mail"], ["Banque"]] {
+                let vaults = try keeper.asideVaults()
+                XCTAssertEqual(vaults.count, 1)
+                try keeper.checkAside(vaults[0].id, with: .owner)
+                try keeper.open(.returnTo(vaults[0].id), with: .owner)
+                _ = keeper.settle()
+                XCTAssertEqual(try keeper.titles(), expected)
+                XCTAssertEqual(try keeper.asideVaults().map(\.wasReadable), [true])
+                XCTAssertEqual(try device.folder.asideIDs().count, 1)
+                // L'extension suit le coffre en place.
+                let reader = try reader(device)
+                XCTAssertEqual(try reader.list(wanted: .password, services: ["exemple.fr"]).suggested.map(\.title), expected)
+                keeper.close()
+                XCTAssertEqual(try everything(on: device), [["Banque"], ["Mail"]])
+                // Le lancement suivant ne voit qu'un coffre ordinaire.
+                keeper = device.launch()
+                XCTAssertEqual(keeper.status().state, .closed(nil))
+                try keeper.open(.unlock, with: .owner)
+                XCTAssertEqual(try keeper.titles(), expected)
+            }
+            // Une vieille base remise en place se voit encore.
+            XCTAssertNotNil(try device.ring.generation())
+        }
+    }
+
+    /// Le retour, coupé après chaque geste ou gêné par une panne : les deux coffres sont toujours là avec
+    /// leurs clés, et l'ouverture suivante mène à l'un ou à l'autre.
+    func testReturnCutAnywhere() throws {
+        func ready(_ newKeys: Bool) throws -> (FakeDevice, UUID) {
+            let device = try replaced(newKeys: newKeys)
+            return (device, try XCTUnwrap(device.folder.asideIDs().first))
+        }
+        for (newKeys, isKilled) in [(false, true), (true, true), (true, false)] {
+            let (device, id) = try ready(newKeys)
+            let keeper = device.launch()
+            try keeper.checkAside(id, with: .owner)
+            let before = device.cut.count
+            try keeper.open(.returnTo(id), with: .owner)
+            _ = keeper.settle()
+            keeper.close()
+            for limit in before...device.cut.count {
+                let (device, id) = try ready(newKeys)
+                let keeper = isKilled ? device.launch(killedAfter: limit) : device.launch(failingAt: limit)
+                try? keeper.checkAside(id, with: .owner)
+                _ = try? keeper.open(.returnTo(id), with: .owner)
+                _ = keeper.settle()
+                keeper.close()
+                let place = "geste \(limit), \(isKilled ? "tuée" : "en panne")"
+                XCTAssertEqual(try everything(on: device), [["Banque"], ["Mail"]], place)
+
+                let next = device.launch()
+                if case .blocked = next.status().state { XCTFail("\(place) : \(next.status().state)") }
+                try next.open(.unlock, with: .owner)
+                _ = next.settle()
+                let titles = try next.titles()
+                XCTAssertTrue(titles == ["Banque"] || titles == ["Mail"], place)
+                let vaults = try next.asideVaults()
+                XCTAssertEqual(vaults.filter(\.hasDatabase).count, 1, place)
+                let other = try next.asideContents(XCTUnwrap(vaults.first { $0.hasDatabase }).id, with: .owner)
+                XCTAssertEqual(Set(other.items.map(\.title) + titles), ["Banque", "Mail"], place)
+                next.close()
+                XCTAssertEqual(device.launch().status().state, .closed(nil), place)
+            }
+        }
+    }
+
+    /// Un coffre qui ne s'ouvre toujours pas : le dire, et ne rien déplacer.
+    func testReturningToAnUnreadableVaultChangesNothing() throws {
+        let device = try installed()
+        try damage(device)
+        let keeper = device.launch()
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        try keeper.open(.replace, with: .owner)
+        try keeper.add("Mail")
+        let id = try XCTUnwrap(device.folder.asideIDs().first)
+        for look in [{ try keeper.checkAside(id, with: .owner) }, { _ = try keeper.asideContents(id, with: .owner) }] {
+            XCTAssertThrowsError(try look()) { XCTAssertEqual(($0 as? StartupError)?.trouble, .databaseDamaged) }
+        }
+        // Une enclave qui ne répond pas n'est pas une clé perdue.
+        XCTAssertThrowsError(try keeper.checkAside(id, with: OwnerGrant(protector: FakeProtector(chip: 1)))) {
+            XCTAssertEqual(($0 as? StartupError)?.trouble, .keysRefused)
+        }
+        XCTAssertEqual(try keeper.titles(), ["Mail"])
+        XCTAssertEqual(try device.folder.asideIDs(), [id])
+        XCTAssertFalse(keeper.status().state == .closed(.returning))
+    }
+
+    /// Effacer un coffre mis de côté ne prend pas les clés d'un autre, même quand les deux ont les mêmes.
+    func testErasingOneKeepsTheOthers() throws {
+        let device = try replaced()
+        let keeper = device.launch()
+        try keeper.open(.unlock, with: .owner)
+        let bank = try XCTUnwrap(keeper.asideVaults().first).id
+        try keeper.open(.returnTo(bank), with: .owner)
+        _ = keeper.settle()
+        let mail = try XCTUnwrap(keeper.asideVaults().first).id
+        keeper.close()
+        try damage(device)
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        try keeper.open(.replace, with: .owner)
+        try keeper.renewKeys(with: FakeProtector())
+        let broken = try XCTUnwrap(keeper.asideVaults().first { $0.id != mail }).id
+
+        try keeper.eraseAside(broken)
+        XCTAssertEqual(try keeper.asideVaults().map(\.id), [mail])
+        XCTAssertEqual(try keeper.asideContents(mail, with: .owner).items.map(\.title), ["Mail"])
+        try keeper.eraseAside(mail)
+        XCTAssertEqual(try keeper.asideVaults(), [])
+        XCTAssertFalse(keeper.status().hasAside)
+        XCTAssertFalse(device.own.items.keys.contains { $0.contains(".aside-") })
+        XCTAssertEqual(try keeper.titles(), [])
+    }
+
+    /// Tant qu'aucun autre coffre n'est en place, celui de côté est peut-être le seul : il ne s'efface pas.
+    func testTheOnlyVaultLeftIsNotErased() throws {
+        let device = try replaced()
+        let keeper = device.launch()
+        let id = try XCTUnwrap(keeper.asideVaults().first).id
+        try FileManager.default.removeItem(at: device.folder.url)
+        XCTAssertThrowsError(try keeper.eraseAside(id))
+        // Il reste une issue : y revenir.
+        XCTAssertTrue(keeper.status().choices.contains(.showAside))
+        try keeper.checkAside(id, with: .owner)
+        try keeper.open(.returnTo(id), with: .owner)
+        XCTAssertEqual(try keeper.titles(), ["Banque"])
+    }
+
+    private func note(_ device: FakeDevice) -> URL {
+        device.folder.url.deletingLastPathComponent().appendingPathComponent("KeyForge.return")
+    }
+
+    /// Un appareil dont le retour à « Banque » a été coupé juste après avoir été noté : rien n'a bougé.
+    private func returnJustNoted() throws -> (FakeDevice, UUID) {
+        for limit in 0..<200 {
+            let device = try replaced(newKeys: true)
+            let id = try XCTUnwrap(device.folder.asideIDs().first)
+            let keeper = device.launch(killedAfter: limit)
+            _ = try? keeper.open(.returnTo(id), with: .owner)
+            keeper.close()
+            if FileManager.default.fileExists(atPath: note(device).path) {
+                device.cut.launch()
+                XCTAssertEqual(try device.folder.asideIDs(), [id])
+                XCTAssertEqual(try device.folder.status(), .present)
+                return (device, id)
+            }
+        }
+        throw XCTSkip("jamais noté")
+    }
+
+    /// Le retour a commencé, et l'autre coffre ne s'ouvre plus. Celui qui est en place n'a pas bougé : il
+    /// s'ouvre, au lieu de rester hors d'atteinte ou d'être remplacé.
+    func testAReturnThatCannotFinishGivesTheVaultBack() throws {
+        for insists in [false, true] {
+            let (device, id) = try returnJustNoted()
+            let database = device.folder.aside(id).appendingPathComponent(VaultFolder.databaseName)
+            try Data(repeating: 7, count: 9000).write(to: database)
+            let keeper = device.launch()
+            if insists {
+                XCTAssertThrowsError(try keeper.open(.returnTo(id), with: .owner)) {
+                    XCTAssertEqual(($0 as? StartupError)?.trouble, .databaseDamaged)
+                }
+                // Repartir d'une sauvegarde, comme l'écran le propose alors : le coffre sain est retrouvé.
+                try keeper.open(.replace, with: .owner)
+            } else {
+                try keeper.open(.unlock, with: .owner)
+            }
+            XCTAssertEqual(try keeper.titles(), ["Mail"])
+            XCTAssertEqual(try device.folder.asideIDs(), [id])
+            XCTAssertEqual(keeper.status().state, .closed(nil))
+        }
+    }
+
+    /// La note du retour ne se lit pas à l'instant (iPhone verrouillé) : elle n'est pas jetée pour autant.
+    func testAnUnreadableReturnIsNotForgotten() throws {
+        let (device, _) = try returnJustNoted()
+        let note = note(device)
+        try FileManager.default.removeItem(at: note)
+        // Un dossier : le nom est là, sa lecture échoue.
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: false)
+        let keeper = device.launch()
+        XCTAssertEqual(keeper.status().state, .blocked(.unavailable))
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+    }
+
+    /// Coupé, coupé encore pendant que l'ouverture le terminait : les deux coffres sont là, avec leurs clés.
+    func testReturnCutTwice() throws {
+        for first in stride(from: 20, to: 110, by: 9) {
+            for second in stride(from: 1, to: 120, by: 13) {
+                let device = try replaced(newKeys: true)
+                let id = try XCTUnwrap(device.folder.asideIDs().first)
+                var keeper = device.launch(killedAfter: first)
+                _ = try? keeper.open(.returnTo(id), with: .owner)
+                keeper.close()
+                keeper = device.launch(killedAfter: second)
+                _ = try? keeper.open(.unlock, with: .owner)
+                _ = keeper.settle()
+                keeper.close()
+                let place = "gestes \(first) et \(second)"
+                XCTAssertEqual(try everything(on: device), [["Banque"], ["Mail"]], place)
+                keeper = device.launch()
+                try keeper.open(.unlock, with: .owner)
+                let vaults = try keeper.asideVaults()
+                XCTAssertEqual(vaults.map(\.hasDatabase), [true], place)
+                let other = try keeper.asideContents(vaults[0].id, with: .owner)
+                XCTAssertEqual(Set(other.items.map(\.title) + (try keeper.titles())), ["Banque", "Mail"], place)
+            }
+        }
+    }
+
+    /// Un retour coupé, puis un autre coffre choisi : chacun des trois garde ses clés sous son nom, aucun ne
+    /// passe pour disparu, et effacer l'un ne coûte pas l'autre.
+    func testChangingOnesMindDuringAReturn() throws {
+        for (turn, limit) in stride(from: 20, to: 170, by: 5).enumerated() {
+            var wanted = ["Mail", "Banque", "Notes"][turn % 3]
+            let device = try replaced(newKeys: true)
+            let bank = try XCTUnwrap(device.folder.asideIDs().first)
+            var keeper = device.launch()
+            try keeper.open(.unlock, with: .owner)
+            keeper.close()
+            let healthy = try Data(contentsOf: device.folder.database)
+            try damage(device)
+            XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+            try keeper.open(.replace, with: .owner)
+            try keeper.add("Notes")
+            _ = keeper.settle()
+            try keeper.renewKeys(with: FakeProtector())
+            keeper.close()
+            let mail = try XCTUnwrap(device.folder.asideIDs().first { $0 != bank })
+            try healthy.write(to: device.folder.aside(mail).appendingPathComponent(VaultFolder.databaseName))
+
+            keeper = device.launch(killedAfter: limit)
+            _ = try? keeper.open(.returnTo(bank), with: .owner)
+            _ = keeper.settle()
+            keeper.close()
+
+            let place = "geste \(limit), puis \(wanted)"
+            keeper = device.launch()
+            func find(_ title: String) throws -> UUID? {
+                try keeper.asideVaults().first {
+                    try $0.hasDatabase && keeper.asideContents($0.id, with: .owner).items.map(\.title) == [title]
+                }?.id
+            }
+            if let id = try find(wanted) {
+                try keeper.checkAside(id, with: .owner)
+                try keeper.open(.returnTo(id), with: .owner)
+            } else {
+                try keeper.open(.unlock, with: .owner)
+                // Il était en place : le retour noté se termine quand même.
+                if try keeper.titles() != [wanted] { wanted = "Banque" }
+            }
+            _ = keeper.settle()
+            XCTAssertEqual(try keeper.titles(), [wanted], place)
+            XCTAssertEqual(try everything(on: device), [["Banque"], ["Mail"], ["Notes"]], place)
+            let vaults = try keeper.asideVaults()
+            XCTAssertEqual(vaults.map(\.hasDatabase), [true, true], place)
+            let left = ["Mail", "Banque", "Notes"].filter { $0 != wanted }
+            try keeper.eraseAside(XCTUnwrap(find(left[0])))
+            let last = try XCTUnwrap(keeper.asideVaults().first)
+            XCTAssertEqual(try keeper.asideContents(last.id, with: .owner).items.map(\.title), [left[1]], place)
+            XCTAssertTrue(try device.ring.asideIDs().contains(last.id), place)
+        }
+    }
+
+    /// Un compte synchronisé : revenir à un coffre qui n'a pas suivi ne retire rien, ni de lui, ni d'iCloud.
+    func testReturningWithICloudLosesNothing() throws {
+        let account = FakeAccount(), device = try installed(account: account)
+        var keeper = device.launch()
+        try keeper.open(.unlock, with: .owner)
+        try keeper.enableSync()
+        _ = keeper.settle()
+        keeper.close()
+        let healthy = try Data(contentsOf: device.folder.database)
+        try damage(device)
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        try keeper.open(.replace, with: .owner)
+        _ = keeper.settle()
+        XCTAssertEqual(try keeper.titles(), ["Banque"])
+        try keeper.add("Mail")
+        keeper.close()
+        let id = try XCTUnwrap(device.folder.asideIDs().first)
+        try healthy.write(to: device.folder.aside(id).appendingPathComponent(VaultFolder.databaseName))
+        for _ in 0..<3 {
+            let id = try XCTUnwrap(device.folder.asideIDs().first)
+            keeper = device.launch()
+            try keeper.checkAside(id, with: .owner)
+            try keeper.open(.returnTo(id), with: .owner)
+            _ = keeper.settle()
+            XCTAssertEqual(try keeper.titles(), ["Banque", "Mail"])
+            keeper.close()
+        }
+        let other = try FakeDevice(self, account: account).launch()
+        try other.open(.create, with: .owner)
+        _ = other.settle()
+        XCTAssertEqual(try other.titles(), ["Banque", "Mail"])
+    }
+
+    /// Le coffre en place est en panne : celui de côté est peut-être le seul à s'ouvrir, il ne s'efface pas.
+    func testNothingIsErasedWhileTheVaultIsBroken() throws {
+        let device = try replaced()
+        let id = try XCTUnwrap(device.folder.asideIDs().first)
+        try damage(device)
+        let keeper = device.launch()
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .owner))
+        XCTAssertThrowsError(try keeper.eraseAside(id))
+        XCTAssertEqual(try device.folder.asideIDs(), [id])
+    }
+
+    /// Verrouillage biométrique activé après coup : les clés d'un coffre mis de côté avant rejoignent aussi
+    /// la Secure Enclave. Coupé n'importe où, ce coffre s'ouvre encore.
+    func testKeysSetAsideJoinTheEnclave() throws {
+        func ready() throws -> (FakeDevice, UUID) {
+            let device = try FakeDevice(self), keeper = device.launch()
+            try keeper.open(.create, with: .none)
+            try keeper.add("Banque")
+            keeper.close()
+            let healthy = try Data(contentsOf: device.folder.database)
+            try damage(device)
+            XCTAssertThrowsError(try keeper.open(.unlock, with: .none))
+            try keeper.open(.replace, with: .none)
+            keeper.close()
+            let id = try XCTUnwrap(device.folder.asideIDs().first)
+            try healthy.write(to: device.folder.aside(id).appendingPathComponent(VaultFolder.databaseName))
+            return (device, id)
+        }
+        func forms(_ device: FakeDevice) -> Set<UInt8?> {
+            Set(device.own.items.filter { $0.key.contains(".aside-") }.map(\.value.first))
+        }
+        for opens in [true, false] {
+            let (device, id) = try ready()
+            XCTAssertEqual(forms(device), [1])
+            let keeper = device.launch()
+            if opens {
+                try keeper.open(.unlock, with: .owner)
+                XCTAssertNil(keeper.settle().protectionProblem)
+            } else {
+                try keeper.setProtection(true, with: .owner)
+            }
+            XCTAssertEqual(forms(device), [2])
+            XCTAssertEqual(try keeper.asideContents(id, with: .owner).items.map(\.title), ["Banque"])
+        }
+        let (counted, _) = try ready()
+        try counted.launch().setProtection(true, with: .owner)
+        for limit in 0..<counted.cut.count {
+            let (device, id) = try ready()
+            try? device.launch(killedAfter: limit).setProtection(true, with: .owner)
+            XCTAssertEqual(try device.launch().asideContents(id, with: .owner).items.map(\.title), ["Banque"], "geste \(limit)")
+        }
+    }
+
+    /// Tout effacer, coupé n'importe où : tant qu'il reste de quoi lire un mot de passe, l'app ne se dit pas
+    /// neuve, et l'utilisateur sait qu'il faut recommencer.
+    func testErasingEverythingIsNeverHalfDoneInSilence() throws {
+        let whole = try replaced()
+        try whole.launch().eraseEverything(includingCloud: false)
+        for limit in 0..<whole.cut.count {
+            let device = try replaced()
+            try? device.launch(killedAfter: limit).eraseEverything(includingCloud: false)
+            guard case .fresh = device.launch().status().state else { continue }
+            XCTAssertEqual(try device.folder.asideIDs(), [], "geste \(limit)")
+            XCTAssertFalse(device.own.items.keys.contains { $0.contains(".aside-") }, "geste \(limit)")
+            XCTAssertEqual(device.exchange.items, [:], "geste \(limit)")
+        }
+    }
+
     // MARK: Extension et app ensemble
 
     private func reader(_ device: FakeDevice) throws -> AutofillReader {
@@ -331,6 +781,24 @@ final class NoLossTests: XCTestCase {
             XCTAssertNotNil(device.account.oldVault.items["icloud"])
             XCTAssertNil(device.oldIdentity.items["device"])
         }
+    }
+
+    /// Les deux parties illisibles sont nommées ensemble, sans celle qui se lit : un seul choix suffit.
+    func testUnreadablePartsAreAllNamed() throws {
+        let device = try FakeDevice(self)
+        try device.installKeyForge1("vault-array.sealed.txt", key: randomBytes(32))
+        try device.installKeyForge1Cloud("merge-cloud.sealed.txt")
+        device.account.oldKey.items["icloud"] = Data(randomBytes(32))
+        try device.installIdentity()
+        let keeper = device.launch()
+        XCTAssertThrowsError(try keeper.open(.unlock, with: .none)) {
+            XCTAssertEqual(($0 as? StartupError)?.trouble, .oldDataUnreadable([.vault, .cloud]))
+        }
+        let choice = keeper.status().choices.first { if case .continueWithout = $0 { true } else { false } }
+        XCTAssertEqual(choice, .continueWithout([.vault, .cloud]))
+        try keeper.open(.skipping([.vault, .cloud]), with: .none)
+        XCTAssertEqual(try keeper.use(.none) { try $0.identities().count }, 1)
+        XCTAssertNotNil(device.oldVault.items["vault"])
     }
 
     /// La clé d'iCloud est arrivée, pas encore son coffre : l'effacer maintenant le rendrait illisible

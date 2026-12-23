@@ -47,7 +47,7 @@ private struct SettingsForm: View {
             }
             .listRowBackground(Color.surface)
             preferences
-            VaultSection()
+            VaultSection(open: open)
             AboutSection(open: open)
         }
     }
@@ -94,10 +94,10 @@ private struct SettingsForm: View {
 
 /// Ce que KeyForge 1 a gardé, ce qui est mis de côté, et l'effacement.
 private struct VaultSection: View {
+    let open: (ControlRoute) -> Void
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
     @State private var isConfirmingErase = false
-    @State private var isConfirmingAside = false
     @State private var isResuming = false
 
     var body: some View {
@@ -119,17 +119,9 @@ private struct VaultSection: View {
                 .disabled(!vault.isOpen || isResuming)
             }
             if vault.status?.hasAside == true {
-                Button(role: .destructive) { isConfirmingAside = true } label: {
-                    Label("Effacer le coffre illisible mis de côté", systemImage: "archivebox.fill")
-                        .foregroundStyle(Color.danger)
-                }
-                .confirmationDialog("Effacer le coffre mis de côté\u{202F}?", isPresented: $isConfirmingAside, titleVisibility: .visible) {
-                    Button("Effacer", role: .destructive) {
-                        erase("Coffre mis de côté effacé") { try await vault.eraseAside() }
-                    }
-                } message: {
-                    Text("Il ne s'ouvrait plus sur cet appareil. Effacé, plus rien ne pourra en être récupéré.")
-                }
+                ControlRow(
+                    title: "Coffres mis de côté", detail: "Regarder dedans, y revenir, ou les effacer", symbol: "archivebox.fill"
+                ) { open(.asideVaults) }
             }
             Button(role: .destructive) { isConfirmingErase = true } label: {
                 Label("Effacer le coffre", systemImage: "trash.fill")
@@ -145,9 +137,9 @@ private struct VaultSection: View {
                     }
                 }
             } message: {
-                Text(hasCloudCopy
+                Text((vault.status?.hasAside == true ? "Les coffres mis de côté partent aussi. " : "") + (hasCloudCopy
                     ? "Coffres, identités et fichiers de cet appareil seront supprimés définitivement. Vos autres appareils gardent les leurs. Laissée en place, la copie d'iCloud pourra remplir un nouveau coffre."
-                    : "Coffres, identités et fichiers seront supprimés définitivement.")
+                    : "Coffres, identités et fichiers seront supprimés définitivement."))
             }
         } header: {
             Text("Coffre").formNote()

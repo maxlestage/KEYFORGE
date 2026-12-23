@@ -89,6 +89,26 @@ extension BackupRecord {
     }
 }
 
+extension BackupReport {
+    /// Vrai si tout ce que le coffre contenait y est, historique compris : elle permet d'y revenir. Une
+    /// sauvegarde choisie, ou sans un fichier endommagé, ne le permet pas.
+    var holdsEverything: Bool { record.mode == .archive && omitted.isEmpty && waitingMessages == 0 }
+
+    /// Ce qui n'est pas dans la sauvegarde, et que l'utilisateur croirait y trouver. `nil` : rien.
+    var waitingNote: String? {
+        guard waitingMessages > 0 else { return nil }
+        let count = Int(clamping: waitingMessages)
+        return counted(count, "message reçu attend", "messages reçus attendent")
+            + " d'être rangé\(count > 1 ? "s" : "")\u{A0}: \(count > 1 ? "ils ne sont" : "il n'est") pas dans cette sauvegarde. "
+            + "Ouvrez Partage, rangez-\(count > 1 ? "les" : "le"), puis refaites une sauvegarde."
+    }
+}
+
+extension RestoreChanges {
+    /// Vrai si restaurer fait disparaître, ou recouvre, quelque chose que ce coffre a maintenant.
+    var losesContent: Bool { !deleted.isEmpty || summary.replaced > 0 || settings }
+}
+
 /// « 1,2 Mo ».
 func fileSize(_ bytes: UInt64) -> String { Int64(clamping: bytes).formatted(.byteCount(style: .file)) }
 

@@ -2,6 +2,9 @@ import SwiftUI
 
 /// Faire une sauvegarde : ce qu'elle contient, sa phrase, puis le fichier `.keyforge` à garder où l'on veut.
 /// Dans `BackupView(mode: .exporting)`.
+///
+/// `onKept` : cette sauvegarde précède le remplacement du coffre, qui attend qu'elle soit hors de KeyForge.
+/// Son contenu ne se choisit pas : tout. Reçoit vrai si elle a bien tout ce que le coffre contient encore.
 struct CreateBackupPane: View {
     private enum Phase: Equatable {
         case form
@@ -12,9 +15,16 @@ struct CreateBackupPane: View {
     /// Le moins que le cœur accepte.
     private static let shortest = 8
 
+    private let onKept: ((Bool) -> Void)?
     @Environment(VaultStore.self) private var vault
     @State private var phase = Phase.form
-    @State private var plan = BackupPlan()
+    @State private var plan: BackupPlan
+    @State private var operation = LongOperation()
+    @State private var halt: OperationHalt?
+    /// L'état du coffre que contient la sauvegarde.
+    @State private var savedRevision: Int?
+    /// Le fichier a été donné à une autre app, ou rangé hors de KeyForge.
+    @State private var isKept = false
     @State private var isChoosing = false
     @State private var phrase: SecretString = ""
     @State private var reveals = false
@@ -26,6 +36,11 @@ struct CreateBackupPane: View {
     @State private var problem: String?
     /// Les fichiers joints qui font échouer la sauvegarde : l'utilisateur peut s'en passer.
     @State private var damaged: [DamagedEntry] = []
+
+    init(plan: BackupPlan = BackupPlan(), onKept: ((Bool) -> Void)? = nil) {
+        self.onKept = onKept
+        _plan = State(initialValue: plan)
+    }
 
     private var strength: StrengthReading {
         if let forged, forged.value == phrase { return forged.strength }
@@ -39,14 +54,15 @@ struct CreateBackupPane: View {
             switch phase {
             case .form:
                 VStack(spacing: 18) {
-                    contents
+                    if onKept == nil { contents }
                     phraseCard
                 }
                 .transition(.opacity)
             case .working:
-                WorkingView(
+                OperationView(
                     title: "Sauvegarde en cours",
-                    message: "Le fichier est écrit, puis relu en entier avant d'être rendu."
+                    note: "Le fichier est écrit, puis relu en entier avant d'être rendu. Quitter KeyForge arrête la sauvegarde.",
+                    operation: operation
                 )
                 .forgeCard()
                 .transition(.opacity)
@@ -56,6 +72,7 @@ struct CreateBackupPane: View {
         }
         .animation(.spring(response: 0.5, dampingFraction: 0.82), value: phase)
         .interactiveDismissDisabled(phase == .working)
+        .onDisappear(perform: operation.stop)
         .sheet(isPresented: $isChoosing) { BackupSelectionView(selection: $plan.selection) }
     }
 
@@ -139,6 +156,7 @@ struct CreateBackupPane: View {
                 isOn: $plan.isReinforced
             )
 
+            if let halt { HaltLine(halt.message("La sauvegarde", "Aucun fichier n'a été gardé.")) }
             if let problem { ErrorLine(message: problem) }
             ForEach(damaged) { DamagedCard(entry: $0) }
             if !damaged.isEmpty {
@@ -192,14 +210,22 @@ struct CreateBackupPane: View {
             if !report.recorded {
                 ErrorLine(message: "La sauvegarde est bonne, mais KeyForge n'a pas pu en garder la date\u{A0}: la place manque sur l'appareil.")
             }
+            if let waiting = report.waitingNote { RemarkLine.warning(waiting, symbol: "envelope.badge.fill") }
             if let file {
-                ShareLink(item: file, preview: SharePreview("Sauvegarde KeyForge", image: Image(systemName: "lock.doc.fill"))) {
-                    Label("Enregistrer ou partager", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(EmberButtonStyle())
+                ShareFileButton(file: file) { isKept = true }
                 Text("\(file.lastPathComponent) · \(fileSize(report.record.size))")
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
+            }
+            if let onKept {
+                Divider().overlay(Color.line)
+                if isKept {
+                    Button { onKept(report.holdsEverything && savedRevision == vault.revision) } label: { Label("Continuer", systemImage: "arrow.right").wideLabel() }
+                        .buttonStyle(.bordered)
+                        .tint(.ember)
+                } else {
+                    RemarkLine("Enregistrez d'abord ce fichier hors de KeyForge\u{A0}: la copie d'ici s'efface au prochain lancement.")
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -207,7 +233,7 @@ struct CreateBackupPane: View {
     }
 
     private func backUp(withoutDamagedFiles: Bool) {
-        problem = nil
+        (problem, halt) = (nil, nil)
         Task {
             // Deux appuis de suite ne font qu'une sauvegarde.
             guard await vault.authorize(.export, reason: "Sauvegardez votre coffre"), phase == .form else { return }
@@ -217,24 +243,35 @@ struct CreateBackupPane: View {
                 let name = "KeyForge \(Date().formatted(.iso8601.year().month().day())).keyforge"
                 let target = try WorkFolder.make().appendingPathComponent(name)
                 file = target
-                let report = try await vault.keepingOpen {
-                    try await vault.change(.none) { try $0.createBackup(file: target, phrase: phrase, request: request) }
+                let report = try await operation.run { trackers in
+                    try await vault.keepingOpen {
+                        try await vault.change(.none) {
+                            try $0.createBackup(file: target, phrase: phrase, request: request, tracker: trackers[0])
+                        }
+                    }
                 }
-                (self.phrase, forged, damaged) = ("", nil, [])
+                (self.phrase, forged, damaged, savedRevision) = ("", nil, [], vault.revision)
                 phase = .done(report)
                 Haptics.success()
             } catch {
                 WorkFolder.remove(file)
                 file = nil
                 // Dire lesquels, plutôt que « un document est endommagé ».
-                damaged = (error as? KeyForgeError)?.code == .damaged
-                    ? (try? await vault.keepingOpen { try await vault.read { try $0.damagedEntries() } }) ?? []
-                    : []
-                problem = error.localizedDescription
+                damaged = (error as? KeyForgeError)?.code == .damaged ? await findDamaged() : []
+                halt = OperationHalt(error)
+                problem = halt == nil ? error.localizedDescription : nil
                 phase = .form
                 Haptics.warning()
             }
         }
+    }
+
+    /// Arrêtée, cette recherche ne trouve rien : l'échec de la sauvegarde se dit quand même.
+    private func findDamaged() async -> [DamagedEntry] {
+        let found = try? await operation.run { trackers in
+            try await vault.keepingOpen { try await vault.read { try $0.damagedEntries(tracker: trackers[0]) } }
+        }
+        return found ?? []
     }
 }
 

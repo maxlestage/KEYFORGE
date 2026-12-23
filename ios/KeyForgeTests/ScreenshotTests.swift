@@ -176,6 +176,61 @@ final class ScreenshotTests: XCTestCase {
         ])
     }
 
+    /// Une opération longue, la question avant de remplacer un coffre, et les coffres mis de côté.
+    func testLongWorkAndAsideVaults() async throws {
+        let device = try FakeDevice(self), stage = Stage(device)
+        try await stage.vault.startNew()
+        _ = try await SampleVault.fill(stage.vault, for: self)
+        // Ce coffre tombe en panne, un autre le remplace, puis son fichier se lit de nouveau.
+        stage.vault.lock()
+        await stage.vault.refresh()
+        let healthy = try Data(contentsOf: device.folder.database)
+        try Data(repeating: 7, count: 9_000).write(to: device.folder.database)
+        _ = await stage.vault.unlock()
+        let isOpen = await stage.vault.proceed(with: .startOver)
+        XCTAssertTrue(isOpen)
+        let id = try XCTUnwrap(device.folder.asideIDs().first)
+        try healthy.write(to: device.folder.aside(id).appendingPathComponent(VaultFolder.databaseName))
+        let contents = try await stage.vault.asideContents(id)
+        XCTAssertFalse(contents.items.isEmpty)
+
+        let progress = ToolScroll {
+            ProgressBlock(
+                title: "Sauvegarde en cours", step: OperationStep.writing.label, percent: 42,
+                note: "Le fichier est écrit, puis relu en entier avant d'être rendu."
+            ) {}
+            .forgeCard()
+            ProgressBlock(
+                title: "Restauration en cours", step: OperationStep.verifying.label, percent: 80,
+                note: "Tout est déjà restauré\u{A0}: arrêter la relecture ne défait rien.", stopTitle: "Arrêter la relecture"
+            ) {}
+            .forgeCard()
+            ProgressBlock(
+                title: "Ouverture de la sauvegarde", step: OperationStep.waiting.label, percent: nil,
+                note: "Elle est lue et vérifiée en entier.", isStopping: true
+            ) {}
+            .forgeCard()
+        }
+        .background(ForgeBackground(intensity: 0.5))
+        let offer = ToolScroll {
+            SafeguardOffer(
+                consequence: "Ce coffre revient à l'état de la sauvegarde. Ce qu'elle ne contient pas est effacé.", backUp: {}, skip: {}
+            )
+        }
+        .background(ForgeBackground(intensity: 0.5))
+        let aside = NavigationStack { AsideVaultsView() }
+        try await shoot(stage, [
+            shot("avancement", progress), shot("garder-avant-de-remplacer", offer),
+            shot("mis-de-cote", aside), shot("mis-de-cote-contenu", AsideContentsView(contents: contents)),
+            shot("recuperation-mis-de-cote", NavigationStack { RecoveryView() }, size: Self.tall),
+            shot("avancement", progress, size: Self.tall, isLarge: true),
+            shot("garder-avant-de-remplacer", offer, isLarge: true),
+            shot("mis-de-cote", aside, size: Self.tall, isLarge: true),
+            shot("mis-de-cote-contenu", AsideContentsView(contents: contents), isLarge: true),
+            shot("ipad-mis-de-cote", aside, size: Self.pad, styles: [.light]),
+        ])
+    }
+
     func testIdentitiesAndSharing() async throws {
         let (stage, sample) = try await filledStage()
         let id = sample.contact
@@ -234,7 +289,9 @@ final class ScreenshotTests: XCTestCase {
             ("mise-a-jour", .upgrade(old), facts(.new, old: old)),
             ("verrouille", .closed(nil), facts(.present)),
             ("verrouille-renouvellement", .closed(.renewal), facts(.present)),
+            ("retour-interrompu", .closed(.returning), facts(.present)),
             ("panne-disparu", .blocked(.databaseMissing), facts(.missing, old: .vault, cloud: .ready)),
+            ("panne-coffre-de-cote", .blocked(.databaseDamaged), facts(.present, hasAside: true)),
             ("panne-abime", .blocked(.databaseDamaged), facts(.present)),
             ("panne-ancien", .blocked(.databaseOlder), facts(.present, cloud: .ready)),
             ("panne-version", .blocked(.databaseNewer), facts(.present)),
@@ -282,9 +339,9 @@ final class ScreenshotTests: XCTestCase {
     // MARK: Dessin
 
     private func facts(
-        _ folder: VaultFolder.Status, old: OldParts = [], cloud: CloudCopy = .none
+        _ folder: VaultFolder.Status, old: OldParts = [], cloud: CloudCopy = .none, hasAside: Bool = false
     ) -> StartupFacts {
-        StartupFacts(folder: folder, keys: .ready, old: old, cloud: cloud)
+        StartupFacts(folder: folder, keys: .ready, old: old, cloud: cloud, hasAside: hasAside)
     }
 
     /// Dessine les écrans dans chaque apparence et les joint aux résultats. Par lots, pour ne pas attendre
@@ -297,7 +354,13 @@ final class ScreenshotTests: XCTestCase {
             defer { windows.forEach { $0.isHidden = true } }
             // Le temps de lire le coffre, et que les apparitions en cascade se terminent. Attendre ainsi, et
             // non en faisant tourner la boucle, laisse le fil principal aux tâches des vues.
-            try await Task.sleep(for: .seconds(5))
+            try await Task.sleep(for: .seconds(4))
+            // Le cœur répond dans l'ordre : ces lectures finies, celles des écrans le sont aussi. Deux fois,
+            // pour celles qui en appellent une autre.
+            for _ in 0..<2 {
+                if stage.vault.isOpen { _ = try? await stage.vault.read { try $0.vaults() } }
+                try await Task.sleep(for: .seconds(1))
+            }
             // Personne ne touche l'écran : sur un banc d'essai lent, le coffre se verrouillerait en route.
             stage.vault.noteActivity()
             let format = UIGraphicsImageRendererFormat()

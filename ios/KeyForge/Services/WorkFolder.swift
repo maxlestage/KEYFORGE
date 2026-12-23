@@ -32,8 +32,17 @@ enum WorkFolder {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     }
 
-    /// Efface tout : au lancement, rien de ce qui reste ne sert plus.
-    static func clean() {
+    /// Efface tout : au lancement, rien de ce qui reste ne sert plus. Le cœur retire d'abord ce qu'une
+    /// sauvegarde interrompue par la mort de l'app a laissé (`.<uuid>.tmp`) ; le reste part ensuite, un
+    /// dossier à la fois : celui qui résiste ne garde pas les autres.
+    static func clean() { clean(root) }
+
+    static func clean(_ root: URL) {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders {
+            _ = try? sweepUnfinishedBackups(directory: folder)
+            try? FileManager.default.removeItem(at: folder)
+        }
         try? FileManager.default.removeItem(at: root)
     }
 }

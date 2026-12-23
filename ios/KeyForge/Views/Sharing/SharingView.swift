@@ -89,7 +89,13 @@ private struct SharingList: View {
                 Button {
                     sheet = .send
                 } label: {
-                    Label("Envoyer un secret", systemImage: "paperplane.fill").frame(maxWidth: .infinity)
+                    // Pas un `Label` : dans une liste, l'icône y réserve une colonne qui, en très grand
+                    // texte, ne laisse plus la place des mots.
+                    HStack(spacing: 10) {
+                        Image(systemName: "paperplane.fill").accessibilityHidden(true)
+                        Text("Envoyer un secret").fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(EmberButtonStyle())
                 .listRowBackground(Color.clear)

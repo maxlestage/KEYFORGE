@@ -31,11 +31,13 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 
 ## À faire
 - [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite,
-      relue deux fois, compilée par Xcode ; 221 tests lancés sur simulateur, un seul en échec (il lisait un état
-      trop tôt), corrigé. Reste une CI iOS entièrement verte.
-- [ ] 7 bis. Filets : reprendre les identifiants depuis l'instantané resté dans le trousseau (app
-      réinstallée, coffre abîmé), rouvrir un coffre mis de côté, sauvegarde proposée avant « Remplacer »,
-      favoris en tête dans l'extension.
+      relue, compilée par Xcode ; tous les tests passent sur simulateur (iOS 26.5, commit 07aee4a). Reste la CI
+      sur Xcode 27 et le simulateur d'iPad.
+- [ ] 7 bis. Filets. Faits et relus : coffres mis de côté (les voir, y revenir, les effacer), sauvegarde proposée
+      avant « Remplacer », avancement et arrêt des opérations longues, fermeture du coffre toujours après son
+      ouverture. 229 tests de l'app sous Linux, app tuée à chaque geste. Restent, dans le cœur puis dans
+      l'app : reprendre les identifiants depuis l'instantané resté dans le trousseau (app réinstallée, coffre
+      abîmé), favoris en tête dans l'extension.
 - [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Écrits, relus, et regardés une première fois en captures (défauts corrigés). Reste à revoir les captures
       suivantes, dont celles d'un vrai simulateur d'iPad.
@@ -52,7 +54,5 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - Une archive ne peut pas dépasser 512 Mio d'enregistrements en mémoire : 50 000 entrées et six versions
   passées de chacune environ. Au-delà, elle est refusée à l'écriture, et le message propose la
   sauvegarde complète, sans l'historique, qui passe.
-- L'app ne se sert pas encore du suivi des opérations longues (`OperationTracker`) ni de
-  `unreadableKeyforge1Sources` : en cours de branchement.
 - Un message en attente n'entre pas dans une sauvegarde ; le rapport en donne le nombre.
 - Une version passée d'une entrée peut renvoyer à une identité effacée depuis.

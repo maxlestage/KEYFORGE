@@ -9,7 +9,9 @@ struct VaultView: View {
     var body: some View {
         @Bindable var navigation = navigation
         NavigationStack(path: $navigation.vaultPath) {
-            VaultGate(opensAtOnce: true) { VaultHome { navigation.vaultPath.append($0) } }
+            VaultGate(opensAtOnce: true) {
+                VaultHome(arriving: $navigation.arriving) { navigation.vaultPath.append($0) }
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(ForgeBackground(intensity: 0.6))
                 .navigationTitle("Coffre")
@@ -17,7 +19,7 @@ struct VaultView: View {
                 .vaultDestinations()
         }
         .onChange(of: vault.showsContent) { _, isShown in
-            if !isShown { navigation.vaultPath = [] }
+            if !isShown { (navigation.vaultPath, navigation.arriving) = ([], nil) }
         }
     }
 }
@@ -46,6 +48,8 @@ struct NewItemView: View {
     /// Le coffre d'arrivée. `nil` : le premier.
     var home: UUID?
     @Environment(ToastCenter.self) private var toasts
+    @Environment(VaultStore.self) private var vault
+    @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
         if let draft = ItemDraft(new: kind) {
@@ -53,10 +57,15 @@ struct NewItemView: View {
                 toasts.show(
                     ids.count > 1 ? "\(ids.count) entrées enregistrées" : "Entrée enregistrée", symbol: "lock.shield.fill"
                 )
+                show(ids)
             }
         } else {
-            AddDocumentsView(home: home)
+            AddDocumentsView(home: home, onDone: show)
         }
+    }
+
+    private func show(_ ids: [UUID]) {
+        if vault.isOpen { navigation.showAdded(ids) }
     }
 }
 
@@ -82,13 +91,14 @@ private struct VaultHome: View {
         var id: ItemKind { kind }
     }
 
+    @Binding var arriving: UUID?
     let open: (VaultRoute) -> Void
     @Environment(VaultStore.self) private var vault
     @State private var new: NewItem?
     @State private var home: UUID?
 
     var body: some View {
-        ItemBrowser(state: .active, home: $home) {
+        ItemBrowser(state: .active, home: $home, arriving: $arriving, open: { open(.item($0)) }) {
             Button { open(.codes) } label: { Label("Codes", systemImage: "clock.badge.checkmark") }
             Button { open(.list(.archived)) } label: { Label("Archives", systemImage: "archivebox") }
             Button { open(.list(.trashed)) } label: { Label("Corbeille", systemImage: "trash") }

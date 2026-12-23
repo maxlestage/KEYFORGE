@@ -245,8 +245,8 @@ struct NewLogin: Identifiable {
 struct LoginEditView: View {
     private let editor: ItemEditorView
 
-    init(new draft: LoginDraft, onSaved: @escaping () -> Void) {
-        editor = ItemEditorView(new: ItemDraft(draft)) { _ in onSaved() }
+    init(new draft: LoginDraft, onSaved: @escaping ([UUID]) -> Void) {
+        editor = ItemEditorView(new: ItemDraft(draft), onSaved: onSaved)
     }
 
     init(item: Item, onSaved: @escaping () -> Void) {

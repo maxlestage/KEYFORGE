@@ -51,6 +51,10 @@ final class VaultStore {
     /// Les enregistrements de l'extension que le coffre n'a pas su lire. Ils sont gardés.
     private(set) var unreadableDeposits = 0
 
+    /// Comment a fini une restauration que la fermeture du coffre a cachée : son écran n'était plus là pour
+    /// le dire.
+    private(set) var unseenRestore: String?
+
     var isOpen: Bool { phase == .open }
     /// Vrai tant que ce qui vient du coffre reste à l'écran : ouvert, ou un instant en arrière-plan.
     var showsContent: Bool { phase == .open || phase == .suspended }
@@ -66,7 +70,7 @@ final class VaultStore {
     @ObservationIgnored private var times: SessionTimes?
     @ObservationIgnored private var lastAuthenticatedAt: Date?
     @ObservationIgnored private var refusals: UInt64 = 0
-    /// Change à chaque fermeture : ce qui a été lu avant n'est plus rendu.
+    /// Change à chaque fermeture, et chaque fois que l'app est quittée : ce qui a été lu avant n'est plus rendu.
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var isInBackground = false
     @ObservationIgnored private var catchUpTask: Task<Void, Never>?
@@ -141,7 +145,7 @@ final class VaultStore {
             return await open(.acceptOlder)
         case .continueWithout(let parts):
             return await open(.skipping(parts))
-        case .updateApp, .exportReport:
+        case .showAside, .updateApp, .exportReport:
             return false
         }
     }
@@ -255,6 +259,8 @@ final class VaultStore {
     /// accorde un délai, revenir à temps rouvre le coffre sans rien redemander.
     func enterBackground() {
         isInBackground = true
+        // Coffre fermé aussi : on regardait peut-être dans un coffre mis de côté.
+        epoch += 1
         // Repartie avant la fin de la réouverture : le délai court depuis ce départ-ci.
         if phase == .suspended, times?.backgroundSince == nil { times?.backgroundSince = Date() }
         guard phase == .open else { return }
@@ -590,15 +596,35 @@ final class VaultStore {
     /// Restaure une sauvegarde ouverte et montrée (`previewRestore`). Elle peut apporter une politique de
     /// confidentialité plus faible : si `changesSettings`, il faut toujours s'authentifier avant.
     func restore(
-        _ backup: OpenedBackup, _ strategy: RestoreStrategy, changesSettings: Bool
+        _ backup: OpenedBackup, _ strategy: RestoreStrategy, changesSettings: Bool, tracker: OperationTracker? = nil
     ) async throws -> RestoreReport {
         if changesSettings {
             try await authenticate(reason: "Restaurez votre sauvegarde et ses réglages")
         }
-        let report = try await change { try $0.restoreBackup(backup: backup, strategy: strategy) }
-        await adoptSettings()
-        return report
+        let epoch = epoch
+        unseenRestore = nil
+        do {
+            let report = try await change {
+                try $0.restoreBackup(backup: backup, strategy: strategy, tracker: tracker)
+            }
+            if epoch != self.epoch {
+                unseenRestore = "Le coffre s'est fermé pendant la dernière restauration. "
+                    + report.conclusion(isInterrupted: true).text
+            }
+            await adoptSettings()
+            return report
+        } catch {
+            if epoch != self.epoch {
+                // Une panne, elle, ne dit pas si l'écriture avait eu lieu.
+                unseenRestore = OperationHalt(error) != nil
+                    ? "La dernière restauration s'est arrêtée quand le coffre s'est fermé. Rien n'a changé."
+                    : "La dernière restauration a échoué, et le coffre s'est fermé. \(error.localizedDescription) Regardez ce qu'il contient avant de recommencer."
+            }
+            throw error
+        }
     }
+
+    func forgetUnseenRestore() { unseenRestore = nil }
 
     /// Un geste authentifié, coffre ouvert ou fermé.
     private func operate(reason: String, _ body: @escaping @Sendable (VaultKeeper) throws -> Void) async throws {
@@ -817,13 +843,60 @@ final class VaultStore {
         await catchUp()
     }
 
+    // MARK: Coffres mis de côté
+
+    /// Les coffres gardés quand l'utilisateur est reparti d'un autre, coffre ouvert ou fermé.
+    func asideVaults() async throws -> [AsideVault] {
+        let keeper = keeper
+        return try await queue.run { try keeper.asideVaults() }
+    }
+
+    /// Ce que contient un coffre mis de côté, sans secret, toujours après authentification. Il se referme
+    /// aussitôt, inchangé, et le coffre en place ne bouge pas. Verrouillé ou quitté entre-temps, le résultat
+    /// n'est pas rendu.
+    func asideContents(_ id: UUID) async throws -> AsideContents {
+        let epoch = epoch
+        let grant = try await asideGrant(reason: "Ouvrez ce coffre mis de côté")
+        let keeper = keeper
+        let contents = try await queue.run { try keeper.asideContents(id, with: grant) }
+        guard epoch == self.epoch else { throw KeyForgeError.locked }
+        return contents
+    }
+
+    /// Revient à un coffre mis de côté, toujours après authentification. Celui qui est en place est mis de
+    /// côté à son tour, avec ses clés. Si l'autre ne s'ouvre pas, une erreur le dit, et rien n'a bougé.
+    /// Verrouillé ou quitté avant de commencer : rien n'a bougé non plus.
+    /// Faux : le retour a commencé et s'est arrêté ; `status` le dit, et l'ouverture suivante le termine.
+    /// Vrai : il est fait, et le coffre ouvert, sauf si l'app a été quittée depuis.
+    @discardableResult
+    func returnTo(_ id: UUID) async throws -> Bool {
+        let epoch = epoch
+        let grant = try await asideGrant(reason: "Revenez à ce coffre")
+        let keeper = keeper
+        try await queue.runToTheEnd { try keeper.checkAside(id, with: grant) }
+        guard epoch == self.epoch else { throw KeyForgeError.locked }
+        lock()
+        guard phase == .closed, let status else { throw VaultStoreError.busy }
+        lastAuthenticatedAt = Date()
+        if await open(.returnTo(id), with: grant, status) { return true }
+        await refresh()
+        guard case .closed(let left) = self.status?.state else { return false }
+        return left != .returning
+    }
+
+    private func asideGrant(reason: String) async throws -> OwnerGrant {
+        guard phase == .open || phase == .closed else { throw VaultStoreError.busy }
+        let protector = try await authenticate(reason: reason)
+        return OwnerGrant(protector: protector, wrapsKeys: settings.biometricLock && owner.canProtectKeys)
+    }
+
     // MARK: Effacer
 
-    /// Efface les coffres illisibles mis de côté, après confirmation.
-    func eraseAside() async throws {
+    /// Efface ce coffre mis de côté, dossier et clés, après confirmation et `authorize(.delete)`.
+    func eraseAside(_ id: UUID) async throws {
         let keeper = keeper
-        try await queue.run { try keeper.eraseAside() }
-        await refresh()
+        defer { Task { await refresh() } }
+        try await queue.run { try keeper.eraseAside(id) }
     }
 
     /// Efface le coffre, ses clés et les restes de KeyForge 1 de cet appareil, après confirmation et

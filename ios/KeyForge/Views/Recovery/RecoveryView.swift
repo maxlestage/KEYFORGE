@@ -48,6 +48,17 @@ private struct RecoveryHome: View {
                     )
                 }
                 .buttonStyle(PressableStyle())
+                if vault.status?.hasAside == true {
+                    NavigationLink {
+                        AsideVaultsView()
+                    } label: {
+                        ToolCard(
+                            title: "Coffres mis de côté", detail: "Regarder dans un coffre que vous aviez remplacé, y revenir, ou l'effacer.",
+                            symbol: "archivebox.fill", tint: .violet
+                        )
+                    }
+                    .buttonStyle(PressableStyle())
+                }
             }
             SectionTitle(title: "Autres gestionnaires", symbol: "arrow.left.arrow.right")
             CardGrid {
@@ -169,14 +180,19 @@ private struct DamagedFiles: View {
     @Environment(VaultStore.self) private var vault
     /// `nil` : pas encore relus.
     @State private var damaged: [DamagedEntry]?
-    @State private var isWorking = false
+    @State private var operation = LongOperation()
     @State private var problem: String?
+    @State private var halt: OperationHalt?
 
     var body: some View {
         ToolScroll {
-            if isWorking {
-                WorkingView(title: "Lecture des fichiers", message: "Chaque document est déchiffré et comparé à son empreinte.")
-                    .forgeCard()
+            if operation.isRunning {
+                OperationView(
+                    title: "Vérification des fichiers joints",
+                    note: "Chaque document est déchiffré et comparé à son empreinte. Restez sur cet écran\u{A0}: le coffre est occupé.",
+                    operation: operation
+                )
+                .forgeCard()
             } else if let damaged {
                 result(damaged)
             } else {
@@ -185,6 +201,7 @@ private struct DamagedFiles: View {
                     Text("Un fichier abîmé ne se voit qu'en le lisant. La vérification ne change rien, et peut durer avec de gros fichiers.")
                         .font(.subheadline)
                         .foregroundStyle(Color.textSecondary)
+                    if let halt { HaltLine(halt.message("La vérification", "Elle ne dit rien de vos fichiers\u{A0}: recommencez.")) }
                     if let problem { ErrorLine(message: problem) }
                     Button(action: run) { Label("Vérifier", systemImage: "play.fill") }.buttonStyle(EmberButtonStyle())
                 }
@@ -192,6 +209,8 @@ private struct DamagedFiles: View {
                 .forgeCard()
             }
         }
+        // Le coffre ne ferait rien d'autre avant la fin.
+        .onDisappear(perform: operation.stop)
     }
 
     @ViewBuilder
@@ -216,13 +235,15 @@ private struct DamagedFiles: View {
     }
 
     private func run() {
-        (isWorking, problem) = (true, nil)
+        (problem, halt) = (nil, nil)
         Task {
-            defer { isWorking = false }
             do {
-                damaged = try await vault.keepingOpen { try await vault.read { try $0.damagedEntries() } }
+                damaged = try await operation.run { trackers in
+                    try await vault.keepingOpen { try await vault.read { try $0.damagedEntries(tracker: trackers[0]) } }
+                }
             } catch {
-                (damaged, problem) = (nil, error.localizedDescription)
+                (damaged, halt) = (nil, OperationHalt(error))
+                problem = halt == nil ? error.localizedDescription : nil
             }
         }
     }

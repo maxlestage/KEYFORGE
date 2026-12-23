@@ -341,15 +341,19 @@ final class VaultStoreTests: XCTestCase {
         policy.backgroundLock = 60
         try await store.setPolicy(policy)
 
-        // Verrouillé pendant qu'il se rouvre : il reste fermé, ici comme dans le cœur. L'ordre des deux
-        // dans la file n'est pas certain : plusieurs essais.
+        // Verrouillé pendant qu'il se rouvre : il reste fermé, ici comme dans le cœur. Une fois sur deux, la
+        // file est retenue : la réouverture n'a sûrement pas encore eu lieu. L'autre fois, elle en est où elle
+        // veut, finie peut-être.
         var returning = Task {}
-        for _ in 0..<10 {
+        for round in 0..<20 {
+            let isHeld = round.isMultiple(of: 2)
+            if isHeld { device.cut.hold() }
             store.enterBackground()
             returning = Task { await store.enterForeground() }
             await Task.yield()
-            XCTAssertEqual(store.phase, .suspended)
+            if isHeld { XCTAssertEqual(store.phase, .suspended) } else { XCTAssertTrue(store.showsContent) }
             store.lock()
+            if isHeld { device.cut.release() }
             await returning.value
             XCTAssertEqual(store.phase, .closed)
             XCTAssertTrue(store.vaults.isEmpty)
@@ -451,6 +455,229 @@ final class VaultStoreTests: XCTestCase {
         // Fermé pour de bon côté cœur : un autre lancement peut ouvrir la base.
         await store.refresh()
         XCTAssertNoThrow(try VaultKeeper(device.services()).open(.unlock, with: .owner))
+    }
+
+    // MARK: Verrouiller pendant une opération longue
+
+    /// Verrouillé ou quitté, le coffre n'attend pas la fin d'une sauvegarde : elle s'arrête sans rien laisser,
+    /// et le cœur est fermé.
+    @MainActor
+    func testLockingStopsALongOperation() async throws {
+        let device = try FakeDevice(self)
+        let (store, settings) = await started(device)
+        let folder = device.folder.url.deletingLastPathComponent().appendingPathComponent("travail")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let source = folder.appendingPathComponent("film.bin"), target = folder.appendingPathComponent("copie.keyforge")
+        try Data(count: 64 << 20).write(to: source)
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        try await store.change {
+            _ = try $0.addDocument(file: source, document: NewDocument(vault: home, mime: "video/mp4", title: "Film"))
+        }
+        try FileManager.default.removeItem(at: source)
+        var policy = settings.policy
+        policy.backgroundLock = 60
+        try await store.setPolicy(policy)
+
+        for leaves in [false, true] {
+            let tracker = OperationTracker()
+            let backup = Task {
+                try await store.change(.none) {
+                    try $0.createBackup(
+                        file: target, phrase: "une longue phrase", request: BackupRequest(scope: .complete, cost: .minimum),
+                        tracker: tracker
+                    )
+                }
+            }
+            await eventually("écrit") { tracker.progress().step == .writing }
+            if leaves { store.enterBackground() } else { store.lock() }
+            await assertThrows(.locked) { try await backup.value }
+            XCTAssertEqual(store.phase, leaves ? .suspended : .closed)
+            // Le cœur s'est fermé aussitôt : un autre lancement ouvre la base.
+            await store.refresh()
+            XCTAssertNoThrow(try VaultKeeper(device.services()).runOnce(with: .owner))
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [], "aucun fichier partiel")
+            if leaves { await store.enterForeground() } else { _ = await store.unlock() }
+            XCTAssertTrue(store.isOpen)
+        }
+        // La session rouverte fait de nouveau des opérations longues.
+        let damaged = try await store.read { try $0.damagedEntries() }
+        XCTAssertEqual(damaged, [])
+    }
+
+    // MARK: Coffres mis de côté
+
+    @MainActor
+    func testAsideVaults() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        var (store, _) = await started(device, owner)
+        try await store.add(title: "Banque", payload: login())
+        await locked(store)
+        let healthy = try Data(contentsOf: device.folder.database)
+        try Data(repeating: 7, count: 9_000).write(to: device.folder.database)
+        (store, _) = device.store(owner)
+        var isOpen = await store.unlock()
+        XCTAssertFalse(isOpen)
+        isOpen = await store.proceed(with: .startOver)
+        XCTAssertTrue(isOpen)
+        try await store.add(title: "Mail", payload: login())
+        await eventually("gardé") { store.status?.hasAside == true }
+        let found = try await store.asideVaults()
+        let old = try XCTUnwrap(found.first)
+        XCTAssertFalse(old.wasReadable)
+
+        // En panne encore : rien ne bouge, le coffre reste ouvert.
+        do {
+            try await store.returnTo(old.id)
+            XCTFail("revenu à un coffre illisible")
+        } catch { XCTAssertEqual((error as? StartupError)?.trouble, .databaseDamaged) }
+        XCTAssertTrue(store.isOpen)
+        try healthy.write(to: device.folder.aside(old.id).appendingPathComponent(VaultFolder.databaseName))
+
+        // Toujours une authentification, coffre ouvert compris.
+        owner.accepts = false
+        do {
+            _ = try await store.asideContents(old.id)
+            XCTFail("ouvert sans authentification")
+        } catch { XCTAssertEqual(error as? VaultStoreError, .authenticationRefused) }
+        do {
+            try await store.returnTo(old.id)
+            XCTFail("revenu sans authentification")
+        } catch { XCTAssertEqual(error as? VaultStoreError, .authenticationRefused) }
+        owner.accepts = true
+        let requests = owner.requests
+        let contents = try await store.asideContents(old.id)
+        XCTAssertEqual(contents.items.map(\.title), ["Banque"])
+        XCTAssertEqual(owner.requests, requests + 1)
+        XCTAssertTrue(store.isOpen)
+
+        // Aller et retour.
+        for expected in ["Banque", "Mail"] {
+            let other = try await store.asideVaults().first
+            isOpen = try await store.returnTo(XCTUnwrap(other?.id))
+            XCTAssertTrue(isOpen && store.isOpen)
+            let titles = try await store.items(active).map(\.title)
+            XCTAssertEqual(titles, [expected])
+            let count = try await store.asideVaults().count
+            XCTAssertEqual(count, 1)
+        }
+        let last = try await store.asideVaults().first
+        try await store.eraseAside(XCTUnwrap(last?.id))
+        await eventually("effacé") { store.status?.hasAside == false }
+        let titles = try await store.items(active).map(\.title)
+        XCTAssertEqual(titles, ["Mail"])
+    }
+
+    /// Un appareil fermé : « Banque » est de côté, « Mail » en place.
+    @MainActor
+    private func aside() async throws -> (FakeDevice, UUID) {
+        let device = try FakeDevice(self)
+        let (first, _) = await started(device)
+        try await first.add(title: "Banque", payload: login())
+        await locked(first)
+        let healthy = try Data(contentsOf: device.folder.database)
+        try Data(repeating: 7, count: 9_000).write(to: device.folder.database)
+        let (store, _) = device.store()
+        _ = await store.unlock()
+        let isOpen = await store.proceed(with: .startOver)
+        XCTAssertTrue(isOpen)
+        try await store.add(title: "Mail", payload: login())
+        await locked(store)
+        let id = try XCTUnwrap(device.folder.asideIDs().first)
+        try healthy.write(to: device.folder.aside(id).appendingPathComponent(VaultFolder.databaseName))
+        return (device, id)
+    }
+
+    /// L'app est quittée, ou le coffre verrouillé, pendant qu'on regarde dans un coffre mis de côté : ses
+    /// titres ne sont pas rendus, ils se montreraient à qui revient.
+    @MainActor
+    func testLeavingForgetsWhatWasAside() async throws {
+        let (device, id) = try await aside()
+        for isOpen in [false, true] {
+            let (store, _) = device.store()
+            if isOpen { _ = await store.unlock() } else { await store.refresh() }
+            await store.refresh()
+            device.cut.hold()
+            let reading = Task { try await store.asideContents(id) }
+            for _ in 0..<20 { await Task.yield() }
+            if isOpen { store.lock() } else { store.enterBackground() }
+            device.cut.release()
+            await store.enterForeground()
+            await assertThrows(.locked) { try await reading.value }
+            await locked(store, isOpen)
+        }
+    }
+
+    @MainActor
+    private func locked(_ store: VaultStore, _ isOpen: Bool) async {
+        if isOpen { await locked(store) } else { XCTAssertEqual(store.phase, .closed) }
+    }
+
+    /// Verrouillé pendant la vérification qui précède un retour : il reste verrouillé, et rien n'a bougé.
+    @MainActor
+    func testLockingStopsAReturn() async throws {
+        let (device, id) = try await aside()
+        let (store, _) = device.store()
+        _ = await store.unlock()
+        await store.refresh()
+        device.cut.hold()
+        let returning = Task { try await store.returnTo(id) }
+        for _ in 0..<20 { await Task.yield() }
+        store.lock()
+        device.cut.release()
+        await assertThrows(.locked) { try await returning.value }
+        XCTAssertEqual(store.phase, .closed)
+        XCTAssertEqual(try device.folder.asideIDs(), [id])
+    }
+
+    /// L'app est quittée pendant que le retour se termine : il est fait, et ne se dit pas interrompu.
+    @MainActor
+    func testLeavingWhileReturning() async throws {
+        let (device, id) = try await aside()
+        let (store, _) = device.store()
+        _ = await store.unlock()
+        let returning = Task { try await store.returnTo(id) }
+        while store.phase == .open { await Task.yield() }
+        XCTAssertEqual(store.phase, .working(.opening))
+        store.enterBackground()
+        let isDone = try await returning.value
+        XCTAssertTrue(isDone)
+        XCTAssertFalse(store.isOpen)
+        await store.enterForeground()
+        _ = await store.unlock()
+        let titles = try await store.items(active).map(\.title)
+        XCTAssertEqual(titles, ["Banque"])
+    }
+
+    /// Une restauration qui échoue autrement que par un arrêt, coffre fermé entre-temps : on ne promet pas
+    /// que rien n'a changé.
+    @MainActor
+    func testAFailedRestoreIsNotCalledHarmless() async throws {
+        let device = try FakeDevice(self)
+        let (store, _) = await started(device)
+        let file = device.folder.url.deletingLastPathComponent().appendingPathComponent("copie.keyforge")
+        let phrase: SecretString = "une longue phrase"
+        for isBroken in [true, false] {
+            if store.phase == .closed { _ = await store.unlock() }
+            try? FileManager.default.removeItem(at: file)
+            try await store.change(.none) {
+                _ = try $0.createBackup(file: file, phrase: phrase, request: BackupRequest(scope: .complete, cost: .minimum))
+            }
+            let backup = try await store.read { try $0.openBackup(file: file, phrase: phrase, limit: nil) }
+            try await Task.sleep(for: .milliseconds(200))
+            await store.refresh()
+            device.cut.hold()
+            let restoring = Task { try await store.restore(backup, .merge, changesSettings: false) }
+            for _ in 0..<20 { await Task.yield() }
+            store.lock()
+            if isBroken { device.cut.launch(failingAt: 0) }
+            device.cut.release()
+            do {
+                _ = try await restoring.value
+                XCTFail("restaurée")
+            } catch { XCTAssertEqual(OperationHalt(error), isBroken ? nil : .closed) }
+            let told = try XCTUnwrap(store.unseenRestore)
+            XCTAssertEqual(told.contains("Rien n'a changé"), !isBroken, told)
+        }
     }
 
     // MARK: Réglages

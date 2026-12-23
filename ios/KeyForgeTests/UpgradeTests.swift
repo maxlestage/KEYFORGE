@@ -148,10 +148,11 @@ final class UpgradeTests: XCTestCase {
         for _ in 0..<2 {
             let keeper = device.launch()
             XCTAssertThrowsError(try keeper.open(.unlock, with: .none)) {
-                XCTAssertEqual(($0 as? StartupError)?.trouble, .oldDataUnreadable([.vault, .identity]))
+                XCTAssertEqual(($0 as? StartupError)?.trouble, .oldDataUnreadable(.vault), "l'identité se lit : elle n'est pas en cause")
             }
             XCTAssertFalse(keeper.isOpen)
-            XCTAssertEqual(keeper.status().state, .blocked(.oldDataUnreadable([.vault, .identity])))
+            XCTAssertEqual(keeper.status().state, .blocked(.oldDataUnreadable(.vault)))
+            XCTAssertEqual(keeper.status().choices, [.retry, .continueWithout(.vault), .exportReport])
             XCTAssertThrowsError(try keeper.open(.replace, with: .none), "rien à remplacer")
         }
         // L'utilisateur accepte de continuer sans : l'ancien coffre reste, à jamais.

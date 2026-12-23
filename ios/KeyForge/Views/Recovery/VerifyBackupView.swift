@@ -20,23 +20,31 @@ private struct VerifyBackup: View {
     @State private var info: BackupInfo?
     @State private var phrase: SecretString = ""
     @State private var reveals = false
-    @State private var isWorking = false
+    @State private var operation = LongOperation()
     @State private var found: Found?
     @State private var problem: String?
+    /// La dernière vérification n'est pas allée à son terme.
+    @State private var halt: OperationHalt?
     /// Le fichier est en cause, et pas la saisie : à refaire.
     @State private var isBad = false
 
     var body: some View {
         ToolScroll {
-            if isWorking {
-                WorkingView(title: "Vérification", message: "Le fichier est déchiffré et contrôlé en entier.").forgeCard()
+            if operation.isRunning {
+                OperationView(
+                    title: "Vérification", note: "Le fichier est déchiffré et contrôlé en entier. Votre coffre ne change pas.",
+                    operation: operation
+                )
+                .forgeCard()
             } else if let found {
                 result(found)
             } else {
                 form
             }
         }
-        .interactiveDismissDisabled(isWorking)
+        .interactiveDismissDisabled(operation.isRunning)
+        // Personne n'attend plus la réponse, et le coffre est occupé.
+        .onDisappear(perform: operation.stop)
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [.data, .text]) { result in
             switch result {
             case .success(let url): take(url)
@@ -66,6 +74,7 @@ private struct VerifyBackup: View {
                     RemarkLine("La phrase de ce fichier demande un très long calcul. L'app pourrait manquer de mémoire.", symbol: "exclamationmark.triangle.fill", color: .warning)
                 }
             }
+            if let halt { HaltLine(halt.message("La vérification", "Elle ne dit rien de ce fichier\u{A0}: recommencez.")) }
             if let problem { ErrorLine(message: problem) }
             if isBad {
                 RemarkLine("Ne comptez plus sur ce fichier\u{A0}: faites une nouvelle sauvegarde.", symbol: "lifepreserver.fill")
@@ -114,7 +123,7 @@ private struct VerifyBackup: View {
 
     private func take(_ url: URL) {
         let picked = PickedFile(url: url)
-        (file, info, problem, isBad) = (picked, nil, nil, false)
+        (file, info, problem, isBad, halt) = (picked, nil, nil, false, nil)
         Task {
             do {
                 try await picked.waitForDownload()
@@ -134,14 +143,19 @@ private struct VerifyBackup: View {
         let phrase = phrase
         // Un calcul plus lourd que conseillé a été annoncé au-dessus du bouton.
         let limit = info.isCostly ? info.cost : nil
-        (problem, isBad, isWorking) = (nil, false, true)
+        (problem, isBad, halt) = (nil, false, nil)
         Task {
-            defer { isWorking = false }
             do {
-                let (preview, isKnown) = try await vault.keepingOpen {
-                    // `change` : une sauvegarde faite ici est notée comme vérifiée.
-                    try await vault.change(.none) { session in
-                        try file.access { try session.checkBackup($0, phrase: phrase, format: info.format, limit: limit) }
+                let (preview, isKnown) = try await operation.run { trackers in
+                    try await vault.keepingOpen {
+                        // `change` : une sauvegarde faite ici est notée comme vérifiée.
+                        try await vault.change(.none) { session in
+                            try file.access {
+                                try session.checkBackup(
+                                    $0, phrase: phrase, format: info.format, limit: limit, tracker: trackers[0]
+                                )
+                            }
+                        }
                     }
                 }
                 found = Found(preview: preview, isKnown: isKnown)
@@ -149,7 +163,8 @@ private struct VerifyBackup: View {
                 Haptics.success()
             } catch {
                 Haptics.warning()
-                problem = error.localizedDescription
+                halt = OperationHalt(error)
+                problem = halt == nil ? error.localizedDescription : nil
                 isBad = (error as? KeyForgeError)?.code == .damaged
             }
         }

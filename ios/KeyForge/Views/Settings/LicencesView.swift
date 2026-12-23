@@ -75,31 +75,23 @@ struct LicencesView: View {
 private struct LicenceText: View {
     let component: Licences.Component
     let text: String
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let url = URL(string: component.url) {
-                        Link(destination: url) { Label(component.url, systemImage: "safari.fill").frame(minHeight: 44) }
-                    }
-                    Text(text)
-                        .font(.system(.footnote, design: .monospaced))
-                        .foregroundStyle(Color.textPrimary)
-                        .textSelection(.enabled)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let url = URL(string: component.url) {
+                    Link(destination: url) { Label(component.url, systemImage: "safari.fill").frame(minHeight: 44) }
                 }
-                .padding(20)
-                .frame(maxWidth: Theme.columnWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                Text(text)
+                    .font(.system(.footnote, design: .monospaced))
+                    .foregroundStyle(Color.textPrimary)
+                    .textSelection(.enabled)
             }
-            .background(Color.ink)
-            .navigationTitle(component.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
-            }
+            .padding(20)
+            .frame(maxWidth: Theme.columnWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .presentationDragIndicator(.visible)
+        .background(Color.ink)
+        .inSheet(component.name)
     }
 }

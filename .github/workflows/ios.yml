@@ -47,7 +47,7 @@ jobs:
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     # Le cœur Rust, puis environ quatre-vingts captures : une demi-heure sur un Mac Intel.
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: ios
@@ -123,7 +123,7 @@ jobs:
 
       # Marges, barre latérale et colonnes ne sont justes que sur un iPad.
       - name: Draw the iPad screens on an iPad simulator
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys

@@ -12,6 +12,7 @@ enum ControlRoute: Hashable, Sendable {
     case sync
     case autofill
     case licences
+    case asideVaults
     // Un élément du coffre.
     case item(UUID)
     case identity(UUID)
@@ -31,7 +32,7 @@ enum ControlRoute: Hashable, Sendable {
     /// Vrai pour une page que `ControlStack` montre lui-même.
     var isPage: Bool {
         switch self {
-        case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .item, .identity, .contact: true
+        case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .asideVaults, .item, .identity, .contact: true
         case .vault, .trash, .codes, .generator, .newItem, .share, .backUp, .verifyBackup, .restore: false
         }
     }

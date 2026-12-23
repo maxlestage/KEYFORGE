@@ -131,6 +131,7 @@ struct VaultStatusView: View {
 
     private static func note(_ interruption: StartupState.Interruption?) -> String? {
         switch interruption {
+        case .returning: "Le retour à un coffre mis de côté a été interrompu. L'ouverture le terminera."
         case .renewal: "Le renouvellement des clés a été interrompu. L'ouverture le terminera."
         case .autofillKey: "La clé du remplissage automatique manque. L'ouverture en créera une autre."
         case .upgrade, nil: nil
@@ -188,6 +189,7 @@ struct ChoiceButtons: View {
     @Environment(VaultStore.self) private var vault
     @State private var confirming: StartupChoice?
     @State private var diagnosis: String?
+    @State private var showsAside = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -202,6 +204,7 @@ struct ChoiceButtons: View {
         .task(id: vault.status) {
             if choices.contains(.exportReport) { diagnosis = await vault.diagnosis() }
         }
+        .sheet(isPresented: $showsAside) { AsideVaultsView.sheet() }
         .confirmationDialog(
             confirming?.label ?? "",
             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
@@ -240,6 +243,7 @@ struct ChoiceButtons: View {
         // Dans une installation neuve, il n'y a rien à remplacer.
         if case .fresh = vault.status?.state { return choose(choice) }
         switch choice {
+        case .showAside: showsAside = true
         case .acceptOlder, .continueWithout: confirming = choice
         default: if choice.replacesVault { confirming = choice } else { choose(choice) }
         }

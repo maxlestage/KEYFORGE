@@ -415,6 +415,7 @@ struct QuickAccess: View {
         case .sync: ("iCloud", "icloud.fill")
         case .autofill: ("Remplissage", "rectangle.and.pencil.and.ellipsis")
         case .licences: ("Licences", "doc.text.fill")
+        case .asideVaults: ("Mis de côté", "archivebox.fill")
         }
     }
 }

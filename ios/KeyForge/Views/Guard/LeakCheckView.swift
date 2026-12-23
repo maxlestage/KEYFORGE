@@ -111,32 +111,14 @@ private struct LeakCheckPane: View {
 
     /// `nil` : la liste n'est pas encore ouverte.
     private func running(_ progress: LeakProgress?) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(progress == nil ? "Ouverture de la liste" : "Comparaison en cours")
-                .font(.headline)
-                .foregroundStyle(Color.textPrimary)
-            if let progress {
-                ProgressView(value: progress.fraction)
-                    .tint(.ember)
-                    .accessibilityLabel("Avancement")
-                    .accessibilityValue(progress.fraction.formatted(.percent.precision(.fractionLength(0))))
-                Text("\(size(progress.read)) lus sur \(size(progress.total))")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(Color.textSecondary)
-            } else {
-                ProgressView().frame(maxWidth: .infinity)
-            }
-            note("Restez sur cet écran\u{A0}: le coffre est occupé, et quitter KeyForge arrête la comparaison.")
-            Button {
-                Haptics.warning()
-                check.cancel()
-            } label: {
-                Text("Arrêter").wideLabel()
-            }
-            .buttonStyle(.bordered)
-            .tint(.ember)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        ProgressBlock(
+            title: "Comparaison à la liste",
+            step: progress == nil ? "Ouverture de la liste" : "Lecture de la liste",
+            detail: progress.map { "\(size($0.read)) sur \(size($0.total))" },
+            percent: progress.map { Int($0.fraction * 100) },
+            note: "Restez sur cet écran\u{A0}: le coffre est occupé, et quitter KeyForge arrête la comparaison.",
+            stopTitle: "Arrêter", stop: check.cancel
+        )
         .forgeCard()
     }
 

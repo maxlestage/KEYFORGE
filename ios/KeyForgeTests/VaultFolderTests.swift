@@ -114,4 +114,64 @@ final class VaultFolderTests: XCTestCase {
         XCTAssertEqual(Array(folder.url.pathComponents.suffix(2)), ["Application Support", "KeyForge"])
         XCTAssertFalse(folder.marker.path.hasPrefix(folder.url.path + "/"))
     }
+
+    // MARK: Mettre de côté
+
+    func testAsideAndBack() throws {
+        try folder.prepare()
+        try createBase()
+        let id = UUID(), note = VaultFolder.AsideNote(date: Date(timeIntervalSince1970: 1_800_000_000), wasReadable: true)
+        XCTAssertTrue(try folder.setAside(as: id, note))
+        XCTAssertFalse(try folder.setAside(as: id, note), "il n'y a plus rien en place")
+        XCTAssertEqual(try folder.status(), .missing)
+        XCTAssertEqual(try folder.asideIDs(), [id])
+        XCTAssertEqual(folder.asideNote(id), note)
+
+        // Un coffre en place n'est jamais écrasé.
+        try folder.prepare()
+        try createBase()
+        XCTAssertThrowsError(try folder.bringBack(id))
+        XCTAssertEqual(try folder.asideIDs(), [id])
+        try files.removeItem(at: folder.url)
+        try folder.bringBack(id)
+        XCTAssertEqual(try folder.status(), .present)
+        XCTAssertEqual(try folder.asideIDs(), [])
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.url.path), [VaultFolder.databaseName])
+    }
+
+    /// Une copie de travail ne reste pas, même après une app tuée, et n'est pas prise pour un coffre.
+    func testCopiesGoAway() throws {
+        try folder.prepare()
+        try createBase()
+        let id = UUID()
+        try folder.setAside(as: id)
+        var seen: URL?
+        try folder.withCopy(of: id) { copy in
+            seen = copy
+            XCTAssertTrue(files.fileExists(atPath: copy.appendingPathComponent(VaultFolder.databaseName).path))
+            XCTAssertEqual(try folder.asideIDs(), [id])
+        }
+        let copy = try XCTUnwrap(seen)
+        XCTAssertFalse(files.fileExists(atPath: copy.path))
+        try files.createDirectory(at: copy, withIntermediateDirectories: true)
+        try folder.sweepCopies()
+        XCTAssertFalse(files.fileExists(atPath: copy.path))
+        XCTAssertEqual(try folder.asideIDs(), [id])
+    }
+
+    // MARK: Dossier de travail
+
+    /// Au lancement, plus rien ne reste de ce qu'une app tuée a laissé, sauvegarde inachevée comprise.
+    func testWorkFolderIsEmptiedAtLaunch() throws {
+        let root = parent.appendingPathComponent("Travail", isDirectory: true)
+        for name in ["un", "deux"] {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data([1]).write(to: folder.appendingPathComponent("KeyForge.keyforge"))
+            try Data("KEYFORGE-BACKUP\n".utf8).write(to: folder.appendingPathComponent(".\(UUID().uuidString.lowercased()).tmp"))
+        }
+        WorkFolder.clean(root)
+        XCTAssertFalse(files.fileExists(atPath: root.path))
+        WorkFolder.clean(root)
+    }
 }

@@ -43,23 +43,33 @@ struct AutoFillExchange: Sendable {
 
     // MARK: Mettre de côté
 
-    /// Garde l'instantané d'un coffre qui ne s'ouvre pas, avant que celui du coffre neuf ne l'écrase :
-    /// c'est peut-être la dernière copie lisible de ses mots de passe.
-    func keepAside() throws {
-        guard let snapshot = try snapshot() else { return }
-        for account in try aside() where try items.read(account) == snapshot { return }
-        try items.store(snapshot, in: Self.snapshotAccount + Self.asideMark + UUID().uuidString)
+    /// Garde l'instantané d'un coffre mis de côté, sous le nom de ce coffre, avant que celui du coffre qui
+    /// le remplace ne l'écrase : c'est peut-être la dernière copie lisible de ses mots de passe.
+    func keepAside(as id: UUID = UUID()) throws {
+        let account = Self.snapshotAccount + Self.asideMark + id.uuidString
+        guard let snapshot = try snapshot(), try items.read(account) == nil else { return }
+        try items.store(snapshot, in: account)
     }
 
-    func hasAside() throws -> Bool { try !aside().isEmpty }
+    func hasAside() throws -> Bool { try !asideIDs().isEmpty }
+
+    /// Les coffres mis de côté dont l'instantané est gardé.
+    func asideIDs() throws -> Set<UUID> { Set(try aside().compactMap(\.id)) }
 
     /// Efface les instantanés mis de côté, avec leur coffre, à la demande de l'utilisateur.
     func eraseAside() throws {
-        for account in try aside() { try items.delete(account) }
+        for (account, _) in try aside() { try items.delete(account) }
     }
 
-    private func aside() throws -> [String] {
-        try items.accounts().filter { $0.hasPrefix(Self.snapshotAccount + Self.asideMark) }
+    /// Efface celui de ce coffre.
+    func eraseAside(_ id: UUID) throws {
+        for (account, found) in try aside() where found == id { try items.delete(account) }
+    }
+
+    private func aside() throws -> [(account: String, id: UUID?)] {
+        let mark = Self.snapshotAccount + Self.asideMark
+        return try items.accounts().filter { $0.hasPrefix(mark) }
+            .map { ($0, UUID(uuidString: String($0.dropFirst(mark.count)))) }
     }
 
     private static let asideMark = ".aside-"

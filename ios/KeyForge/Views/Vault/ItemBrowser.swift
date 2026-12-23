@@ -6,6 +6,9 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     let state: ItemState
     /// Le coffre montré, pour l'écran qui l'entoure. `nil` : tous.
     @Binding var home: UUID?
+    /// Une entrée à montrer dès que la largeur est connue : à côté de la liste, ou par-dessus (`open`).
+    @Binding var arriving: UUID?
+    let open: (UUID) -> Void
     /// Les lignes du menu propres à l'écran.
     @ViewBuilder let extras: Extras
     /// Son bouton principal.
@@ -34,11 +37,14 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     @State private var isCheckingFiles = false
 
     init(
-        state: ItemState, home: Binding<UUID?>, @ViewBuilder extras: () -> Extras,
+        state: ItemState, home: Binding<UUID?>, arriving: Binding<UUID?> = .constant(nil),
+        open: @escaping (UUID) -> Void = { _ in }, @ViewBuilder extras: () -> Extras,
         @ViewBuilder trailing: () -> Trailing, @ViewBuilder empty: () -> Empty
     ) {
         self.state = state
         _home = home
+        _arriving = arriving
+        self.open = open
         self.extras = extras()
         self.trailing = trailing()
         self.empty = empty()
@@ -51,6 +57,11 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
         var text: String
         var revision: Int
         var isOpen: Bool
+    }
+
+    private struct Arrival: Equatable {
+        var id: UUID?
+        var isMeasured: Bool
     }
 
     /// Deux colonnes, à partir d'une largeur où chacune reste lisible.
@@ -74,6 +85,11 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
         .task(id: Request(listing: listing, text: search, revision: vault.revision, isOpen: vault.isOpen)) { await load() }
         .task(id: Request(listing: ItemListing(vault: listing.vault), text: "", revision: vault.revision, isOpen: vault.isOpen)) {
             await loadFacets()
+        }
+        .onChange(of: Arrival(id: arriving, isMeasured: width > 0), initial: true) { _, arrival in
+            guard arrival.isMeasured, let id = arrival.id else { return }
+            arriving = nil
+            if isWide { shown = id } else { open(id) }
         }
         .onChange(of: listing.vault) { _, new in home = new }
         .confirmsPurge(of: $purging) { ids in

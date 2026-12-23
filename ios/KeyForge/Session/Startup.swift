@@ -81,6 +81,10 @@ struct StartupFacts: Equatable, Sendable {
     var old: OldParts = []
     var progress: UpgradeProgress?
     var cloud = CloudCopy.none
+    /// Des coffres sont mis de côté.
+    var hasAside = false
+    /// Le retour à l'un d'eux a commencé.
+    var isReturning = false
 
     /// Vrai si KeyForge 1 est à reprendre : jamais fait, ou son coffre est revenu après avoir été
     /// effacé (l'ancienne version a été réinstallée un moment).
@@ -106,6 +110,8 @@ enum StartupState: Equatable, Sendable {
         case renewal
         /// La clé de remplissage a disparu ; elle n'ouvre pas le coffre, et se remplace.
         case autofillKey
+        /// Le retour à un coffre mis de côté.
+        case returning
     }
 }
 
@@ -146,6 +152,8 @@ enum StartupChoice: Hashable, Sendable {
     case acceptOlder
     /// Faire la reprise sans cette partie de KeyForge 1, qui reste en place.
     case continueWithout(OldParts)
+    /// Voir les coffres mis de côté, pour revenir à l'un d'eux.
+    case showAside
     /// Mettre KeyForge à jour.
     case updateApp
     /// Partager un compte rendu sans secret (`VaultStore.diagnosis`).
@@ -171,6 +179,7 @@ enum StartupChoice: Hashable, Sendable {
         case .resumeFromKeyForge1: "Reprendre le coffre de KeyForge 1"
         case .acceptOlder: "Ouvrir cette version plus ancienne"
         case .continueWithout(let parts): "Continuer sans \(parts.label)"
+        case .showAside: "Voir les coffres mis de côté"
         case .updateApp: "Mettre KeyForge à jour"
         case .exportReport: "Partager un compte rendu"
         case .startOver: "Recommencer avec un coffre vide"
@@ -189,6 +198,8 @@ enum OpeningRemedy: Equatable, Sendable {
 
 enum Startup {
     static func state(_ facts: StartupFacts) -> StartupState {
+        // Entre deux coffres, ce qui manque n'est pas perdu : l'ouverture remet tout à sa place.
+        if facts.isReturning { return .closed(.returning) }
         switch facts.folder {
         case .missing:
             return .blocked(.databaseMissing)
@@ -230,6 +241,7 @@ enum Startup {
         // Un coffre neuf reprendrait aussitôt ces copies : il ne serait pas vide.
         let isAlone = others.isEmpty
         others.append(.restoreBackup)
+        if facts.hasAside { others.append(.showAside) }
         switch trouble {
         case .databaseMissing, .databaseDamaged, .keysLost, .wrongKeys, .keysRefused:
             return [.retry] + others + [.exportReport] + (isAlone ? [.startOver] : [])
@@ -238,7 +250,8 @@ enum Startup {
         case .databaseNewer:
             return [.updateApp, .retry, .exportReport]
         case .oldDataUnreadable(let parts):
-            return [.retry] + parts.each.map(StartupChoice.continueWithout) + [.exportReport]
+            // Toutes ensemble : écarter l'une sans l'autre s'arrêterait encore.
+            return [.retry, .continueWithout(parts), .exportReport]
         case .unavailable:
             return [.retry, .exportReport]
         }

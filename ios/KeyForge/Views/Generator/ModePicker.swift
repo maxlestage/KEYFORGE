@@ -88,35 +88,26 @@ struct ProfileListView: View {
     private static let profiles = secretProfiles()
 
     var body: some View {
-        NavigationStack {
-            ToolScroll {
-                CardGrid {
-                    ForEach(Self.profiles, id: \.profile) { profile in
-                        let isSelected = model.matches(profile.recipe)
-                        Button {
-                            Haptics.tap(.medium)
-                            model.apply(profile.recipe)
-                            dismiss()
-                        } label: {
-                            ToolCard(
-                                title: profile.title, detail: profile.explanation, symbol: profile.profile.symbol,
-                                note: isSelected ? "Réglage actuel" : nil
-                            )
-                        }
-                        .buttonStyle(PressableStyle())
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        ToolScroll {
+            CardGrid {
+                ForEach(Self.profiles, id: \.profile) { profile in
+                    let isSelected = model.matches(profile.recipe)
+                    Button {
+                        Haptics.tap(.medium)
+                        model.apply(profile.recipe)
+                        dismiss()
+                    } label: {
+                        ToolCard(
+                            title: profile.title, detail: profile.explanation, symbol: profile.profile.symbol,
+                            note: isSelected ? "Réglage actuel" : nil
+                        )
                     }
-                }
-            }
-            .background(ForgeBackground(intensity: 0.4))
-            .navigationTitle("Profils")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Fermer") { dismiss() }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }
-        .presentationDragIndicator(.visible)
+        .background(ForgeBackground(intensity: 0.4))
+        .inSheet("Profils")
     }
 }

@@ -14,6 +14,12 @@ final class Cut: @unchecked Sendable {
     private var limit: Int?
     private var failure: Int?
     private var isDead = false
+    private let gate = NSLock()
+
+    /// Retient l'app à son prochain geste, jusqu'à `release`, depuis le même fil : le reste s'enchaîne alors
+    /// dans un ordre connu.
+    func hold() { gate.lock() }
+    func release() { gate.unlock() }
 
     /// Un nouveau lancement, tué après `limit` gestes, ou dont un seul geste échoue.
     func launch(killedAfter limit: Int? = nil, failingAt failure: Int? = nil) {
@@ -21,6 +27,7 @@ final class Cut: @unchecked Sendable {
     }
 
     func tick() throws {
+        gate.withLock {}
         if let limit, count >= limit { isDead = true }
         if let failure, count == failure {
             self.failure = nil

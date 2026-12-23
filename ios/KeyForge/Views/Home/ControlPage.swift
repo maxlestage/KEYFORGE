@@ -46,6 +46,7 @@ struct ControlScreen: View {
         case .sync: SyncSettingsView()
         case .autofill: AutoFillSettingsView()
         case .licences: LicencesView()
+        case .asideVaults: AsideVaultsView()
         case .item(let id): VaultDetailView(id: id)
         case .identity(let id):
             IdentityDetailView(id: id, follow: { open(.identity($0)) }, close: { dismiss() }).toolScreen("Identité")
