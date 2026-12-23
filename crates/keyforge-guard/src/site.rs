@@ -8,7 +8,11 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 /// (mêmes règles que le remplissage automatique). Vide s'il n'y en a pas.
 pub(crate) fn host(url: &str) -> String {
     let text = url.trim().to_lowercase();
-    let text = text.split_once("://").map_or(text.as_str(), |(_, rest)| rest);
+    // Un schéma ne contient ni `/`, ni `?`, ni `#` : l'adresse d'un paramètre n'est pas le site.
+    let text = text
+        .split_once("://")
+        .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']))
+        .map_or(text.as_str(), |(_, rest)| rest);
     let text = text.split(['/', '?', '#']).next().unwrap_or("");
     let text = text.rsplit_once('@').map_or(text, |(_, host)| host);
     let text = match text.strip_prefix('[') {
@@ -84,6 +88,7 @@ mod tests {
             ("http://[::1]:80/", "::1"),
             ("", ""),
             ("://", ""),
+            ("banque.fr/a?vers=https://autre.fr/", "banque.fr"),
         ] {
             assert_eq!(host(url), expected, "{url}");
         }
