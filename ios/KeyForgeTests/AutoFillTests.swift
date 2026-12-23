@@ -9,6 +9,11 @@ final class AutoFillTests: XCTestCase {
         XCTAssertEqual(AutoFillMatch.host(of: "http://user@site.fr/"), "site.fr")
         XCTAssertEqual(AutoFillMatch.host(of: "example.com."), "example.com")
         XCTAssertEqual(AutoFillMatch.host(of: "  "), "")
+        // An address inside another one is not the site…
+        XCTAssertEqual(AutoFillMatch.host(of: "bank.example/login?to=https://other.example/"), "bank.example")
+        XCTAssertEqual(AutoFillMatch.host(of: "bank.example#https://other.example"), "bank.example")
+        // …and only web addresses name one.
+        XCTAssertEqual(AutoFillMatch.host(of: "android://key@com.bank.app/"), "")
     }
 
     func testScores() {

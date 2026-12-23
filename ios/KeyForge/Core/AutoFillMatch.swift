@@ -8,7 +8,10 @@ enum AutoFillMatch {
     /// `example.com`. Empty when there is none.
     static func host(of identifier: String) -> String {
         var text = identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let scheme = text.range(of: "://") {
+        // A scheme comes before any `/`, `?` or `#`: in `bank.example/login?to=https://other.example`
+        // the site is still bank.example. Only web addresses name a site.
+        if let scheme = text.range(of: "://"), !text[..<scheme.lowerBound].contains(where: { "/?#".contains($0) }) {
+            guard ["http", "https"].contains(String(text[..<scheme.lowerBound])) else { return "" }
             text = String(text[scheme.upperBound...])
         }
         if let end = text.firstIndex(where: { "/?#".contains($0) }) {
