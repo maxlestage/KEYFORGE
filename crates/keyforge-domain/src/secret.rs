@@ -138,7 +138,7 @@ impl<'de> Deserialize<'de> for SecretBytes {
             return Err(D::Error::custom("hexadécimal invalide"));
         }
         let mut out = Vec::with_capacity(text.len() / 2);
-        for pair in text.as_bytes().chunks_exact(2) {
+        for pair in text.as_bytes().as_chunks::<2>().0 {
             let mut byte = 0u8;
             for &digit in pair {
                 let value = match digit {

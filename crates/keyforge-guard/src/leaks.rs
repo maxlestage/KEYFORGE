@@ -110,7 +110,7 @@ fn merge(found: &mut Vec<(usize, u64)>) {
 fn parse_line(line: &[u8]) -> Option<([u8; 20], u64)> {
     let (digits, rest) = line.split_first_chunk::<40>()?;
     let mut hash = [0u8; 20];
-    for (byte, pair) in hash.iter_mut().zip(digits.chunks_exact(2)) {
+    for (byte, pair) in hash.iter_mut().zip(digits.as_chunks::<2>().0) {
         for &digit in pair {
             let value = char::from(digit).to_digit(16).and_then(|v| u8::try_from(v).ok())?;
             *byte = *byte << 4 | value;

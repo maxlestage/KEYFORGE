@@ -206,3 +206,66 @@ inconnu), partage d'une entrée et d'un fichier (clé de fichier dans le message
 à part), rotation. Une réception refusée ne change aucun état. L'appelant écrit la clé et la session
 rendues par `receive` dans la même transaction, **avant** d'afficher le message. La mémoire des
 messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que les clés visées.
+
+## 9. `keyforge-core` : la session ouverte
+
+`Session` est la seule porte de l'app vers les données. Elle possède le `VaultEngine` et le
+`BlobStore`, et rien d'elle ne survit au verrouillage (`close`, ou `Drop`).
+
+- **Dossier** : `keyforge.redb`, `blobs/`, `staging/` (restaurations et exports en cours, vidé à
+  l'ouverture). Le chemin vient de l'appelant.
+- **Clés** : `SessionKeys { vault, identity, autofill }`, trois clés de 256 bits distinctes, tirées
+  par `SessionKeys::generate()`. Le cœur ne les écrit nulle part : l'appelant les range (Secure
+  Enclave) **avant** `create` et avant une rotation, et garde les anciennes jusqu'au `Ok`.
+- **Ouverture** : `create` seulement si l'appelant n'a jamais eu de coffre ; `open` rend une erreur
+  distincte pour : fichier disparu, mauvaise clé, base altérée, base plus ancienne que la
+  génération connue (`Rollback`), schéma plus récent. Aucune n'efface ni ne recrée quoi que ce soit.
+  `open` balaie les blobs orphelins et purge la corbeille échue.
+- **Chaque changement** est une transaction qui contient aussi l'événement du journal. Après elle,
+  l'appelant range `generation()`.
+- **Erreurs** : `CoreError { code, message }`, `code` étant une énumération stable que l'app
+  traduit en action ; le message est en français, sans secret.
+
+### Reprise de KeyForge 1
+`migrate_v1(&V1Sources, now) -> MigrationReport`. Les sources : le coffre scellé local et sa clé, le
+coffre iCloud et la sienne, l'identité (JSON), les réglages. Règles :
+1. Local et iCloud sont fusionnés comme `VaultMerge` (la modification la plus récente l'emporte,
+   suppressions comprises).
+2. Identifiants, dates, favoris et codes de validation sont gardés. Rejouer la reprise n'ajoute rien
+   et n'écrase rien de plus récent.
+3. Une source illisible arrête la reprise **avant toute écriture** et le dit ; elle n'est jamais
+   comptée comme vide.
+4. Après l'écriture, tout est relu et comparé à la source ; le rapport le dit (`verified`).
+5. Le cœur n'efface jamais l'ancien coffre. L'app le garde tant que le nouveau n'a pas été rouvert
+   avec succès lors d'un **autre** lancement.
+
+### Remplissage automatique
+`autofill_snapshot() -> octets scellés` (§ 7), à refaire après chaque changement d'une entrée.
+`Autofill::open(clé, instantané, dépôts)`, utilisé par l'extension sans jamais voir la base :
+recherche par site, code de validation, passkeys (créer, signer), dépôts à écrire.
+**Un dépôt = un élément du trousseau**, d'identifiant propre, lié à son contexte : l'app et
+l'extension n'écrivent jamais le même élément. `ingest(dépôts, now)` les verse en une transaction et
+rend les identifiants traités, que l'app efface ensuite. Reverser un dépôt déjà versé ne change rien.
+Un mot de passe remplacé par l'extension passe par l'historique de l'entrée.
+
+### Modules
+La session expose, par module : coffres et entrées, fichiers (documents), générateur vers coffre,
+identités et passkeys, partage, projets, sauvegarde et restauration, import et export, constats de
+Guard, tableau de bord, journal, confidentialité. Les listes rendent des **résumés sans secret** ;
+un secret n'est rendu que par un appel qui le nomme.
+
+## 10. `keyforge-ffi` : le pont Swift
+
+- UniFFI, macros seulement (pas d'UDL). `crate-type = ["lib", "staticlib", "cdylib"]`, feature
+  `bindgen` et binaire `uniffi-bindgen` derrière elle. Seule crate où UniFFI apparaît ;
+  `unsafe` n'y est permis que dans le code produit par les macros.
+- Le pont ne contient **aucune règle métier** : il convertit des types et prend un verrou. Il lit
+  l'heure du système et la passe au cœur.
+- Objets : `KeyForgeSession` (`Mutex<Option<Session>>` ; après `lock()`, tout appel rend
+  `Locked`), `AutofillReader`, et des fonctions libres pour ce qui ne touche pas au coffre
+  (générateur, analyse, codes de validation, lecture d'un import, clés).
+- Aucune panique ne traverse le pont ; un verrou empoisonné rend une erreur.
+- Les identifiants sont des `String` (UUID), les heures des `u64` en millisecondes, les octets des
+  `Vec<u8>`. Les énumérations de l'app se font sans correspondance de texte.
+- Les fichiers passent par des **chemins**, jamais par des octets en mémoire.
+- Tout appel est synchrone ; l'app appelle hors du fil principal.
