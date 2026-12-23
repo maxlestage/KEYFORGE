@@ -121,7 +121,9 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
+      # Absent des commits d'avant le cœur Rust.
       - name: Build the Rust core
+        if: hashFiles('.github/actions/coeur-ios/action.yml') != ''
         uses: ./.github/actions/coeur-ios
         with:
           cible: device
