@@ -1,0 +1,195 @@
+# KeyForge 2 : contrat d'architecture
+
+Ce document fait foi pour les crates de `crates/`, le pont Swift et l'app iOS. Une
+divergence entre le code et ce contrat est un défaut de l'un ou de l'autre : corriger les deux.
+
+## 1. Principes
+
+1. **Local** : aucun réseau, aucun compte, aucune télémétrie. Aucune crate du cœur ne dépend
+   d'un client réseau (`scripts/verifier-hors-ligne.sh` le vérifie en CI).
+2. **Une seule cryptographie** : `keyforge-crypto`. Les autres crates n'appellent aucun
+   algorithme de chiffrement elles-mêmes. Exceptions nommées : HMAC des codes OTP
+   (`keyforge-auth`), clés SSH, certificats et P-256 (`keyforge-identity`), sessions Brocolis
+   (`keyforge-share`).
+3. **Brocolis garde ses formats** : `brocolis-proto` est appelée, jamais copiée ni modifiée.
+4. **Rien d'hostile ne fait paniquer** : `unwrap`, `expect`, `panic!` sont interdits hors tests ;
+   toute entrée a une taille bornée ; une version inconnue est refusée.
+5. **Aucun secret dans** : les erreurs, `Debug`, les journaux, les noms de fichiers.
+6. **Rien n'est écrasé avant d'avoir été vérifié.**
+7. L'heure (`Millis`) est un argument. Le hasard vient de `keyforge_crypto::system_random()`,
+   ou d'un argument quand un test doit le rejouer.
+8. Commentaires, documentation, messages d'erreur : en français. Identifiants : en anglais.
+
+## 2. Couches
+
+```text
+domain → crypto → storage → vault ─┐
+               ├→ generator → developer
+               ├→ auth, identity, formats, guard, files → recovery
+               └→ share                                    │
+audit, privacy (domain seulement)                          │
+                         core (session ouverte) ←──────────┘
+                           └→ ffi (UniFFI) → Swift
+```
+
+Une crate ne dépend que de celles de son `Cargo.toml`. En particulier, `recovery`, `guard`,
+`share`, `developer` et `formats` reçoivent des enregistrements de `keyforge-domain` et en
+rendent : elles ne connaissent ni la base ni le coffre. `core` assemble.
+
+## 3. Hiérarchie de clés
+
+```text
+Secure Enclave (P-256, non exportable, Face ID / Touch ID / code)
+ ├── enveloppe ─ clé maîtresse du coffre   (256 bits)  ── jamais lisible par l'extension
+ │                 ├── enveloppe ─ clé de données « system »
+ │                 └── enveloppe ─ clé de données de chaque coffre
+ ├── enveloppe ─ clé maîtresse des identités (256 bits, distincte)
+ │                 └── enveloppe ─ clé de données « identity »
+ └── enveloppe ─ clé de remplissage automatique (256 bits, groupe partagé avec l'extension)
+                   └── instantané et boîte de dépôt du remplissage automatique
+```
+
+Les clés de données sont aléatoires et rangées dans la base, enveloppées. Renouveler une clé
+maîtresse ne rescelle que les clés de données ; renouveler les clés de données rescelle tout, en
+une transaction. La Secure Enclave ne connaît que P-256 : les clés Brocolis (X25519, Ed25519,
+ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
+
+## 4. Base locale (`keyforge.redb`, dans le conteneur de l'app, exclue des sauvegardes iCloud)
+
+| Table | Clé | Valeur |
+|---|---|---|
+| `meta` | texte | `schema` (u32 BE), `database` (UUID de la base), `manifest` (scellé) |
+| `keys` | octets du compartiment | clé de données enveloppée |
+| `records` | UUID (16) | scellé d'un `Envelope` |
+
+- Compartiment en octets : `00` system, `01` identity, `02 ‖ UUID` coffre.
+- Une valeur de `records` : `octets du compartiment (1 ou 17) ‖ sceau`. Le compartiment choisit
+  la clé ; il est aussi dans le contexte du sceau, donc authentifié.
+- Clair du sceau : `type (u8, RecordKind) ‖ JSON de l'enregistrement`.
+- Contexte : `Context::new("record").with(database).with(compartiment).with(uuid)` : un
+  enregistrement déplacé, renommé ou venu d'une autre base ne s'ouvre pas.
+- **Manifeste** : `{generation: u64, count: u64, digest: SHA-256 de la suite triée des
+  (uuid ‖ SHA-256(valeur))}` scellé par la clé « system ». Écrit dans la même transaction que
+  chaque changement. À l'ouverture, un écart (enregistrement retiré, ajouté, remplacé par une
+  ancienne version) est une erreur `Integrity`. `generation` est rendue à l'appelant, qui la garde
+  dans le trousseau : une base plus ancienne remise en place se voit (`Rollback`).
+- Un enregistrement d'un type ou d'un `schema` inconnu est refusé, jamais effacé.
+- Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
+  mémoire, coffre ouvert.
+
+## 5. Fichiers confidentiels (`blobs/<uuid>.kfb`)
+
+Magie `KFB1`, puis un flux `keyforge_crypto::stream` de contexte
+`Context::new("file").with(uuid du fichier)`, sous une clé propre au fichier (dans son
+`FileRecord`). Écriture dans un fichier temporaire du même dossier, `fsync`, renommage, `fsync` du
+dossier. Les blobs orphelins sont effacés à l'ouverture.
+
+## 6. Sauvegarde (`.keyforge`)
+
+Un fichier unique, binaire :
+
+```text
+"KEYFORGE-BACKUP\n"  (16)
+version              u16 BE = 1
+longueur de l'en-tête u32 BE (≤ 64 Kio)
+en-tête              JSON : {"key": "[[BROCOLIS-CLE:v2:…]]"}
+flux                 keyforge_crypto::stream, contexte Context::new("backup").with(SHA-256 de tout ce qui précède)
+```
+
+La clé de sauvegarde est aléatoire, protégée par la phrase (Argon2id, format Brocolis), et ne sert
+qu'à ce fichier. Le clair du flux est une suite de sections `nom (u8 longueur ‖ UTF-8) ‖ longueur
+u64 BE ‖ octets`, dans cet ordre : `manifest`, `vaults`, `items`, `revisions`, `identities`, `keys`,
+`contacts`, `projects`, `settings`, `files`, puis pour chaque fichier `file/<uuid>`, et `end`. Le
+manifeste donne l'identifiant, la date, le mode, le schéma, et pour chaque section son nombre
+d'éléments et son SHA-256. Aucun nom, aucun compte, aucune date n'est lisible sans la phrase.
+
+Restaurer : lire **tout** le flux jusqu'au dernier bloc, vérifier chaque empreinte, valider chaque
+enregistrement, montrer un aperçu, demander confirmation, écrire en une transaction, relire.
+
+## 7. Remplissage automatique
+
+L'extension ne reçoit que le nécessaire : un **instantané** scellé par la clé de remplissage,
+dans le trousseau partagé, contenant pour chaque entrée active son identifiant, titre, sites, nom
+d'utilisateur, mot de passe, lien OTP et passkeys. Ni notes, ni documents, ni clés, ni identités, ni
+coffres. Ce qu'elle enregistre (nouvel identifiant, passkey, compteur) va dans une **boîte de
+dépôt** scellée par la même clé, que l'app verse dans le coffre à l'ouverture suivante.
+
+## 8. API des crates
+
+Les signatures sont le minimum attendu ; en ajouter est permis, en changer le sens ne l'est pas.
+Chaque crate a son `enum …Error` (`thiserror`, messages en français, sans secret).
+
+### `keyforge-storage`
+`Store::open(path)`, `Store::in_memory()`, `read(|tx| …)`, `write(|tx| …)` atomique (une erreur
+dans la fermeture annule tout), `get/put/delete/iter` sur `meta`, `keys`, `records`,
+`check_integrity()`, `compact()`, `StorageError::{Corrupted, NewerSchema, Io, …}`. Durabilité
+immédiate. Ne voit que des octets.
+
+### `keyforge-vault`
+`VaultEngine::create(store, &MasterKeys, now)`, `open(store, &MasterKeys, expected_generation:
+Option<u64>)`, `generation()`. `MasterKeys { vault, identity }`. Coffres : créer, renommer,
+supprimer (avec son contenu, sur confirmation de l'appelant). Entrées : `items(filter)`, `item(id)`,
+`save_item(item, now)` (garde l'ancienne version, `HISTORY_MAX` = 20), `trash`, `restore`,
+`purge`, `purge_expired_trash(now)` (30 jours), `archive`, `duplicate`, `move_to`, `revisions(id)`,
+`restore_revision`. `search(query, filter)` (sans casse ni accents, titre, sites, identifiant,
+étiquettes, dossier ; jamais dans les secrets). Accès typé générique aux autres
+enregistrements : `all::<T: Record>()`, `get::<T>(id)`, `put::<T>(record)`, `remove::<T>(id)`,
+et `transaction(|tx| …)` pour plusieurs à la fois. `rotate_master(&new, now)`,
+`rotate_data_keys(now)`. `verify()` relit et authentifie tout.
+
+### `keyforge-generator`
+Voir la crate : modes mot de passe, phrase, PIN, charabia (**mêmes règles que
+`ios/KeyForge/Core/Generator.swift`**), clé d'API (préfixe, alphabet, longueur), jeton
+(hex, base64url, base32), codes de secours, UUID v4/v7, octets, profils prêts à l'emploi, modèle
+personnalisé. Chaque résultat porte son entropie en bits. Analyse de robustesse et temps de
+craquage (**mêmes règles que `PasswordAnalyzer.swift`, `Entropy.swift`, `CrackTime.swift`**).
+
+### `keyforge-auth`
+`Otp::parse(texte)` (lien `otpauth://` TOTP ou HOTP, ou secret base32), `uri()`, `code_at(now)`,
+`next_hotp()` (rend le code et l'état au compteur suivant), `verify` à fenêtre, `seconds_remaining`.
+Mêmes tolérances que `TOTP.swift`. Codes de secours : consommer, compter. Lecture des exports
+`otpauth-migration://` de Google Authenticator.
+
+### `keyforge-identity`
+Clés SSH Ed25519 et P-256 (génération, import OpenSSH avec phrase, export public, empreinte),
+certificats X.509 (lecture PEM/DER : sujet, émetteur, validité, empreintes, noms ; jamais de
+validation de chaîne prétendue), identités de signature Ed25519 (signer, vérifier, contexte
+séparé), identités Brocolis (créer, paquet public, rotation des clés pré-signées), rotation et
+révocation, passkeys WebAuthn (création ES256 avec attestation `none`, assertion).
+
+### `keyforge-files`
+`BlobStore::new(dossier)` : `import(lecteur, …) -> FileRecord`, `export(record, écrivain)`,
+`read(record)`, `delete(id)`, `verify(record)`, `sweep(ids connus)`. Flux : la mémoire ne dépend
+pas de la taille.
+
+### `keyforge-recovery`
+`Backup` (toutes les sections), `write_backup(backup, fichiers, phrase, cost, écrivain) ->
+BackupRecord`, `read_backup(lecteur, phrase) -> VerifiedBackup`, `VerifiedBackup::preview()`,
+`plan_restore(existant, stratégie)`. Lit aussi les anciennes sauvegardes texte de KeyForge 1.
+
+### `keyforge-formats`
+Imports : CSV (Mots de passe d'Apple, Chrome, Firefox, Bitwarden, 1Password), JSON Bitwarden
+non chiffré, coffre et sauvegarde de KeyForge 1. Exports CSV et JSON KeyForge, explicitement en
+clair. Un import rend des `Item` et un rapport (importées, ignorées, raison), jamais de panique.
+
+### `keyforge-guard`
+`audit(items, identities, contacts, backups, now) -> Report` : constats typés (faible, réutilisé,
+presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en `http`, sauvegarde
+absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler), chacun
+avec sa gravité et les entrées concernées, et un score dont **chaque point perdu est expliqué**.
+Les fuites en ligne sont annoncées « non vérifiables hors ligne ».
+
+### `keyforge-audit`, `keyforge-privacy`
+Journal : ajouter, borner (2 000 événements, 1 an), filtrer, résumer. Confidentialité :
+`Policy` (délais de verrouillage et de presse-papiers, masquage, authentification exigée par
+action), décisions pures (`must_lock(now, …)`), bornes et valeurs par défaut.
+
+### `keyforge-developer`
+Projets et environnements, `.env` (lecture et écriture fidèles : guillemets, échappements,
+commentaires, `export`), génération de secrets de test, secrets à renouveler, renouvellement.
+
+### `keyforge-share`
+Contacts (ajout depuis un paquet, empreinte, vérifier, révoquer), envoyer (session v4 vers un
+contact, reprise de session), recevoir (premier message, suite, rejeu, contact révoqué ou
+inconnu), partage d'une entrée et d'un fichier (clé de fichier dans le message, fichier chiffré
+à part), rotation. Une réception refusée ne change aucun état.

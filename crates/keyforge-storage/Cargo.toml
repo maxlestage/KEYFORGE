@@ -1,0 +1,22 @@
+[package]
+name = "keyforge-storage"
+description = "Base locale transactionnelle (redb) : ne voit que des octets scellés."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyforge-domain.workspace = true
+redb.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+keyforge-testkit.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true

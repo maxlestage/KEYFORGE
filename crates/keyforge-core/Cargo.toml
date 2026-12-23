@@ -1,0 +1,37 @@
+[package]
+name = "keyforge-core"
+description = "Orchestration du moteur : une session KeyForge ouverte."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyforge-domain.workspace = true
+keyforge-crypto.workspace = true
+keyforge-storage.workspace = true
+keyforge-vault.workspace = true
+keyforge-generator.workspace = true
+keyforge-auth.workspace = true
+keyforge-identity.workspace = true
+keyforge-formats.workspace = true
+keyforge-guard.workspace = true
+keyforge-audit.workspace = true
+keyforge-privacy.workspace = true
+keyforge-files.workspace = true
+keyforge-developer.workspace = true
+keyforge-share.workspace = true
+keyforge-recovery.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+keyforge-testkit.workspace = true
+tempfile.workspace = true

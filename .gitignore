@@ -1,6 +1,10 @@
 # Site (Rust)
 /site/target
 /site/pkg
+# Cœur Rust
+/target
+/fuzz/target
+/ios/Frameworks
 # iOS (Xcode)
 xcuserdata/
 DerivedData/

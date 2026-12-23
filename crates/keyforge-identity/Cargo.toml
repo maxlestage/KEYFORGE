@@ -1,0 +1,32 @@
+[package]
+name = "keyforge-identity"
+description = "Identités, clés SSH, certificats, clés de signature, passkeys."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyforge-domain.workspace = true
+keyforge-crypto.workspace = true
+ssh-key.workspace = true
+x509-cert.workspace = true
+der.workspace = true
+spki.workspace = true
+p256.workspace = true
+sha2.workspace = true
+base64.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+rand_core.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+keyforge-testkit.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true

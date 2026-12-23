@@ -1,0 +1,89 @@
+# Le cœur Rust de KeyForge (voir specifications/architecture/CONTRAT.md).
+# Le site (site/) garde son propre espace de travail.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["site", "fuzz"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+authors = ["Maxime Nathan Lestage"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Une entrée hostile donne une erreur typée, jamais une panique (clippy.toml les
+# autorise dans les tests).
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+
+[workspace.dependencies]
+keyforge-domain = { path = "crates/keyforge-domain" }
+keyforge-crypto = { path = "crates/keyforge-crypto" }
+keyforge-storage = { path = "crates/keyforge-storage" }
+keyforge-generator = { path = "crates/keyforge-generator" }
+keyforge-auth = { path = "crates/keyforge-auth" }
+keyforge-identity = { path = "crates/keyforge-identity" }
+keyforge-formats = { path = "crates/keyforge-formats" }
+keyforge-guard = { path = "crates/keyforge-guard" }
+keyforge-audit = { path = "crates/keyforge-audit" }
+keyforge-privacy = { path = "crates/keyforge-privacy" }
+keyforge-files = { path = "crates/keyforge-files" }
+keyforge-vault = { path = "crates/keyforge-vault" }
+keyforge-developer = { path = "crates/keyforge-developer" }
+keyforge-share = { path = "crates/keyforge-share" }
+keyforge-recovery = { path = "crates/keyforge-recovery" }
+keyforge-core = { path = "crates/keyforge-core" }
+keyforge-testkit = { path = "crates/keyforge-testkit" }
+
+# Le protocole et les formats de Brocolis 🥦, dépendance versionnée : Cargo.lock
+# épingle la révision.
+brocolis-proto = { git = "https://github.com/maxlestage/brocolis" }
+
+# Cryptographie : RustCrypto seulement.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+hmac = "0.13"
+sha1 = "0.11"
+sha2 = "0.11"
+subtle = "2.6"
+zeroize = { version = "1.8", features = ["derive"] }
+rand_core = "0.10"
+ssh-key = { version = "0.7", default-features = false, features = ["alloc", "ed25519", "p256", "encryption"] }
+x509-cert = { version = "0.3", features = ["pem"] }
+der = { version = "0.8", features = ["alloc", "oid", "pem", "std"] }
+spki = "0.8"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+
+# Données.
+redb = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+base64 = "0.22"
+csv = "1"
+data-encoding = "2"
+percent-encoding = "2"
+thiserror = "2"
+
+# Pont Swift.
+uniffi = "0.33"
+
+# Tests.
+proptest = "1"
+tempfile = "3"
+
+[profile.dev.package."*"]
+# Argon2id et ML-KEM sont inutilisables sans optimisation, même en test.
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

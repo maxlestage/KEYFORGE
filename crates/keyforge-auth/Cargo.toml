@@ -1,0 +1,30 @@
+[package]
+name = "keyforge-auth"
+description = "TOTP (RFC 6238), HOTP (RFC 4226), liens otpauth, codes de secours."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+keyforge-domain.workspace = true
+keyforge-crypto.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+data-encoding.workspace = true
+percent-encoding.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+keyforge-testkit.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
