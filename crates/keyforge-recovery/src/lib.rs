@@ -20,6 +20,7 @@ mod format;
 mod plan;
 mod preview;
 mod read;
+mod records;
 mod references;
 mod staging;
 #[cfg(test)]
@@ -37,4 +38,4 @@ pub use preview::{Preview, VaultPreview};
 pub use read::{VerifiedBackup, read_backup, verify_backup};
 pub use references::Dangling;
 pub use staging::sweep_staging;
-pub use write::{BackupOptions, write_backup, write_backup_to_path};
+pub use write::{BackupOptions, sweep_unfinished, write_backup, write_backup_to_path, write_backup_tracked};

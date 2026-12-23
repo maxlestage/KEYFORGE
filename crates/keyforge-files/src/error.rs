@@ -1,3 +1,4 @@
+use crate::track::Stopped;
 use keyforge_crypto::CryptoError;
 use keyforge_domain::DomainError;
 use std::io;
@@ -26,6 +27,9 @@ pub enum FilesError {
     /// Le contenu ne correspond pas à son enregistrement : tronqué, altéré ou échangé.
     #[error("fichier endommagé ou modifié")]
     Damaged,
+    /// L'arrêt a été demandé ([`crate::Tracker::cancel`]).
+    #[error("opération annulée")]
+    Cancelled,
     /// L'enregistrement du fichier est invalide.
     #[error(transparent)]
     Invalid(#[from] DomainError),
@@ -40,6 +44,9 @@ pub type Result<T> = core::result::Result<T, FilesError>;
 impl From<io::Error> for FilesError {
     // Seule la nature de l'erreur est gardée : son message pourrait contenir un chemin.
     fn from(error: io::Error) -> Self {
+        if error.get_ref().is_some_and(|inner| inner.is::<Stopped>()) {
+            return FilesError::Cancelled;
+        }
         match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => FilesError::NoSpace,
             kind => FilesError::Io(kind),

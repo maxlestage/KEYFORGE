@@ -12,5 +12,7 @@ mod session;
 mod sharing;
 mod sync;
 mod sync_model;
+mod tracking;
 mod transfer;
 mod vaults;
+mod waiting;

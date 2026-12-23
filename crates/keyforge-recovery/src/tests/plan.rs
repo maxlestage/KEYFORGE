@@ -68,7 +68,7 @@ fn installation_vierge() {
         assert_eq!((summary.created, summary.replaced), (13, 0));
 
         let live = BlobStore::new(world.dir.path().join(format!("{strategy:?}"))).unwrap();
-        plan.install_files(&read, &live).unwrap();
+        plan.install_files(&read, &live, &Tracker::new()).unwrap();
         let restored = apply(&plan, &Backup::default());
         assert_eq!(without_file_keys(&restored), without_file_keys(&sorted(&world.backup)));
         let (new, old) = (&restored.files[0], &world.backup.files[0]);
@@ -278,7 +278,7 @@ fn ajouter_comme_copies() {
     assert_eq!(copies.revisions[0].item.id, copies.items[0].id);
     assert_eq!(copies.revisions[0].item.vault, copies.items[0].vault);
 
-    plan.install_files(&read, &world.files).unwrap();
+    plan.install_files(&read, &world.files, &Tracker::new()).unwrap();
     let (copy, original) = (&copies.files[0], &world.backup.files[0]);
     assert_ne!(copy.key, original.key);
     assert_eq!(world.files.read(copy).unwrap(), world.files.read(original).unwrap());
@@ -386,7 +386,7 @@ fn fichiers_differents_ou_endommages() {
     std::fs::write(world.files.dir().join(format!("{}.kfb", file.id)), b"abc").unwrap();
     let plan = read.plan_restore(&current, Strategy::Merge, NOW);
     assert_eq!(plan.summary().replaced, 1);
-    plan.install_files(&read, &world.files).unwrap();
+    plan.install_files(&read, &world.files, &Tracker::new()).unwrap();
     world.files.verify(&plan.files.replace[0]).unwrap();
     plan.rollback_files(&world.files).unwrap();
     assert!(world.files.contains(file.id));
@@ -415,14 +415,14 @@ fn installation_des_fichiers_tout_ou_rien() {
     let live = BlobStore::new(world.dir.path().join("live")).unwrap();
     std::fs::write(live.dir().join(format!("{}.kfb", second.id)), b"autre").unwrap();
     assert_eq!(
-        plan.install_files(&read, &live),
+        plan.install_files(&read, &live, &Tracker::new()),
         Err(RecoveryError::File { id: second.id, reason: FilesError::AlreadyExists })
     );
     assert!(!live.contains(world.backup.files[0].id));
     assert!(live.contains(second.id));
     // Un plan exécuté avec une autre sauvegarde n'installe rien.
     let other = VerifiedBackup::from_legacy(Vault::new("x", NOW), vec![], NOW).unwrap();
-    assert!(plan.install_files(&other, &live).is_err());
+    assert!(plan.install_files(&other, &live, &Tracker::new()).is_err());
 }
 
 #[test]

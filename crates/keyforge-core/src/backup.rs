@@ -3,7 +3,7 @@
 //! Restaurer se fait en trois appels, l'utilisateur décidant entre chacun :
 //! [`Session::open_backup`] lit et vérifie **tout** le fichier, [`Session::preview_restore`] dit
 //! ce qui changerait, [`Session::restore_backup`] écrit. Le format est au §6 du contrat ; ses
-//! règles sont dans `keyforge-recovery`.
+//! règles sont dans `keyforge-recovery`. [`Session::tracked`] les suit et les arrête.
 
 use crate::documents::{cited_files, open_regular, read_regular};
 use crate::migration::take_memory;
@@ -12,15 +12,15 @@ use crate::{CoreError, DamagedFile, ErrorCode, Result, Session};
 use core::fmt;
 use keyforge_crypto::brocolis::{Cost, protected_key_cost};
 use keyforge_domain::{
-    BackupMode, BackupRecord, Contact, Event, EventKind, FileRecord, Id, Identity, Item, KeyMaterial, Millis,
-    Project, Record, RecordKind, Revision, Settings, ShareSession, SyncPart, Vault,
+    BackupMode, BackupRecord, Contact, Event, EventKind, FileRecord, Id, Identity, Item, KeyMaterial,
+    Message, Millis, Project, Record, RecordKind, Revision, Settings, ShareSession, SyncPart, Vault,
 };
-use keyforge_files::{BlobStore, FilesError};
+use keyforge_files::{BlobStore, FilesError, Step, Tracker, parent, temporary, write_atomically};
 use keyforge_formats::{ImportLimits, Target, VaultV1, is_backup_v1, open_backup_v1};
 use keyforge_recovery::{
     Backup, BackupOptions, Changes, Conflict, Dangling, Existing, PlanSummary, Preview, RecoveryError,
     RestorePlan, RestoreTarget, Selection, Skipped, Strategy, VerifiedBackup, is_backup, read_backup,
-    verify_backup, write_backup_to_path,
+    sweep_unfinished, verify_backup, write_backup_tracked,
 };
 use keyforge_sync::{SyncState, item_travels};
 use keyforge_vault::{TRASH_DAYS, VaultEngine, VaultTx};
@@ -72,6 +72,9 @@ pub struct BackupReport {
     /// Faux si la trace n'a pas pu être inscrite (disque plein) : la sauvegarde est bonne, mais
     /// KeyForge ne s'en souviendra pas.
     pub recorded: bool,
+    /// Les messages reçus qui attendent d'être rangés ([`Session::waiting_messages`]) : ils ne sont pas
+    /// dans la sauvegarde. À dire s'il y en a.
+    pub waiting_messages: u64,
 }
 
 /// Ce que coûte la phrase d'une sauvegarde : écrit dans le fichier, donc choisi par qui l'a fait.
@@ -232,6 +235,9 @@ impl Session {
     /// Écrit dans `path` une sauvegarde chiffrée par `phrase`, et la relit en entier avant de lui
     /// donner son nom : un fichier déjà à cet endroit n'est remplacé que par une bonne
     /// sauvegarde. La phrase est donc calculée deux fois.
+    ///
+    /// Efface d'abord du même dossier ce qu'une sauvegarde interrompue par la mort de l'app y a laissé
+    /// ([`sweep_unfinished`]).
     pub fn create_backup(
         &mut self,
         path: &Path,
@@ -251,7 +257,11 @@ impl Session {
         }
         let omitted = self.settle_files(&mut contents, request.without_damaged_files)?;
         let options = BackupOptions { mode, cost: request.cost, now };
-        let record = write_checked(&contents, self.blobs(), phrase, options, path)?;
+        // Au mieux : un reste ne gêne pas la sauvegarde.
+        let _ = sweep_unfinished(parent(path), now);
+        let record = write_checked(&contents, self.blobs(), phrase, options, path, self.tracker())
+            .map_err(|error| too_large(error, mode))?;
+        let waiting_messages = self.engine()?.ids::<Message>().len() as u64;
         // Le fichier est là, et bon : ne pas pouvoir le noter n'en fait pas un échec.
         let recorded = self.change(now, |change| {
             let mut known = change.tx.all::<BackupRecord>()?;
@@ -262,7 +272,7 @@ impl Session {
             change.tx.put(&record)?;
             change.log(EventKind::BackupCreated, Some(record.id), Some(record.items))
         });
-        Ok(BackupReport { record, omitted, recorded: recorded.is_ok() })
+        Ok(BackupReport { record, omitted, recorded: recorded.is_ok(), waiting_messages })
     }
 
     /// Les sauvegardes faites depuis cet appareil, de la plus récente à la plus ancienne. Rien ne
@@ -287,7 +297,8 @@ impl Session {
             return Err(RecoveryError::NotABackup.into());
         }
         check_cost(info.cost, limit)?;
-        let preview = verify_backup(open_regular(path)?, phrase)?;
+        self.tracker().begin(Step::Reading, info.size)?;
+        let preview = verify_backup(self.tracker().reader(open_regular(path)?), phrase)?;
         let known = self.change(now, |change| {
             let known = mark_verified(change.tx, &preview, now)?;
             change.log(EventKind::BackupVerified, Some(preview.id), None)?;
@@ -308,13 +319,16 @@ impl Session {
     pub fn open_backup(&self, path: &Path, phrase: &str, limit: KeyCost, now: Millis) -> Result<OpenBackup> {
         let info = inspect_backup(path)?;
         check_cost(info.cost, limit)?;
+        self.tracker().begin(Step::Reading, info.size)?;
         if info.format == BackupFormat::KeyForge {
-            return Ok(OpenBackup(read_backup(open_regular(path)?, phrase, self.staging())?));
+            let file = self.tracker().reader(open_regular(path)?);
+            return Ok(OpenBackup(read_backup(file, phrase, self.staging())?));
         }
         let home = self.engine()?.vaults().into_iter().next().ok_or_else(CoreError::not_found)?.clone();
         let text = read_regular(path, ImportLimits::FILE)?;
         let text = core::str::from_utf8(&text).map_err(|_| RecoveryError::NotABackup)?;
         let old = open_v1(text, phrase, limit)?;
+        self.tracker().check()?;
         let created_at = old.exported_at.unwrap_or(now);
         let import = old.into_import(&Target { vault: home.id, now })?;
         Ok(OpenBackup(VerifiedBackup::from_legacy(home, import.items, created_at)?))
@@ -336,6 +350,10 @@ impl Session {
     ///
     /// Une entrée que la sauvegarde avait à la corbeille depuis trop longtemps y retrouve
     /// [`TRASH_DAYS`] jours. Ensuite, refaire l'instantané du remplissage automatique.
+    ///
+    /// Arrêtée par son suivi, elle ne laisse rien derrière elle. Une fois la transaction validée il est
+    /// trop tard : la restauration est faite, seule sa relecture s'arrête, et
+    /// [`RestoreReport::verified`] est faux.
     pub fn restore_backup(
         &mut self,
         backup: &OpenBackup,
@@ -347,7 +365,8 @@ impl Session {
         let plan = self.plan_restore(backup, strategy, now)?;
         let changes = RestoreChanges::of(&plan)?;
         let written = plan
-            .install_files(&backup.0, self.blobs())
+            .install_files(&backup.0, self.blobs(), self.tracker())
+            .and_then(|()| Ok(self.tracker().check()?))
             .map_err(CoreError::from)
             .and_then(|()| self.write_plan(&plan, backup, now));
         // En échec, jamais `rollback_files` : seule la base, au besoin rouverte, sait quels
@@ -363,12 +382,17 @@ impl Session {
         let records = self.contents(true)?;
         // Seuls comptent les fichiers que la sauvegarde sait réparer. Une erreur de lecture
         // passagère n'est pas un dommage : réparer un bon fichier le mettrait en danger.
-        let is_damaged = |file: &FileRecord| match self.blobs().verify(file) {
-            Err(FilesError::Io(_)) | Ok(()) => false,
-            Err(_) => true,
-        };
-        let mine = records.files.iter().filter(|file| incoming.contains(&file.id));
-        let damaged_files = mine.filter(|file| is_damaged(file)).map(|file| file.id).collect();
+        let mine: Vec<_> = records.files.iter().filter(|file| incoming.contains(&file.id)).collect();
+        self.tracker()
+            .begin(Step::Checking, mine.iter().map(|file| file.size).fold(0, u64::saturating_add))?;
+        let mut damaged_files = HashSet::new();
+        for file in mine {
+            match self.blobs().verify_tracked(file, self.tracker()) {
+                Err(FilesError::Cancelled) => return Err(FilesError::Cancelled.into()),
+                Ok(()) | Err(FilesError::Io(_)) => {}
+                Err(_) => drop(damaged_files.insert(file.id)),
+            }
+        }
         let current = records.settings.clone();
         let existing = Existing { records, other_ids: other_ids(self.engine()?), damaged_files };
 
@@ -436,9 +460,11 @@ impl Session {
         for revision in plan.revisions.iter() {
             same &= engine.get::<Revision>(revision.id)?.is_none_or(|kept| kept.item == revision.item);
         }
+        let sizes = plan.blobs.iter().map(|blob| blob.target.size);
+        self.tracker().begin(Step::Verifying, sizes.fold(0, u64::saturating_add))?;
         for blob in &plan.blobs {
             let file = engine.get::<FileRecord>(blob.target.id)?;
-            same &= file.is_some_and(|file| self.blobs().verify(&file).is_ok());
+            same &= file.is_some_and(|file| self.blobs().verify_tracked(&file, self.tracker()).is_ok());
         }
         let known = known_ids(engine);
         Ok(same && !plan.delete.iter().any(|(_, id)| known.contains(id)))
@@ -529,6 +555,18 @@ fn select(contents: &Backup, selection: &Selection) -> Result<Backup> {
     Ok(contents.select(selection))
 }
 
+/// Une archive peut dépasser ce qu'une sauvegarde sait porter quand le coffre seul y tient : le dire.
+fn too_large(error: CoreError, mode: BackupMode) -> CoreError {
+    if error.code != ErrorCode::TooLarge || mode != BackupMode::Archive {
+        return error;
+    }
+    CoreError::new(
+        ErrorCode::TooLarge,
+        "ce coffre et son historique sont trop gros pour une seule sauvegarde : choisir la sauvegarde \
+         complète, sans l'historique",
+    )
+}
+
 /// Écrit à côté de `path`, relit tout, puis seulement renomme.
 fn write_checked(
     contents: &Backup,
@@ -536,13 +574,17 @@ fn write_checked(
     phrase: &str,
     options: BackupOptions,
     path: &Path,
+    tracker: &Tracker,
 ) -> Result<BackupRecord> {
     if path.file_name().is_none() {
         return Err(FilesError::NotRegular.into());
     }
-    let temp = path.with_file_name(format!(".{}.tmp", Id::random()));
-    let written = write_backup_to_path(contents, files, phrase, options, &temp).and_then(|record| {
-        verify_backup(File::open(&temp)?, phrase)?;
+    let temp = temporary(path);
+    let written =
+        write_atomically(&temp, |file| write_backup_tracked(contents, files, phrase, options, tracker, file));
+    let written = written.and_then(|record| {
+        tracker.begin(Step::Reading, record.size)?;
+        verify_backup(tracker.reader(File::open(&temp)?), phrase)?;
         fs::rename(&temp, path)?;
         // Au mieux : le fichier est entier, même si le système refuse d'ouvrir son dossier.
         let _ = path.parent().map(|dir| File::open(dir).and_then(|dir| dir.sync_all()));
@@ -595,6 +637,7 @@ fn other_ids(engine: &VaultEngine) -> HashSet<Id> {
         engine.ids::<Event>(),
         engine.ids::<ShareSession>(),
         engine.ids::<BackupRecord>(),
+        engine.ids::<Message>(),
         vec![Settings::ID],
         // Pris d'avance : une suppression doit toujours pouvoir y laisser sa trace.
         (0..=SyncState::LAST_PART).map(SyncPart::id_of).collect(),

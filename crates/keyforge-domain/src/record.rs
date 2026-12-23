@@ -33,6 +33,8 @@ pub enum RecordKind {
     Settings = 12,
     /// Un morceau de l'état de la synchronisation.
     Sync = 13,
+    /// Un message reçu, pas encore rangé.
+    Message = 14,
 }
 
 impl RecordKind {
@@ -52,6 +54,7 @@ impl RecordKind {
             11 => RecordKind::Project,
             12 => RecordKind::Settings,
             13 => RecordKind::Sync,
+            14 => RecordKind::Message,
             _ => return None,
         })
     }
@@ -370,6 +373,32 @@ impl ShareSession {
     }
 }
 
+/// Un message reçu et ouvert, gardé tant que l'utilisateur ne l'a ni rangé ni refusé : le protocole ne
+/// l'ouvre qu'une fois. Propre à cette base : ni sauvegardé, ni synchronisé.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Message {
+    /// L'identifiant.
+    pub id: Id,
+    /// L'identité à qui il était destiné.
+    pub identity: Id,
+    /// La clé d'échange de l'expéditeur, authentifiée par le protocole.
+    pub sender: Vec<u8>,
+    /// Le texte déchiffré, dont `keyforge-share` connaît le sens.
+    pub content: SecretString,
+    /// Quand il a été ouvert.
+    pub received_at: Millis,
+    /// Jusqu'à quand il attend, au moins.
+    pub expires_at: Millis,
+}
+
+impl Message {
+    /// Vérifie les règles métier.
+    pub fn validate(&self) -> Result<()> {
+        text(self.content.expose(), Limits::NOTE, "message")?;
+        if self.sender.len() == 32 { Ok(()) } else { Err(DomainError::Invalid("expéditeur")) }
+    }
+}
+
 /// Un événement du journal local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -436,6 +465,10 @@ pub enum EventKind {
     ShareReceived,
     /// Message refusé (altéré, rejoué, inconnu).
     ShareRejected,
+    /// Message reçu retiré de l'attente : rangé, ou refusé par l'utilisateur.
+    MessageSettled,
+    /// Messages reçus effacés sans avoir été rangés : ils attendaient depuis trop longtemps.
+    MessageExpired,
     /// Projet créé.
     ProjectCreated,
     /// Projet modifié.
@@ -642,6 +675,7 @@ record!(FileRecord, File, |f| Compartment::Vault(f.vault));
 record!(Project, Project, |_p| Compartment::System);
 record!(Settings, Settings, |_s| Compartment::System);
 record!(SyncPart, Sync, |_s| Compartment::System);
+record!(Message, Message, |_m| Compartment::Identity);
 
 #[cfg(test)]
 mod tests {
@@ -649,11 +683,11 @@ mod tests {
 
     #[test]
     fn valeurs_de_type_stables() {
-        for value in 1..=13u8 {
+        for value in 1..=14u8 {
             assert_eq!(RecordKind::from_u8(value).map(|k| k as u8), Some(value));
         }
         assert_eq!(RecordKind::from_u8(0), None);
-        assert_eq!(RecordKind::from_u8(14), None);
+        assert_eq!(RecordKind::from_u8(15), None);
     }
 
     #[test]

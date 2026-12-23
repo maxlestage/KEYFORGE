@@ -1,6 +1,6 @@
 use super::*;
 use crate::testing::*;
-use crate::{ItemQuery, SessionKeys};
+use crate::{ItemQuery, SessionKeys, UnreadableV1Source, V1Source, unreadable_v1_sources};
 use keyforge_auth::Otp;
 use keyforge_domain::{EventKind, Limits, Login, Payload};
 use keyforge_formats::NoticeKind;
@@ -223,35 +223,49 @@ fn source_illisible() {
     let good = SecretBytes::new(vector("vault-v2.sealed.txt"));
     let mut altered = vector("vault-v2.sealed.txt");
     altered[3_000] = if altered[3_000] == b'A' { b'B' } else { b'A' };
-    let (local, cloud) = ("sur cet appareil", "iCloud");
     let base = V1Sources { vault: Some(good.clone()), key: Some(key("vaultKeyHex")), ..V1Sources::default() };
     let bytes = |bytes: &[u8]| Some(SecretBytes::from(bytes));
     let cases = [
-        (V1Sources { key: None, ..base.clone() }, ErrorCode::WrongKey, local),
-        (V1Sources { key: Some(SymmetricKey::random()), ..base.clone() }, ErrorCode::WrongKey, local),
-        (V1Sources { vault: bytes(&altered), ..base.clone() }, ErrorCode::WrongKey, local),
-        (V1Sources { vault: bytes(&good.expose()[..4_000]), ..base.clone() }, ErrorCode::Damaged, local),
-        (V1Sources { vault: bytes(b""), ..base.clone() }, ErrorCode::Damaged, local),
-        (V1Sources { vault: bytes(b"\xff\xfe"), ..base.clone() }, ErrorCode::Unsupported, local),
-        (V1Sources { vault: bytes(b"[1, 2]"), ..base.clone() }, ErrorCode::Unsupported, local),
+        (V1Sources { key: None, ..base.clone() }, ErrorCode::WrongKey, V1Source::Key),
+        (V1Sources { key: Some(SymmetricKey::random()), ..base.clone() }, ErrorCode::WrongKey, V1Source::Key),
+        (V1Sources { vault: bytes(&altered), ..base.clone() }, ErrorCode::WrongKey, V1Source::Key),
+        (
+            V1Sources { vault: bytes(&good.expose()[..4_000]), ..base.clone() },
+            ErrorCode::Damaged,
+            V1Source::Vault,
+        ),
+        (V1Sources { vault: bytes(b""), ..base.clone() }, ErrorCode::Damaged, V1Source::Vault),
+        (V1Sources { vault: bytes(b"\xff\xfe"), ..base.clone() }, ErrorCode::Unsupported, V1Source::Vault),
+        (V1Sources { vault: bytes(b"[1, 2]"), ..base.clone() }, ErrorCode::Unsupported, V1Source::Vault),
         (
             V1Sources { vault: plain(&json!({ "version": 3, "items": [] })), ..base.clone() },
             ErrorCode::NewerVersion,
-            local,
+            V1Source::Vault,
         ),
-        (V1Sources { cloud_vault: bytes(&altered), ..base.clone() }, ErrorCode::WrongKey, cloud),
-        (V1Sources { cloud_vault: bytes(b"{"), ..base.clone() }, ErrorCode::Damaged, cloud),
-        (V1Sources { identity: bytes(b"{}"), ..base.clone() }, ErrorCode::Damaged, "identité"),
-        (V1Sources { settings: Some("[]".into()), ..base.clone() }, ErrorCode::Damaged, "réglages"),
+        (V1Sources { cloud_vault: bytes(&altered), ..base.clone() }, ErrorCode::WrongKey, V1Source::CloudKey),
+        (V1Sources { cloud_vault: bytes(b"{"), ..base.clone() }, ErrorCode::Damaged, V1Source::CloudVault),
+        (V1Sources { identity: bytes(b"{}"), ..base.clone() }, ErrorCode::Damaged, V1Source::Identity),
+        (V1Sources { settings: Some("[]".into()), ..base.clone() }, ErrorCode::Damaged, V1Source::Settings),
     ];
     let mut test = session();
     let generation = test.session.generation();
-    for (sources, expected, name) in cases {
+    for (sources, expected, source) in cases {
         let error = test.session.migrate_v1(&sources, NOW).unwrap_err();
         assert_eq!(error.code, expected, "{error}");
-        assert!(error.message.contains(name), "{error}");
+        assert_eq!(unreadable_v1_sources(&sources, NOW), [UnreadableV1Source { source, error }]);
         assert_eq!((test.session.generation(), active(&test.session)), (generation, 0));
     }
+    // Toutes à la fois : chacune est nommée, alors que la reprise s'arrête à la première.
+    let all = V1Sources {
+        key: None,
+        cloud_vault: bytes(b"{"),
+        identity: bytes(b"{}"),
+        settings: Some("[]".into()),
+        ..base.clone()
+    };
+    let named: Vec<_> = unreadable_v1_sources(&all, NOW).iter().map(|unreadable| unreadable.source).collect();
+    assert_eq!(named, [V1Source::Key, V1Source::CloudVault, V1Source::Identity, V1Source::Settings]);
+    assert!(unreadable_v1_sources(&base, NOW).is_empty());
     assert!(!format!("{base:?}").contains("BROCOLIS"));
 }
 

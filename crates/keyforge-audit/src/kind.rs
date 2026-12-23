@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Tous les types d'événements, dans l'ordre d'affichage. Un type ajouté au domaine empêche
 /// [`label`] de compiler : l'ajouter ici en même temps.
-pub const ALL_KINDS: [EventKind; 38] = [
+pub const ALL_KINDS: [EventKind; 40] = [
     EventKind::Unlocked,
     EventKind::UnlockFailed,
     EventKind::Locked,
@@ -35,6 +35,8 @@ pub const ALL_KINDS: [EventKind; 38] = [
     EventKind::ShareSent,
     EventKind::ShareReceived,
     EventKind::ShareRejected,
+    EventKind::MessageSettled,
+    EventKind::MessageExpired,
     EventKind::ProjectCreated,
     EventKind::ProjectUpdated,
     EventKind::ProjectDeleted,
@@ -107,7 +109,11 @@ pub fn category(kind: EventKind) -> Category {
         | EventKind::ContactVerified
         | EventKind::ContactRevoked
         | EventKind::ContactDeleted => Category::Identity,
-        EventKind::ShareSent | EventKind::ShareReceived | EventKind::ShareRejected => Category::Share,
+        EventKind::ShareSent
+        | EventKind::ShareReceived
+        | EventKind::ShareRejected
+        | EventKind::MessageSettled
+        | EventKind::MessageExpired => Category::Share,
         EventKind::KeysRotated
         | EventKind::SettingsChanged
         | EventKind::JournalCleared
@@ -118,7 +124,10 @@ pub fn category(kind: EventKind) -> Category {
 /// L'attention que mérite un événement.
 pub fn severity(kind: EventKind) -> Severity {
     match kind {
-        EventKind::UnlockFailed | EventKind::ShareRejected | EventKind::IntegrityAlert => Severity::Warning,
+        EventKind::UnlockFailed
+        | EventKind::ShareRejected
+        | EventKind::MessageExpired
+        | EventKind::IntegrityAlert => Severity::Warning,
         EventKind::ItemPurged
         | EventKind::VaultDeleted
         | EventKind::ProjectDeleted
@@ -169,6 +178,8 @@ pub fn label(kind: EventKind) -> &'static str {
         EventKind::ShareSent => "Secret envoyé",
         EventKind::ShareReceived => "Secret reçu",
         EventKind::ShareRejected => "Message refusé",
+        EventKind::MessageSettled => "Message reçu retiré de l'attente",
+        EventKind::MessageExpired => "Messages reçus effacés, faute d'avoir été rangés",
         EventKind::ProjectCreated => "Projet créé",
         EventKind::ProjectUpdated => "Projet modifié",
         EventKind::ProjectDeleted => "Projet supprimé",
@@ -204,11 +215,14 @@ mod tests {
     }
 
     #[test]
-    fn les_refus_demandent_l_attention() {
+    fn les_refus_et_les_pertes_demandent_l_attention() {
         for kind in ALL_KINDS {
             let refusal = matches!(
                 kind,
-                EventKind::UnlockFailed | EventKind::ShareRejected | EventKind::IntegrityAlert
+                EventKind::UnlockFailed
+                    | EventKind::ShareRejected
+                    | EventKind::MessageExpired
+                    | EventKind::IntegrityAlert
             );
             assert_eq!(severity(kind) == Severity::Warning, refusal);
         }

@@ -15,6 +15,7 @@
 //! | [`Session::settings`] | les réglages, un objet JSON |
 //! | [`Session::keys`] | la clé de remplissage automatique |
 //! | [`Session::summaries`] | des entrées en résumés sans secret |
+//! | [`Session::tracker`] | le suivi de l'opération en cours, pour l'avancement et l'arrêt |
 //!
 //! Écrire un fichier : `blobs().import(…)` **d'abord**, puis son enregistrement dans un
 //! `change`. Si celui-ci échoue, [`Session::sweep`], jamais `BlobStore::delete` : la base a pu
@@ -25,11 +26,12 @@ use crate::{CoreError, ErrorCode, Result};
 use core::fmt;
 use keyforge_crypto::SymmetricKey;
 use keyforge_domain::{Event, EventKind, FileRecord, Id, Millis, Settings, Vault};
-use keyforge_files::{BlobStore, Sweep};
+use keyforge_files::{BlobStore, Sweep, Tracker};
 use keyforge_storage::{StorageError, Store};
 use keyforge_vault::{KeyDates, MasterKeys, TRASH_DAYS, VaultEngine, VaultError, VerifyReport};
 use std::fs::{self, DirBuilder, File};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const DATABASE: &str = "keyforge.redb";
 const BLOBS: &str = "blobs";
@@ -124,6 +126,8 @@ pub struct Session {
     blobs: BlobStore,
     /// Le même que dans la base, du plus ancien au plus récent.
     journal: Vec<Event>,
+    /// Le suivi de l'opération en cours ; hors de [`Session::tracked`], personne ne le regarde.
+    tracker: Arc<Tracker>,
 }
 
 /// Ce que [`Session::verify`] a relu.
@@ -223,6 +227,7 @@ impl Session {
             journal: load_journal(&engine)?,
             engine: Some(engine),
             blobs: BlobStore::new(dir.join(BLOBS))?,
+            tracker: Arc::default(),
         };
         let opened = match session.tidy(now, anomaly, session.clock_is_plausible(now)) {
             // La base vient d'être authentifiée : c'est l'état de la synchronisation qui ne se lit
@@ -257,6 +262,7 @@ impl Session {
             if purge {
                 let purged = change.purge_expired_trash()?;
                 change.log_items(EventKind::ItemPurged, &purged)?;
+                change.expire_messages()?;
             }
             change.tend_sharing()?;
             if anomaly {
@@ -275,6 +281,30 @@ impl Session {
         unless_unwritable(logged)?;
         closed?;
         Ok(generation)
+    }
+
+    /// Fait une opération longue sous le suivi `tracker`, qu'un autre fil peut lire ou arrêter :
+    /// [`Session::create_backup`], [`Session::verify_backup`], [`Session::open_backup`],
+    /// [`Session::preview_restore`], [`Session::restore_backup`], [`Session::damaged_documents`]. Les
+    /// autres ne le regardent pas.
+    ///
+    /// Arrêtée, l'opération échoue avec [`ErrorCode::Cancelled`] et rien n'a changé : ni fichier partiel,
+    /// ni restauration à moitié faite.
+    pub fn tracked<T>(
+        &mut self,
+        tracker: &Arc<Tracker>,
+        operation: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let before = core::mem::replace(&mut self.tracker, tracker.clone());
+        let result = operation(self);
+        self.tracker = before;
+        tracker.finish();
+        result
+    }
+
+    /// Le suivi de l'opération en cours.
+    pub(crate) fn tracker(&self) -> &Tracker {
+        &self.tracker
     }
 
     /// Le numéro du dernier changement, à ranger hors de la base après chacun.

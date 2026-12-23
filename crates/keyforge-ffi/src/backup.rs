@@ -5,8 +5,9 @@ use crate::documents::DamagedFile;
 use crate::error::Result;
 use crate::guard::{Slot, contain};
 use crate::session::{Closable, KeyForgeSession};
-use crate::types::{Count, FilePath, Id, Millis, SecretBytes, SecretString};
-use keyforge_core::{OpenBackup, SyncKey, recovery};
+use crate::tracking::OperationTracker;
+use crate::types::{Count, FilePath, Id, Millis, SecretBytes, SecretString, now};
+use keyforge_core::{OpenBackup, Session, SyncKey, recovery};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -53,6 +54,8 @@ pub enum RecordKind {
     Settings,
     /// Un morceau de l'état de la synchronisation.
     Sync,
+    /// Un message reçu, pas encore rangé.
+    Message,
 }
 
 /// Des éléments choisis, à compléter de ce qu'il leur faut pour être restaurés seuls.
@@ -153,6 +156,10 @@ pub struct BackupReport {
     /// Faux si la trace n'a pas pu être inscrite (disque plein) : la sauvegarde est bonne, mais
     /// KeyForge ne s'en souviendra pas.
     pub recorded: bool,
+    /// Les messages reçus qui attendent d'être rangés (`waitingMessages`) : ils ne sont pas dans la
+    /// sauvegarde. À dire s'il y en a.
+    #[uniffi(default = 0)]
+    pub waiting_messages: u64,
 }
 
 /// Le calcul que demande la phrase d'une sauvegarde : choisi par qui l'a faite.
@@ -188,6 +195,14 @@ pub struct BackupInfo {
 #[uniffi::export]
 pub fn inspect_backup(file: FilePath) -> Result<BackupInfo> {
     Ok(contain(|| keyforge_core::inspect_backup(&file))?)
+}
+
+/// Efface de `directory` les fichiers `.<uuid>.tmp` qu'une sauvegarde interrompue par la mort de l'app y a
+/// laissés ; rend leur nombre. Rien d'autre n'est touché : ni un autre fichier, ni une sauvegarde en cours
+/// (moins d'une heure). `createBackup` le fait déjà dans le dossier où elle écrit.
+#[uniffi::export]
+pub fn sweep_unfinished_backups(directory: FilePath) -> Result<u64> {
+    Ok(contain(|| Ok(recovery::sweep_unfinished(&directory, now())?))?)
 }
 
 /// Un coffre dans une sauvegarde.
@@ -463,17 +478,26 @@ impl OpenedBackup {
 
 /// Les sauvegardes. Restaurer se fait en trois appels, l'utilisateur décidant entre chacun :
 /// `openBackup`, `previewRestore`, `restoreBackup`.
+///
+/// `tracker` suit chacune et l'arrête depuis une autre tâche : l'appel échoue alors avec `cancelled`, sans
+/// fichier partiel ni restauration à moitié faite.
 #[uniffi::export]
 impl KeyForgeSession {
     /// Écrit une sauvegarde chiffrée par `phrase`, et la relit en entier avant de lui donner son
     /// nom. Peut être long.
+    #[uniffi::method(default(tracker = None))]
     pub fn create_backup(
         &self,
         file: FilePath,
         phrase: SecretString,
         request: BackupRequest,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<BackupReport> {
-        self.call(|session, now| session.create_backup(&file, phrase.expose(), &request, now))
+        self.call(|session, now| {
+            self.tracked(session, tracker, |session| {
+                session.create_backup(&file, phrase.expose(), &request, now)
+            })
+        })
     }
 
     /// Les sauvegardes faites, de la plus récente à la plus ancienne.
@@ -485,30 +509,39 @@ impl KeyForgeSession {
     ///
     /// `limit`, ici et ailleurs : le calcul le plus lourd accepté pour la phrase (`nil` : la
     /// limite conseillée). Au-delà, `refused` ; `inspectBackup` le dit d'avance.
+    #[uniffi::method(default(tracker = None))]
     pub fn verify_backup(
         &self,
         file: FilePath,
         phrase: SecretString,
         limit: Option<KeyCost>,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<BackupVerification> {
         self.call(|session, now| {
             let limit = limit.unwrap_or_default();
             let keyforge_core::BackupVerification { preview, known } =
-                session.verify_backup(&file, phrase.expose(), limit, now)?;
+                self.tracked(session, tracker, |session| {
+                    session.verify_backup(&file, phrase.expose(), limit, now)
+                })?;
             Ok(BackupVerification { preview: (&preview).into(), known })
         })
     }
 
     /// Ouvre une sauvegarde pour la restaurer : la lit et la vérifie **en entier**, ou échoue. Lit
     /// aussi celles de KeyForge 1.
+    #[uniffi::method(default(tracker = None))]
     pub fn open_backup(
         &self,
         file: FilePath,
         phrase: SecretString,
         limit: Option<KeyCost>,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<Arc<OpenedBackup>> {
         self.call(|session, now| {
-            let backup = session.open_backup(&file, phrase.expose(), limit.unwrap_or_default(), now)?;
+            let limit = limit.unwrap_or_default();
+            let backup = self.tracked(session, tracker, |session| {
+                session.open_backup(&file, phrase.expose(), limit, now)
+            })?;
             let preview = backup.preview().into();
             let backup = Arc::new(Slot::new(backup));
             self.attach(&backup);
@@ -527,26 +560,37 @@ impl KeyForgeSession {
     }
 
     /// Ce que restaurer cette sauvegarde changerait. N'écrit rien.
+    #[uniffi::method(default(tracker = None))]
     pub fn preview_restore(
         &self,
         backup: Arc<OpenedBackup>,
         strategy: RestoreStrategy,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<RestoreChanges> {
         self.call(|session, now| {
-            backup.backup.within_call(|backup| Ok(session.preview_restore(backup, strategy, now)?.into()))
+            backup.backup.within_call(|backup| {
+                let preview = |session: &mut Session| session.preview_restore(backup, strategy, now);
+                Ok(self.tracked(session, tracker, preview)?.into())
+            })
         })
     }
 
     /// Restaure : tout, ou rien. Le calcul est refait sur le contenu du moment. Ensuite, refaire
     /// l'instantané du remplissage automatique.
+    ///
+    /// Arrêtée une fois écrite (`verifying`), la restauration est faite : seule sa relecture manque, et
+    /// `verified` est faux.
+    #[uniffi::method(default(tracker = None))]
     pub fn restore_backup(
         &self,
         backup: Arc<OpenedBackup>,
         strategy: RestoreStrategy,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<RestoreReport> {
         self.call(|session, now| {
             backup.backup.within_call(|backup| {
-                let report = session.restore_backup(backup, strategy, now)?;
+                let restore = |session: &mut Session| session.restore_backup(backup, strategy, now);
+                let report = self.tracked(session, tracker, restore)?;
                 Ok(RestoreReport {
                     changes: report.changes.into(),
                     sessions_removed: report.sessions_removed,

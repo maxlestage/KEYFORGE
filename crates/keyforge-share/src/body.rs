@@ -67,8 +67,8 @@ impl Body {
         }
     }
 
-    /// Lit un texte déchiffré. Tout ce qui vient d'une enveloppe est validé.
-    pub(crate) fn decode(text: SecretString) -> Result<Self> {
+    /// Lit un texte déchiffré ([`crate::Received::text`]). Tout ce qui vient d'une enveloppe est validé.
+    pub fn decode(text: SecretString) -> Result<Self> {
         let Some((version, data)) = envelope(text.expose()) else {
             return Ok(Body::Text(text));
         };

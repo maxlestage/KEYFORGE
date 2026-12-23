@@ -3,7 +3,9 @@
 use crate::error::Result;
 use crate::items::SaveOutcome;
 use crate::session::KeyForgeSession;
+use crate::tracking::OperationTracker;
 use crate::types::{FilePath, Id, Millis};
+use std::sync::Arc;
 
 pub(crate) use keyforge_core::{DamagedFile, DocumentDetails, NewDocument};
 
@@ -78,9 +80,11 @@ impl KeyForgeSession {
         self.call(|session, _| session.verify_document(id))
     }
 
-    /// Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long.
-    pub fn damaged_documents(&self) -> Result<Vec<DamagedFile>> {
-        self.call(|session, _| session.damaged_documents())
+    /// Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long : `tracker` le
+    /// suit et l'arrête.
+    #[uniffi::method(default(tracker = None))]
+    pub fn damaged_documents(&self, tracker: Option<Arc<OperationTracker>>) -> Result<Vec<DamagedFile>> {
+        self.call(|session, _| self.tracked(session, tracker, |session| session.damaged_documents()))
     }
 
     /// Déchiffre un document dans une copie de travail, **en clair**. À effacer avec

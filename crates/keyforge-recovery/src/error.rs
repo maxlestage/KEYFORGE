@@ -9,6 +9,9 @@ pub enum RecoveryError {
     /// La source, la destination ou le disque a échoué.
     #[error("lecture ou écriture impossible ({0:?})")]
     Io(io::ErrorKind),
+    /// L'arrêt a été demandé.
+    #[error("opération annulée")]
+    Cancelled,
     /// Il ne reste plus assez de place.
     #[error("espace de stockage insuffisant")]
     NoSpace,
@@ -76,6 +79,7 @@ impl From<FilesError> for RecoveryError {
         match error {
             FilesError::Io(kind) => RecoveryError::Io(kind),
             FilesError::NoSpace => RecoveryError::NoSpace,
+            FilesError::Cancelled => RecoveryError::Cancelled,
             FilesError::NotRegular => RecoveryError::Io(io::ErrorKind::InvalidInput),
             FilesError::TooLarge | FilesError::Crypto(CryptoError::TooLarge) => {
                 RecoveryError::TooLarge("fichier")

@@ -20,6 +20,8 @@ keyforge-vault = { path = "../crates/keyforge-vault" }
 keyforge-files = { path = "../crates/keyforge-files" }
 keyforge-recovery = { path = "../crates/keyforge-recovery" }
 keyforge-share = { path = "../crates/keyforge-share" }
+keyforge-sync = { path = "../crates/keyforge-sync" }
+keyforge-core = { path = "../crates/keyforge-core" }
 keyforge-formats = { path = "../crates/keyforge-formats" }
 keyforge-auth = { path = "../crates/keyforge-auth" }
 keyforge-identity = { path = "../crates/keyforge-identity" }
@@ -42,6 +44,13 @@ bcrypt-pbkdf = { path = "stubs/bcrypt-pbkdf" }
 
 [profile.release]
 debug = 1
+
+[[bin]]
+name = "autofill"
+path = "fuzz_targets/autofill.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "backup"
@@ -123,6 +132,13 @@ bench = false
 [[bin]]
 name = "ssh_key"
 path = "fuzz_targets/ssh_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sync"
+path = "fuzz_targets/sync.rs"
 test = false
 doc = false
 bench = false

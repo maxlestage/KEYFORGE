@@ -26,3 +26,7 @@ tempfile.workspace = true
 # Exécuter les plans de restauration sur un vrai coffre : tests seulement.
 keyforge-storage.workspace = true
 keyforge-vault.workspace = true
+# Des enregistrements vrais dans les vecteurs figés : tests seulement.
+keyforge-identity.workspace = true
+keyforge-share.workspace = true
+keyforge-sync.workspace = true

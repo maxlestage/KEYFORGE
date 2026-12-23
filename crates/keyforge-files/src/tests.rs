@@ -1,6 +1,6 @@
 //! Le cycle de vie des fichiers chiffrés : aller-retour, altérations, interruptions.
 
-use crate::{BlobStore, FilesError, NewFile, OnExisting, READ_MAX};
+use crate::{BlobStore, FilesError, NewFile, OnExisting, READ_MAX, Tracker};
 use keyforge_crypto::hex;
 use keyforge_domain::{FileRecord, Id, SecretBytes};
 use keyforge_testkit::NOW;
@@ -326,12 +326,12 @@ fn copie_et_installation() {
     assert_eq!(store.read(&copy).unwrap().expose(), data);
 
     // Même identifiant et même clé, puis même identifiant sous une autre clé.
-    live.install(&store, &source, &source, OnExisting::Refuse).unwrap();
+    live.install(&store, &source, &source, OnExisting::Refuse, &Tracker::new()).unwrap();
     assert_eq!(live.read(&source).unwrap().expose(), data);
-    let again = live.install(&store, &source, &source, OnExisting::Refuse);
+    let again = live.install(&store, &source, &source, OnExisting::Refuse, &Tracker::new());
     assert_eq!(again, Err(FilesError::AlreadyExists));
     let rekeyed = FileRecord { key: copy.key.clone(), ..source.clone() };
-    live.install(&store, &source, &rekeyed, OnExisting::Replace).unwrap();
+    live.install(&store, &source, &rekeyed, OnExisting::Replace, &Tracker::new()).unwrap();
     live.verify(&rekeyed).unwrap();
     assert_eq!(live.verify(&source), Err(FilesError::Damaged));
 
@@ -341,11 +341,17 @@ fn copie_et_installation() {
     raw[CHUNK * 2] ^= 1;
     fs::write(path, raw).unwrap();
     let other = FileRecord { key: SecretBytes::new(vec![9; 32]), ..source.clone() };
-    assert_eq!(live.install(&store, &source, &other, OnExisting::Replace), Err(FilesError::Damaged));
+    assert_eq!(
+        live.install(&store, &source, &other, OnExisting::Replace, &Tracker::new()),
+        Err(FilesError::Damaged)
+    );
     live.verify(&rekeyed).unwrap();
     assert_eq!(names(&live).len(), 1);
     let lying = FileRecord { size: 1, ..other };
-    assert_eq!(live.install(&store, &source, &lying, OnExisting::Replace), Err(FilesError::Damaged));
+    assert_eq!(
+        live.install(&store, &source, &lying, OnExisting::Replace, &Tracker::new()),
+        Err(FilesError::Damaged)
+    );
 }
 
 #[test]

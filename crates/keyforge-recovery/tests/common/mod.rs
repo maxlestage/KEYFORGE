@@ -4,7 +4,7 @@
 
 use keyforge_crypto::brocolis::Cost;
 use keyforge_domain::{BackupMode, Document, FileRecord, Id, Item, Millis, Payload, Record};
-use keyforge_files::{BlobStore, NewFile};
+use keyforge_files::{BlobStore, NewFile, Tracker};
 use keyforge_recovery::{
     Backup, BackupOptions, Existing, RestorePlan, RestoreTarget, Settings, Strategy, VerifiedBackup,
     read_backup, write_backup,
@@ -109,7 +109,7 @@ impl Device {
         self.sweep();
         let existing = Existing { records: self.contents(), ..Existing::default() };
         let plan = backup.plan_restore(&existing, strategy, now);
-        plan.install_files(backup, &self.blobs).unwrap();
+        plan.install_files(backup, &self.blobs, &Tracker::new()).unwrap();
         if let Err(error) = self.write(&plan) {
             plan.rollback_files(&self.blobs).unwrap();
             return Err(error);

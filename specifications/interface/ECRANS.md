@@ -17,7 +17,11 @@ iPhone : cinq onglets. iPad : la même liste en barre latérale, avec les outils
 | **Réglages** | Sécurité et confidentialité, iCloud, apparence, remplissage automatique, à propos |
 
 L'app s'ouvre sur l'écran de démarrage, puis sur Générer si le coffre est verrouillé et n'est pas
-demandé : le générateur reste utilisable sans ouvrir le coffre, comme aujourd'hui.
+demandé : le générateur reste utilisable sans ouvrir le coffre, comme aujourd'hui. Un coffre à créer, à
+mettre à jour ou en panne s'ouvre sur l'Accueil.
+
+Les codes sont dans le Coffre (menu « … ») et sur l'Accueil ; la sécurité et les fuites, sur l'Accueil ;
+l'analyse d'un mot de passe, dans Générer.
 
 ## Les douze modules
 

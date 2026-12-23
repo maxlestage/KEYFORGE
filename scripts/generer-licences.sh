@@ -30,7 +30,7 @@ def text(package):
     if licence == "MPL-2.0":
         return mpl
     # Au choix, la licence MIT : son texte nomme les auteurs.
-    names = ["LICENSE-MIT", "LICENSE", "LICENSE.txt", "LICENSE.md"] if "MIT" in licence else ["LICENSE", "LICENSE-APACHE"]
+    names = ["LICENSE-MIT", "LICENSE-MIT.md", "LICENSE", "LICENSE.txt", "LICENSE.md"] if "MIT" in licence else ["LICENSE", "LICENSE-APACHE"]
     for name in names:
         path = os.path.join(folder, name)
         if os.path.exists(path):

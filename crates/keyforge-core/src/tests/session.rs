@@ -396,3 +396,26 @@ fn la_session_ne_garde_rien_que_la_base_ignore() {
     assert_eq!(engine.generation(), generation);
     assert!(BlobStore::new(dir.path().join("blobs")).unwrap().dir().exists());
 }
+
+/// Les vecteurs figés, un enregistrement de chaque type, s'ouvrent par la porte de l'app.
+#[test]
+fn les_vecteurs_figes_s_ouvrent() {
+    let vectors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/next");
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(vectors.join("keyforge.redb"), dir.path().join("keyforge.redb")).unwrap();
+    fs::create_dir(dir.path().join("blobs")).unwrap();
+    for blob in fs::read_dir(vectors.join("blobs")).unwrap() {
+        let blob = blob.unwrap();
+        fs::copy(blob.path(), dir.path().join("blobs").join(blob.file_name())).unwrap();
+    }
+    let keys = SessionKeys::from_slices(&[0x11; 32], &[0x22; 32], &[0x33; 32]).unwrap();
+    let mut session = Session::open(dir.path(), &keys, None, NOW).unwrap();
+    assert_eq!(session.waiting_messages().unwrap().len(), 3);
+    assert_eq!(session.share_sessions().unwrap().len(), 1);
+    assert!(session.damaged_documents().unwrap().is_empty());
+    assert!(session.verify().unwrap().missing_files.is_empty());
+    // L'état de la synchronisation se lit : effacer y laisse une trace.
+    let items: Vec<Id> =
+        session.items(&crate::ItemQuery::default()).unwrap().iter().map(|item| item.id).collect();
+    assert_eq!(session.purge(&items, NOW).unwrap(), items.len());
+}

@@ -1,9 +1,12 @@
 //! La reprise de KeyForge 1.
 
-use crate::error::Result;
+use crate::error::{Failure, Result};
+use crate::guard::contain;
 use crate::session::KeyForgeSession;
-use crate::types::{Count, Id, SecretBytes};
-use keyforge_core::{SymmetricKey, V1Sources};
+use crate::types::{Count, Id, SecretBytes, now};
+use keyforge_core::{SymmetricKey, UnreadableV1Source, V1Sources, unreadable_v1_sources};
+
+pub(crate) type KeyForge1Source = keyforge_core::V1Source;
 
 /// Ce que KeyForge 1 a laissé dans le trousseau. `nil` : l'élément **n'existe pas** ; un élément que
 /// le trousseau n'a pas pu lire doit arrêter l'app, pas devenir `nil`.
@@ -31,18 +34,79 @@ pub struct KeyForge1Sources {
 
 impl KeyForge1Sources {
     pub(crate) fn read(self) -> keyforge_core::Result<V1Sources> {
-        let key = |bytes: Option<SecretBytes>| {
-            bytes.map(|bytes| SymmetricKey::from_slice(bytes.expose())).transpose()
+        let (sources, unreadable) = self.read_each();
+        unreadable.into_iter().next().map_or(Ok(sources), |unreadable| Err(unreadable.error))
+    }
+
+    /// Les sources, sans les clés mal formées, rendues à part.
+    fn read_each(self) -> (V1Sources, Vec<UnreadableV1Source>) {
+        let mut unreadable = Vec::new();
+        let mut key = |source: KeyForge1Source, bytes: Option<SecretBytes>| {
+            let key = SymmetricKey::from_slice(bytes?.expose());
+            key.map_err(|error| {
+                unreadable.push(UnreadableV1Source { source, error: source.blame(error.into()) });
+            })
+            .ok()
         };
-        Ok(V1Sources {
+        let sources = V1Sources {
+            key: key(KeyForge1Source::Key, self.key),
+            cloud_key: key(KeyForge1Source::CloudKey, self.cloud_key),
             vault: self.vault,
-            key: key(self.key)?,
             cloud_vault: self.cloud_vault,
-            cloud_key: key(self.cloud_key)?,
             identity: self.identity,
             settings: self.settings,
-        })
+        };
+        (sources, unreadable)
     }
+}
+
+/// Une donnée laissée par KeyForge 1.
+#[uniffi::remote(Enum)]
+pub enum KeyForge1Source {
+    /// Le coffre de l'appareil.
+    Vault,
+    /// Sa clé.
+    Key,
+    /// Le coffre du trousseau iCloud.
+    CloudVault,
+    /// La clé du trousseau iCloud.
+    CloudKey,
+    /// L'identité post-quantique.
+    Identity,
+    /// Les réglages.
+    Settings,
+}
+
+/// Une source de KeyForge 1 qui ne se lit pas.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct UnreadableKeyForge1Source {
+    /// Laquelle. Une clé absente ou qui n'ouvre pas son coffre est nommée elle-même ; un coffre au chiffré
+    /// altéré ne s'en distingue pas.
+    pub source: KeyForge1Source,
+    /// Pourquoi ; le message nomme aussi la source.
+    pub failure: Failure,
+}
+
+/// **Toutes** les sources de KeyForge 1 qui ne se lisent pas, sans rien écrire : ce qui fait échouer
+/// `migrateKeyforge1`, qui ne nomme que la première, dans son message. Vide : elles se lisent toutes.
+#[uniffi::export]
+pub fn unreadable_keyforge_1_sources(sources: KeyForge1Sources) -> Result<Vec<UnreadableKeyForge1Source>> {
+    Ok(contain(|| {
+        let (sources, mut unreadable) = sources.read_each();
+        // Une clé mal formée est absente de `sources` : son coffre la nommerait une seconde fois.
+        for found in unreadable_v1_sources(&sources, now()) {
+            if unreadable.iter().all(|known| known.source != found.source) {
+                unreadable.push(found);
+            }
+        }
+        let each = unreadable.into_iter();
+        Ok(each
+            .map(|UnreadableV1Source { source, error }| UnreadableKeyForge1Source {
+                source,
+                failure: error.into(),
+            })
+            .collect())
+    })?)
 }
 
 /// Une remarque sur une entrée.
@@ -113,7 +177,8 @@ impl From<keyforge_core::MigrationReport> for MigrationReport {
 #[uniffi::export]
 impl KeyForgeSession {
     /// Reprend les données de KeyForge 1, puis les relit. Une source illisible arrête tout **avant
-    /// la moindre écriture**, et le message la nomme. Rejouer la reprise n'ajoute rien.
+    /// la moindre écriture**, et le message la nomme ; `unreadableKeyforge1Sources` les dit toutes.
+    /// Rejouer la reprise n'ajoute rien.
     ///
     /// Rien de KeyForge 1 n'est effacé ici. L'app ne le fait que si le rapport est `verified` **et**
     /// que le nouveau coffre a été rouvert avec succès lors d'un autre lancement.

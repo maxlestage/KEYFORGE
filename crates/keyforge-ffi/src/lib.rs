@@ -31,6 +31,7 @@ mod sharing;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod tracking;
 mod transfer;
 mod types;
 

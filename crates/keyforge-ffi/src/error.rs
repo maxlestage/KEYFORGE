@@ -56,6 +56,8 @@ pub enum ErrorCode {
     NotForMe,
     /// L'empreinte n'est pas celle attendue : peut-être une usurpation.
     FingerprintMismatch,
+    /// L'opération a été arrêtée à la demande de l'utilisateur. Rien n'a changé.
+    Cancelled,
     /// Un défaut de KeyForge.
     Internal,
 }

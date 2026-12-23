@@ -8,7 +8,7 @@ use crate::items::{
     VaultSummary,
 };
 use crate::types::{Count, FilePath, Id, Millis, SecretBytes, SecretString, now};
-use keyforge_core::{CoreError, Session};
+use keyforge_core::{CoreError, Session, Tracker};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -92,6 +92,10 @@ pub struct KeyForgeSession {
     /// Arrête la comparaison à une liste de fuites, qui peut durer des minutes.
     pub(crate) cancel: AtomicBool,
     opened: Mutex<Vec<Weak<dyn Closable>>>,
+    /// Le suivi de l'opération longue en cours.
+    pub(crate) running: Mutex<Option<Arc<Tracker>>>,
+    /// Vrai dès que `prepare_to_lock` est appelé : une opération longue s'arrête, ou ne commence pas.
+    pub(crate) interrupting: AtomicBool,
 }
 
 impl KeyForgeSession {
@@ -102,6 +106,8 @@ impl KeyForgeSession {
             closing: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
             opened: Mutex::default(),
+            running: Mutex::default(),
+            interrupting: AtomicBool::new(false),
         }))
     }
 
@@ -178,6 +184,8 @@ impl KeyForgeSession {
     /// disque, et ferme les sauvegardes et imports ouverts. Attend la fin de l'appel en cours ;
     /// ceux qui attendaient échouent. Rend la dernière génération, à ranger ; `nil` si la session
     /// était déjà fermée. Même en erreur, elle l'est.
+    ///
+    /// Pour ne pas attendre une opération longue : `prepareToLock` d'abord.
     pub fn lock(&self) -> Result<Option<u64>> {
         self.closing.store(true, Ordering::SeqCst);
         self.cancel.store(true, Ordering::SeqCst);
@@ -185,6 +193,17 @@ impl KeyForgeSession {
         self.close_opened();
         let Some(session) = session else { return Ok(None) };
         Ok(Some(contain(|| session.close(now()))?))
+    }
+
+    /// Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
+    /// vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
+    /// au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+    /// appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
+    ///
+    /// Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
+    /// plus aucune opération longue.
+    pub fn prepare_to_lock(&self) {
+        self.interrupt();
     }
 
     /// Le numéro du dernier changement.

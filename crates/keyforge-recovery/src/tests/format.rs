@@ -6,7 +6,7 @@ use crate::{
 };
 use keyforge_crypto::stream::{open_all, seal_all};
 use keyforge_crypto::{Context, SymmetricKey, hex, sha256};
-use keyforge_domain::{ItemKind, RecordKind};
+use keyforge_domain::{CustomField, ItemKind, Limits, RecordKind};
 use keyforge_files::FilesError;
 use proptest::prelude::*;
 use std::fs;
@@ -42,6 +42,21 @@ fn aller_retour_complet() {
     assert_eq!(restore_dirs(world.dir.path()), 1);
     drop(read);
     assert_eq!(restore_dirs(world.dir.path()), 0);
+}
+
+/// Les bornes d'un enregistrement piégé laissent passer le plus chargé que les règles permettent.
+#[test]
+fn les_plus_gros_enregistrements_permis_passent() {
+    let mut world = world(10);
+    let key = PublicKey { algorithm: PublicKeyAlgorithm::X509, bytes: vec![255; Limits::SECRET] };
+    world.backup.identities[0].public_keys = vec![key; 16];
+    let item = &mut world.backup.items[0];
+    item.tags = vec!["é".repeat(Limits::NAME / 2); Limits::LIST];
+    let field = CustomField { label: "a".into(), value: "\"\\".repeat(8192).into(), hidden: true };
+    item.fields = vec![field; Limits::LIST];
+    world.backup.validate().unwrap();
+    let read = world.reread(BackupMode::Archive);
+    assert_eq!(without_file_keys(read.contents()), without_file_keys(&world.backup));
 }
 
 #[test]

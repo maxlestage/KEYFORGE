@@ -409,29 +409,107 @@ fn same_identity(known: Vec<Identity>, new: &NewIdentity) -> Option<Identity> {
     })
 }
 
+/// Une donnée laissée par KeyForge 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum V1Source {
+    /// Le coffre de l'appareil.
+    Vault,
+    /// Sa clé.
+    Key,
+    /// Le coffre du trousseau iCloud.
+    CloudVault,
+    /// Sa clé.
+    CloudKey,
+    /// L'identité post-quantique.
+    Identity,
+    /// Les réglages.
+    Settings,
+}
+
+impl V1Source {
+    /// La même erreur, qui dit de quoi elle parle.
+    pub fn blame(self, error: CoreError) -> CoreError {
+        let fact = match self {
+            V1Source::Vault => "le coffre de KeyForge 1 sur cet appareil ne se lit pas",
+            V1Source::Key => "la clé du coffre de KeyForge 1 sur cet appareil ne l'ouvre pas",
+            V1Source::CloudVault => "le coffre iCloud de KeyForge 1 ne se lit pas",
+            V1Source::CloudKey => "la clé iCloud de KeyForge 1 n'ouvre pas son coffre iCloud",
+            V1Source::Identity => "l'identité de KeyForge 1 ne se lit pas",
+            V1Source::Settings => "les réglages de KeyForge 1 ne se lisent pas",
+        };
+        CoreError::new(error.code, format!("{fact} : {}", error.message))
+    }
+}
+
+/// Une source de KeyForge 1 qui ne se lit pas.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadableV1Source {
+    /// Laquelle. Quand un coffre est intact mais que sa clé ne l'ouvre pas, c'est la clé, présente ou non,
+    /// qui est nommée : un coffre dont le chiffré est altéré ne s'en distingue pas.
+    pub source: V1Source,
+    /// Pourquoi ; le message nomme aussi la source.
+    pub error: CoreError,
+}
+
+/// **Toutes** les sources qui ne se lisent pas, sans rien écrire : ce qui ferait échouer
+/// [`Session::migrate_v1`], qui ne nomme que la première. Vide : la reprise peut se faire.
+pub fn unreadable_v1_sources(sources: &V1Sources, now: Millis) -> Vec<UnreadableV1Source> {
+    [
+        load_local(sources).err(),
+        load_cloud(sources).err(),
+        load_identity(sources, now).err(),
+        load_settings(sources).err(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+type Read<T> = core::result::Result<T, UnreadableV1Source>;
+
+fn unreadable(source: V1Source) -> impl Fn(CoreError) -> UnreadableV1Source {
+    move |error| UnreadableV1Source { source, error: source.blame(error) }
+}
+
 /// Lit toutes les sources. La première illisible arrête tout, et l'erreur la nomme.
 fn load(sources: &V1Sources, now: Millis) -> Result<Loaded> {
-    let (key, cloud_key) = (sources.key.as_ref(), sources.cloud_key.as_ref());
-    Ok(Loaded {
-        local: load_vault(sources.vault.as_ref(), &[key, cloud_key])
-            .map_err(|error| named("le coffre de KeyForge 1 sur cet appareil", error))?,
-        // La clé commune est aussi gardée sur l'appareil.
-        cloud: load_vault(sources.cloud_vault.as_ref(), &[cloud_key, key])
-            .map_err(|error| named("le coffre iCloud de KeyForge 1", error))?,
-        identity: sources
-            .identity
-            .as_ref()
-            .map(|json| legacy::import_device(json, IDENTITY_NAME, now))
-            .transpose()
-            .map_err(|error| named("l'identité de KeyForge 1", error.into()))?
-            .map(|import| import.new),
-        settings: sources
-            .settings
-            .as_ref()
-            .map(|json| serde_json::from_str(json))
-            .transpose()
-            .map_err(|_| CoreError::new(ErrorCode::Damaged, "les réglages de KeyForge 1 sont illisibles"))?,
-    })
+    let load = || {
+        Ok::<_, UnreadableV1Source>(Loaded {
+            local: load_local(sources)?,
+            cloud: load_cloud(sources)?,
+            identity: load_identity(sources, now)?,
+            settings: load_settings(sources)?,
+        })
+    };
+    load().map_err(|unreadable| unreadable.error)
+}
+
+fn load_local(sources: &V1Sources) -> Read<VaultV1> {
+    let keys = [sources.key.as_ref(), sources.cloud_key.as_ref()];
+    load_vault(sources.vault.as_ref(), &keys).map_err(|error| in_vault(V1Source::Vault, V1Source::Key, error))
+}
+
+fn load_cloud(sources: &V1Sources) -> Read<VaultV1> {
+    // La clé commune est aussi gardée sur l'appareil.
+    let keys = [sources.cloud_key.as_ref(), sources.key.as_ref()];
+    load_vault(sources.cloud_vault.as_ref(), &keys)
+        .map_err(|error| in_vault(V1Source::CloudVault, V1Source::CloudKey, error))
+}
+
+fn in_vault(vault: V1Source, key: V1Source, error: CoreError) -> UnreadableV1Source {
+    unreadable(if error.code == ErrorCode::WrongKey { key } else { vault })(error)
+}
+
+fn load_identity(sources: &V1Sources, now: Millis) -> Read<Option<NewIdentity>> {
+    let Some(json) = &sources.identity else { return Ok(None) };
+    let import = legacy::import_device(json, IDENTITY_NAME, now);
+    import.map(|import| Some(import.new)).map_err(|error| unreadable(V1Source::Identity)(error.into()))
+}
+
+fn load_settings(sources: &V1Sources) -> Read<Option<serde_json::Map<String, serde_json::Value>>> {
+    let Some(json) = &sources.settings else { return Ok(None) };
+    let damaged = |_| CoreError::new(ErrorCode::Damaged, "ce n'est pas un objet JSON");
+    serde_json::from_str(json).map(Some).map_err(damaged).map_err(unreadable(V1Source::Settings))
 }
 
 /// Lit un coffre avec la première clé qui l'ouvre.
@@ -457,8 +535,4 @@ fn load_vault(data: Option<&SecretBytes>, keys: &[Option<&SymmetricKey>]) -> Res
         FormatError::Crypto(CryptoError::Decryption) => CryptoError::Decryption.into(),
         other => other.into(),
     })
-}
-
-fn named(source: &str, error: CoreError) -> CoreError {
-    CoreError::new(error.code, format!("{source} ne se lit pas : {}", error.message))
 }

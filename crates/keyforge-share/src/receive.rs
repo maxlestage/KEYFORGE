@@ -35,6 +35,8 @@ pub struct Sender {
 pub struct Received {
     /// Ce qu'il contient.
     pub body: Body,
+    /// Son texte déchiffré, à garder jusqu'à ce que l'utilisateur le range : [`Body::decode`] le relit.
+    pub text: SecretString,
     /// Qui l'a écrit.
     pub sender: Sender,
     /// L'identité à qui il était destiné.
@@ -132,8 +134,10 @@ pub fn receive(
             _ if contacts.iter().any(|c| c.id == record.contact) => Id::random(),
             _ => record.contact,
         };
+        let (body, text) = open(content)?;
         return Ok(Received {
-            body: body(content)?,
+            body,
+            text,
             sender,
             identity: record.identity,
             session: Some(session::store(record.id, contact, record.identity, &state, now)?),
@@ -166,8 +170,10 @@ pub fn receive(
                 };
                 (sender, Some(session::store(Id::random(), contact, key.identity, &state, now)?))
             };
+            let (body, text) = open(content)?;
             return Ok(Received {
-                body: body(content)?,
+                body,
+                text,
                 sender,
                 identity: key.identity,
                 session,
@@ -182,11 +188,23 @@ pub fn receive(
     })
 }
 
-fn body(content: Content) -> Result<Body> {
+fn open(content: Content) -> Result<(Body, SecretString)> {
     match content {
-        Content::Text(text) => Body::decode(SecretString::new(text)),
+        Content::Text(text) => {
+            let text = SecretString::new(text);
+            Ok((Body::decode(text.clone())?, text))
+        }
         Content::Distribution(_) => Err(ShareError::UnsupportedContent),
     }
+}
+
+/// L'expéditeur d'un message gardé, d'après les contacts **d'aujourd'hui**. Un contact révoqué depuis est
+/// rendu non vérifié : c'est à son état de dire le reste.
+pub fn recognize(identity_key: [u8; 32], contacts: &[Contact]) -> Sender {
+    identify(identity_key, contacts).unwrap_or_else(|_| {
+        let known = contact::find_by_identity(contacts, &identity_key);
+        sender(identity_key, known.map_or(Trust::Unknown, |contact| Trust::Unverified(contact.id)))
+    })
 }
 
 fn identify(peer: [u8; 32], contacts: &[Contact]) -> Result<Sender> {

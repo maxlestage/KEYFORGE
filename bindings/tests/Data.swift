@@ -32,7 +32,25 @@ import Foundation
     try equal(try other.login(id).password, "hunter2")
     try equal(try String(contentsOf: try other.exportDocument(id: document), encoding: .utf8), "contenu du contrat")
 
+    // Suivre, et arrêter depuis une autre tâche : rien ne reste.
+    let tracker = OperationTracker()
+    try equal(tracker.progress().step, .waiting)
+    _ = try session.verifyBackup(file: file, phrase: phrase, limit: nil, tracker: tracker)
+    try equal(tracker.progress().step, .finished)
+    try equal(tracker.progress().fraction, 1)
+    let stopped = OperationTracker()
+    stopped.cancel()
+    let partial = workspace.file("arretee.keyforge")
+    try fails(.cancelled) { try session.createBackup(file: partial, phrase: phrase, request: request, tracker: stopped) }
+    try check(stopped.isCancelled() && !FileManager.default.fileExists(atPath: partial.path))
+    try fails(.cancelled) { try other.openBackup(file: file, phrase: phrase, limit: nil, tracker: stopped) }
+    try fails(.cancelled) { try other.restoreBackup(backup: backup, strategy: .merge, tracker: stopped) }
+    try fails(.cancelled) { try session.damagedDocuments(tracker: stopped) }
+    try equal(try sweepUnfinishedBackups(directory: workspace.folder), 0)
+
     // Verrouiller ferme la sauvegarde ouverte.
+    other.prepareToLock()
+    try fails(.locked) { try other.damagedDocuments() }
     _ = try other.lock()
     let third = try workspace.session("encore")
     try fails(.locked) { try third.previewRestore(backup: backup, strategy: .merge) }
@@ -114,6 +132,8 @@ import Foundation
     wrong.key = SecretBytes(Data(repeating: 1, count: 32))
     try fails(.wrongKey) { try session.migrateKeyforge1(sources: wrong) }
     try equal(try session.active().count, 0)
+    try equal(try unreadableKeyforge1Sources(sources: wrong).map(\.source), [.key])
+    try check(try unreadableKeyforge1Sources(sources: sources).isEmpty)
 
     let report = try session.migrateKeyforge1(sources: sources)
     try check(report.verified && report.settings && report.identity != nil)

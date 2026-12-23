@@ -2,14 +2,17 @@
 //! essayé depuis Swift (`scripts/tester-pont-swift.sh`).
 
 use crate::backup::{BackupRequest, BackupScope, PassphraseCost};
+use crate::documents::NewDocument;
 use crate::error::{ErrorCode, KeyForgeError, Result};
 use crate::guard::{Slot, contain};
 use crate::items::{ItemFilter, ItemQuery, ItemState, Login, Payload, new_item};
+use crate::migration::{KeyForge1Source, KeyForge1Sources, unreadable_keyforge_1_sources};
 use crate::session::{KeyForgeSession, SessionKeys, generate_session_keys};
+use crate::tracking::{OperationStep, OperationTracker};
 use crate::transfer::ImportOptions;
 use keyforge_core::CoreError;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -42,8 +45,8 @@ fn verrouiller_ferme_tout() {
         cost: PassphraseCost::Minimum,
         without_damaged_files: false,
     };
-    session.create_backup(file.clone(), phrase.into(), request).unwrap();
-    let backup = session.open_backup(file, phrase.into(), None).unwrap();
+    session.create_backup(file.clone(), phrase.into(), request, None).unwrap();
+    let backup = session.open_backup(file, phrase.into(), None, None).unwrap();
     let csv = dir.path().join("import.csv");
     std::fs::write(&csv, "Title,URL,Username,Password,Notes,OTPAuth\nMail,https://exemple.fr,ada,x,,\n")
         .unwrap();
@@ -57,7 +60,7 @@ fn verrouiller_ferme_tout() {
     // Une session rouverte ne se sert pas des objets de l'ancienne.
     let session = KeyForgeSession::open(dir.path().join("KeyForge"), keys, Some(generation)).unwrap();
     let strategy = crate::backup::RestoreStrategy::Merge;
-    assert_eq!(code(session.preview_restore(backup, strategy)), Some(ErrorCode::Locked));
+    assert_eq!(code(session.preview_restore(backup, strategy, None)), Some(ErrorCode::Locked));
     assert_eq!(code(session.preview_import(import, vault)), Some(ErrorCode::Locked));
     let query = ItemQuery {
         filter: ItemFilter { state: ItemState::Active, ..ItemFilter::default() },
@@ -155,4 +158,104 @@ fn les_appels_simultanes_se_suivent() {
         .collect();
     writers.into_iter().for_each(|writer| writer.join().unwrap());
     assert_eq!(session.vaults().unwrap()[0].active, 40);
+}
+
+/// Verrouiller en arrêtant : le document fait durer la sauvegarde bien plus longtemps que l'essai.
+#[test]
+fn verrouiller_arrete_une_sauvegarde() {
+    let (dir, keys, session) = session();
+    let vault = session.vaults().unwrap()[0].id;
+    let film = dir.path().join("film.mov");
+    std::fs::File::create(&film).unwrap().set_len(200 << 20).unwrap();
+    let document = NewDocument { vault, mime: String::new(), title: String::new(), file_name: String::new() };
+    session.add_document(film, document).unwrap();
+    let out = dir.path().join("sauvegarde");
+    std::fs::create_dir(&out).unwrap();
+    let request = BackupRequest {
+        scope: BackupScope::Complete,
+        cost: PassphraseCost::Minimum,
+        without_damaged_files: false,
+    };
+    let tracker = OperationTracker::new();
+    let backup = thread::spawn({
+        let (session, tracker, file) = (session.clone(), tracker.clone(), out.join("copie.keyforge"));
+        move || session.create_backup(file, "une phrase assez longue".into(), request, Some(tracker))
+    });
+    let start = Instant::now();
+    while tracker.progress().step != OperationStep::Writing || tracker.progress().done == 0 {
+        assert!(start.elapsed() < Duration::from_secs(60), "la sauvegarde n'a pas commencé");
+        thread::yield_now();
+    }
+    let progress = tracker.progress();
+    assert!(progress.total >= 200 << 20 && progress.fraction < 1.0, "{progress:?}");
+    session.prepare_to_lock();
+    let generation = session.lock().unwrap();
+    assert_eq!(code(backup.join().unwrap()), Some(ErrorCode::Locked));
+    assert!(tracker.is_cancelled());
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+
+    let session = KeyForgeSession::open(dir.path().join("KeyForge"), keys, generation).unwrap();
+    // Demandé par l'utilisateur, coffre ouvert, l'arrêt se dit autrement ; il peut précéder l'appel.
+    let tracker = OperationTracker::new();
+    tracker.cancel();
+    assert_eq!(code(session.damaged_documents(Some(tracker))), Some(ErrorCode::Cancelled));
+    assert!(session.damaged_documents(None).unwrap().is_empty());
+}
+
+/// Le verrouillage annoncé à n'importe quel instant, pendant que d'autres tâches lisent le suivi et lancent
+/// des opérations : rien ne se bloque, et chacune finit bien ou dit `locked`, jamais « annulée ».
+#[test]
+fn annoncer_le_verrouillage_a_tout_instant() {
+    let (dir, keys, session) = session();
+    let vault = session.vaults().unwrap()[0].id;
+    let film = dir.path().join("film.mov");
+    std::fs::write(&film, vec![7; 1 << 20]).unwrap();
+    let document = NewDocument { vault, mime: String::new(), title: String::new(), file_name: String::new() };
+    session.add_document(film, document).unwrap();
+    let mut generation = session.lock().unwrap();
+    for round in 0..40 {
+        let session = KeyForgeSession::open(dir.path().join("KeyForge"), keys.clone(), generation).unwrap();
+        let (done, finished) = mpsc::channel();
+        for _ in 0..3 {
+            let (session, done) = (session.clone(), done.clone());
+            thread::spawn(move || {
+                let outcome = loop {
+                    let tracker = OperationTracker::new();
+                    let result = session.damaged_documents(Some(tracker.clone()));
+                    assert_eq!(tracker.progress().fraction.clamp(0.0, 1.0), tracker.progress().fraction);
+                    if let Some(code) = code(result) {
+                        break code;
+                    }
+                };
+                done.send(outcome).unwrap();
+            });
+        }
+        thread::sleep(Duration::from_micros(round * 150));
+        session.prepare_to_lock();
+        generation = session.lock().unwrap();
+        for _ in 0..3 {
+            let outcome = finished.recv_timeout(Duration::from_secs(30)).expect("interblocage");
+            assert_eq!(outcome, ErrorCode::Locked);
+        }
+    }
+}
+
+#[test]
+fn chaque_source_illisible_de_keyforge_1_est_nommee() {
+    let sources = KeyForge1Sources {
+        vault: Some(b"{".as_slice().into()),
+        key: Some(b"courte".as_slice().into()),
+        cloud_key: Some([1; 32].as_slice().into()),
+        identity: Some(b"{}".as_slice().into()),
+        ..KeyForge1Sources::default()
+    };
+    let unreadable = unreadable_keyforge_1_sources(sources.clone()).unwrap();
+    let named: Vec<_> = unreadable.iter().map(|unreadable| unreadable.source).collect();
+    assert_eq!(named, [KeyForge1Source::Key, KeyForge1Source::Vault, KeyForge1Source::Identity]);
+    let (_dir, _, session) = session();
+    let Err(KeyForgeError::Core { code, message }) = session.migrate_keyforge_1(sources) else {
+        panic!("une source illisible a été acceptée")
+    };
+    assert_eq!((code, &message), (unreadable[0].failure.code, &unreadable[0].failure.message));
+    assert!(unreadable_keyforge_1_sources(KeyForge1Sources::default()).unwrap().is_empty());
 }

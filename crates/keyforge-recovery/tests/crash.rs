@@ -30,7 +30,7 @@ fn restauration_interrompue_a_chaque_ecriture() {
         let before = device.contents();
         let existing = Existing { records: before.clone(), ..Existing::default() };
         let plan = backup.plan_restore(&existing, Strategy::Replace, later(1));
-        plan.install_files(&backup, &device.blobs).unwrap();
+        plan.install_files(&backup, &device.blobs, &keyforge_files::Tracker::new()).unwrap();
         disk.fail_after(step, if step % 2 == 0 { Fault::Torn } else { Fault::DiskFull });
         let done = device.write(&plan);
         disk.heal();

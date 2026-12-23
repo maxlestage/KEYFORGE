@@ -58,6 +58,12 @@ impl<'c, 'tx> Change<'c, 'tx> {
         }
     }
 
+    /// La dernière ouverture d'il y a au moins `days` jours, d'après le journal.
+    pub(crate) fn last_opening_before(&self, days: u64) -> Option<Millis> {
+        let opened = self.journal.iter().filter(|event| event.kind == EventKind::Unlocked);
+        opened.map(|event| event.at).filter(|at| at.plus_days(days) <= self.now).max()
+    }
+
     /// Vrai si une ligne a été inscrite.
     pub(crate) fn logged(&self) -> bool {
         self.logged

@@ -3,8 +3,8 @@
 #![no_main]
 
 use keyforge_domain::{
-    BackupRecord, Contact, Event, FileRecord, Id, Identity, Item, KeyMaterial, Project, Record, Revision,
-    Settings, ShareSession, Vault,
+    BackupRecord, Contact, Event, FileRecord, Id, Identity, Item, KeyMaterial, Message, Project, Record,
+    Revision, Settings, ShareSession, SyncPart, Vault,
 };
 use keyforge_fuzz::{NOW, VAULT, login, mode};
 use keyforge_generator::analyze;
@@ -133,6 +133,8 @@ fn write(tx: &mut VaultTx<'_>, line: &[u8]) {
         b"10" => put::<FileRecord>(tx, json),
         b"11" => put::<Project>(tx, json),
         b"12" => put::<Settings>(tx, json),
+        b"13" => put::<SyncPart>(tx, json),
+        b"14" => put::<Message>(tx, json),
         _ => {}
     }
 }

@@ -12,9 +12,6 @@ pub(crate) const MAX_HEADER: usize = 64 * 1024;
 pub(crate) const MAX_MANIFEST: usize = 16 * 1024 * 1024;
 /// La taille maximale des réglages.
 pub(crate) const MAX_SETTINGS: usize = 1024 * 1024;
-/// La taille maximale d'une section d'enregistrements, seule partie gardée en mémoire. Elle
-/// vaut à l'écriture comme à la lecture : on n'écrit pas ce qu'on ne saurait pas relire.
-pub(crate) const MAX_RECORDS: usize = 256 * 1024 * 1024;
 /// La taille maximale d'un nom de section.
 pub(crate) const MAX_NAME: usize = 64;
 

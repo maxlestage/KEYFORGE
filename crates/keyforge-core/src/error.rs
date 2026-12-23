@@ -74,6 +74,8 @@ pub enum ErrorCode {
     NotForMe,
     /// L'empreinte n'est pas celle attendue : peut-être une usurpation.
     FingerprintMismatch,
+    /// L'opération a été arrêtée à la demande de l'utilisateur. Rien n'a changé.
+    Cancelled,
     /// Un défaut de KeyForge.
     Internal,
 }
@@ -228,6 +230,7 @@ impl From<FilesError> for CoreError {
             FilesError::Missing | FilesError::Damaged | FilesError::Crypto(_) => ErrorCode::Damaged,
             FilesError::AlreadyExists => ErrorCode::AlreadyExists,
             FilesError::NotRegular => ErrorCode::Refused,
+            FilesError::Cancelled => ErrorCode::Cancelled,
         };
         CoreError::of(code, error)
     }
@@ -286,6 +289,7 @@ impl From<RecoveryError> for CoreError {
             RecoveryError::NoSpace | RecoveryError::File { reason: FilesError::NoSpace, .. } => {
                 ErrorCode::StorageFull
             }
+            RecoveryError::Cancelled => ErrorCode::Cancelled,
             RecoveryError::NotABackup | RecoveryError::Parameters => ErrorCode::Unsupported,
             RecoveryError::NewerVersion => ErrorCode::NewerVersion,
             RecoveryError::TooLarge(_) => ErrorCode::TooLarge,

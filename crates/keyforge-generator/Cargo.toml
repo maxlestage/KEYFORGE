@@ -20,6 +20,8 @@ serde.workspace = true
 data-encoding.workspace = true
 # Découpe en caractères visibles (graphèmes), comme le `Character` de Swift.
 unicode-segmentation = "1"
+# « é » d'un caractère ou de deux : le même, pour l'analyse d'un mot de passe.
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 proptest.workspace = true

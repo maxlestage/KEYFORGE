@@ -2,7 +2,7 @@
 //! être resté sous KeyForge 1, et continuer d'y écrire.
 
 use super::merge::{self, Seen};
-use super::{MigrationReport, Run, V1Sources, Written, check, load_vault, named};
+use super::{MigrationReport, Run, V1Sources, Written, check, load_cloud};
 use crate::change::Change;
 use crate::{CoreError, Result, Session};
 use keyforge_domain::{Id, Item, Millis};
@@ -30,9 +30,7 @@ impl OldCloud {
         if sources.cloud_vault.is_none() {
             return Ok(None);
         }
-        let keys = [sources.cloud_key.as_ref(), sources.key.as_ref()];
-        let cloud = load_vault(sources.cloud_vault.as_ref(), &keys)
-            .map_err(|error| named("le coffre iCloud de KeyForge 1", error))?;
+        let cloud = load_cloud(sources).map_err(|unreadable| unreadable.error)?;
         let engine = session.engine()?;
         let home = engine.vaults().first().map(|vault| vault.id).ok_or_else(CoreError::not_found)?;
         let mut report = MigrationReport::default();

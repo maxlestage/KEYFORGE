@@ -325,17 +325,21 @@ impl Session {
     }
 
     /// Supprime une identité, ses clés privées et ses conversations. À l'appelant de l'avoir
-    /// fait confirmer : ce qui lui était destiné devient illisible. Refusé tant qu'une entrée
-    /// hors de la corbeille y renvoie.
+    /// fait confirmer : ce qui lui était destiné devient illisible. Refusé tant qu'une entrée y
+    /// renvoie, corbeille comprise : restaurée, elle ne renverrait plus à rien.
     pub fn delete_identity(&mut self, id: Id, now: Millis) -> Result<()> {
         self.identity_record(id)?;
         let engine = self.engine()?;
-        let cited = engine.items(&ItemFilter::everything());
-        if cited.iter().any(|item| {
-            item.trashed_at.is_none()
-                && matches!(&item.payload, Payload::Identity(reference) if reference.identity == id)
-        }) {
+        let mut citing = engine.items(&ItemFilter::everything());
+        citing.retain(|item| matches!(&item.payload, Payload::Identity(cited) if cited.identity == id));
+        if citing.iter().any(|item| item.trashed_at.is_none()) {
             return Err(refused("une entrée du coffre renvoie à cette identité : l'effacer d'abord"));
+        }
+        if !citing.is_empty() {
+            return Err(refused(
+                "une entrée de la corbeille renvoie à cette identité : l'effacer définitivement d'abord, \
+                 ou vider la corbeille",
+            ));
         }
         let keys = engine.all::<KeyMaterial>()?;
         let sessions = engine.all::<ShareSession>()?;

@@ -37,7 +37,8 @@ impl Kind {
             | RecordKind::Event
             | RecordKind::Backup
             | RecordKind::File
-            | RecordKind::Sync => None,
+            | RecordKind::Sync
+            | RecordKind::Message => None,
         }
     }
 }

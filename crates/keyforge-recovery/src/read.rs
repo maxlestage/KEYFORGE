@@ -2,11 +2,12 @@ use crate::backup::{Backup, FileEntry, count};
 use crate::buffer::{Metered, SecretBuffer};
 use crate::format::{
     CONTACTS, END, FILES, Header, IDENTITIES, ITEMS, KEYS, MAGIC, MANIFEST, MAX_HEADER, MAX_MANIFEST,
-    MAX_NAME, MAX_RECORDS, MAX_SETTINGS, Manifest, PROJECTS, REVISIONS, SCHEMA, SETTINGS, SectionDigest,
-    VAULTS, VERSION, file_section,
+    MAX_NAME, MAX_SETTINGS, Manifest, PROJECTS, REVISIONS, SCHEMA, SETTINGS, SectionDigest, VAULTS, VERSION,
+    file_section,
 };
+use crate::records::{Budget, Lists, read_array};
 use crate::staging::Staging;
-use crate::{Preview, RecoveryError, Result};
+use crate::{Preview, RecoveryError, Result, Settings};
 use keyforge_crypto::brocolis::{protected_key_cost, unprotect_key};
 use keyforge_crypto::{Context, CryptoError, Sha256Hasher, SymmetricKey, constant_time_eq, hex, sha256};
 use keyforge_domain::{BackupMode, FileRecord, Id, Item, Millis, SecretBytes, Vault};
@@ -102,17 +103,17 @@ pub fn verify_backup(mut reader: impl Read, phrase: &str) -> Result<Preview> {
 /// entre dans le contexte du flux : l'en-tête est ainsi authentifié en entier.
 pub(crate) fn open_header<R: Read>(reader: R, phrase: &str) -> Result<(SymmetricKey, [u8; 32], Metered<R>)> {
     let mut reader = Metered::new(reader);
-    let magic: [u8; 16] = read_array(&mut reader)?.ok_or(RecoveryError::NotABackup)?;
+    let magic: [u8; 16] = read_bytes(&mut reader)?.ok_or(RecoveryError::NotABackup)?;
     if &magic != MAGIC {
         return Err(RecoveryError::NotABackup);
     }
-    let version = u16::from_be_bytes(read_array(&mut reader)?.ok_or(RecoveryError::Damaged)?);
+    let version = u16::from_be_bytes(read_bytes(&mut reader)?.ok_or(RecoveryError::Damaged)?);
     match version {
         VERSION => {}
         0 => return Err(RecoveryError::Malformed("version")),
         _ => return Err(RecoveryError::NewerVersion),
     }
-    let len = u32::from_be_bytes(read_array(&mut reader)?.ok_or(RecoveryError::Damaged)?);
+    let len = u32::from_be_bytes(read_bytes(&mut reader)?.ok_or(RecoveryError::Damaged)?);
     // Vérifié avant toute allocation.
     let len = usize::try_from(len)
         .ok()
@@ -167,19 +168,21 @@ pub(crate) fn read_body<R: Read>(
     };
     manifest.check()?;
 
+    let budget = &mut Budget::new();
+    budget.manifest(&manifest)?;
     let mut digests = manifest.sections.iter();
     let mut backup = Backup {
-        vaults: body.records(digests.next(), VAULTS)?,
-        items: body.records(digests.next(), ITEMS)?,
-        revisions: body.records(digests.next(), REVISIONS)?,
-        identities: body.records(digests.next(), IDENTITIES)?,
-        keys: body.records(digests.next(), KEYS)?,
-        contacts: body.records(digests.next(), CONTACTS)?,
-        projects: body.records(digests.next(), PROJECTS)?,
-        settings: body.json(digests.next(), SETTINGS, serde_json::Map::len)?,
+        vaults: body.records(digests.next(), VAULTS, budget)?,
+        items: body.records(digests.next(), ITEMS, budget)?,
+        revisions: body.records(digests.next(), REVISIONS, budget)?,
+        identities: body.records(digests.next(), IDENTITIES, budget)?,
+        keys: body.records(digests.next(), KEYS, budget)?,
+        contacts: body.records(digests.next(), CONTACTS, budget)?,
+        projects: body.records(digests.next(), PROJECTS, budget)?,
+        settings: body.settings(digests.next())?,
         files: Vec::new(),
     };
-    let entries: Vec<FileEntry> = body.records(digests.next(), FILES)?;
+    let entries: Vec<FileEntry> = body.records(digests.next(), FILES, budget)?;
     if manifest.mode != BackupMode::Archive && !backup.revisions.is_empty() {
         return Err(RecoveryError::Malformed("historique inattendu"));
     }
@@ -202,31 +205,44 @@ pub(crate) fn read_body<R: Read>(
     Ok((manifest, backup, preview))
 }
 
-fn read_array<const N: usize>(reader: &mut impl Read) -> Result<Option<[u8; N]>> {
+fn read_bytes<const N: usize>(reader: &mut impl Read) -> Result<Option<[u8; N]>> {
     let mut out = [0u8; N];
     Ok((read_full(reader, &mut out)? == N).then_some(out))
 }
 
 /// Le clair du flux, découpé en sections.
-struct Body<R: Read> {
+pub(crate) struct Body<R: Read> {
     stream: OpenReader<R>,
     chunk: Zeroizing<Vec<u8>>,
     position: usize,
 }
 
 impl<R: Read> Body<R> {
-    /// Les octets suivants : au moins un, au plus `max` (non nul). `None` : fin du flux.
-    fn next(&mut self, max: u64) -> Result<Option<&[u8]>> {
-        while self.position >= self.chunk.len() {
+    /// Les octets suivants, sans avancer : au moins un, au plus `max`. `None` : fin du flux, ou `max` nul.
+    pub(crate) fn peek(&mut self, max: u64) -> Result<Option<&[u8]>> {
+        while self.position >= self.chunk.len() && max > 0 {
             let Some(chunk) = self.stream.next_chunk()? else { return Ok(None) };
             self.chunk = chunk;
             self.position = 0;
         }
-        let start = self.position;
-        let room = self.chunk.len().saturating_sub(start);
-        let end = start.saturating_add(usize::try_from(max).unwrap_or(usize::MAX).min(room));
+        let part = self.chunk.get(self.position..).unwrap_or_default();
+        let len = usize::try_from(max).unwrap_or(usize::MAX).min(part.len());
+        Ok(part.get(..len).filter(|part| !part.is_empty()))
+    }
+
+    /// Avance de `len` octets déjà vus par [`Body::peek`], et les ajoute à l'empreinte.
+    pub(crate) fn consume(&mut self, len: usize, hasher: &mut Sha256Hasher) {
+        let end = self.position.saturating_add(len);
+        hasher.update(self.chunk.get(self.position..end).unwrap_or_default());
         self.position = end;
-        Ok(self.chunk.get(start..end))
+    }
+
+    /// Les octets suivants : au moins un, au plus `max`. `None` : fin du flux.
+    fn next(&mut self, max: u64) -> Result<Option<&[u8]>> {
+        let Some(len) = self.peek(max)?.map(<[u8]>::len) else { return Ok(None) };
+        let start = self.position;
+        self.position = start.saturating_add(len);
+        Ok(self.chunk.get(start..self.position))
     }
 
     /// Donne à `consume` exactement `len` octets, par morceaux.
@@ -270,35 +286,32 @@ impl<R: Read> Body<R> {
         Ok(u64::from_be_bytes(len))
     }
 
-    /// Une section JSON, conforme à ce que le manifeste annonce.
-    fn json<T: DeserializeOwned>(
-        &mut self,
-        digest: Option<&SectionDigest>,
-        name: &'static str,
-        len_of: impl Fn(&T) -> usize,
-    ) -> Result<T> {
+    /// Les réglages, conformes à ce que le manifeste annonce. Assez petits pour être lus d'un bloc.
+    fn settings(&mut self, digest: Option<&SectionDigest>) -> Result<Settings> {
         let digest = digest.ok_or(RecoveryError::Malformed("manifeste"))?;
-        let max = if name == SETTINGS { MAX_SETTINGS } else { MAX_RECORDS };
-        let len = self.section(name, max)?;
+        let len = self.section(SETTINGS, MAX_SETTINGS)?;
         let bytes = self.collect(len)?;
-        if !same_digest(&sha256(bytes.as_slice()), &digest.sha256) {
-            return Err(RecoveryError::Malformed("empreinte de section"));
-        }
-        // Le message de `serde_json` peut citer une valeur : il n'est pas transmis.
-        let value: T = serde_json::from_slice(bytes.as_slice())
+        same_digest(&sha256(bytes.as_slice()), digest)?;
+        let value: Settings = serde_json::from_slice(bytes.as_slice())
             .map_err(|_| RecoveryError::Malformed("enregistrement"))?;
-        if count(len_of(&value)) != digest.count {
+        if count(value.len()) != digest.count {
             return Err(RecoveryError::Malformed("nombre d'enregistrements"));
         }
         Ok(value)
     }
 
-    fn records<T: DeserializeOwned>(
+    /// Une section d'enregistrements, conforme à ce que le manifeste annonce.
+    fn records<T: DeserializeOwned + Lists>(
         &mut self,
         digest: Option<&SectionDigest>,
         name: &'static str,
+        budget: &mut Budget,
     ) -> Result<Vec<T>> {
-        self.json(digest, name, Vec::len)
+        let digest = digest.ok_or(RecoveryError::Malformed("manifeste"))?;
+        let len = self.section_header(name)?;
+        let (records, actual) = read_array(self, len, digest.count, budget)?;
+        same_digest(&actual, digest)?;
+        Ok(records)
     }
 
     /// Un fichier joint : vérifié, et rangé dans `staging` s'il est donné.
@@ -314,7 +327,7 @@ impl<R: Read> Body<R> {
                 hasher.update(part);
                 Ok(())
             })?;
-            return if same_digest(&hasher.finalize(), &file.sha256) {
+            return if is_digest(&hasher.finalize(), &file.sha256) {
                 Ok(())
             } else {
                 Err(RecoveryError::Malformed("empreinte de fichier"))
@@ -347,6 +360,14 @@ impl<R: Read> Body<R> {
     }
 }
 
-fn same_digest(actual: &[u8; 32], expected: &str) -> bool {
+fn same_digest(actual: &[u8; 32], expected: &SectionDigest) -> Result<()> {
+    if is_digest(actual, &expected.sha256) {
+        Ok(())
+    } else {
+        Err(RecoveryError::Malformed("empreinte de section"))
+    }
+}
+
+fn is_digest(actual: &[u8; 32], expected: &str) -> bool {
     constant_time_eq(hex(actual).as_bytes(), expected.as_bytes())
 }

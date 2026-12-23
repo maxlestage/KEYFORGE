@@ -1,6 +1,7 @@
 use crate::{StrengthLevel, crack_seconds, describe_seconds};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 use zeroize::Zeroizing;
 
@@ -104,7 +105,8 @@ const ROWS: [&str; 8] =
 /// L'estimation part de la taille de l'alphabet et de la longueur, puis retire ce qu'un
 /// attaquant essaie d'abord : mots de passe courants, caractères répétés, suites (`abc`,
 /// `123`) et rangées du clavier. Un « caractère » est un caractère visible (graphème),
-/// comme dans KeyForge 1 : un emoji composé ou un accent décomposé compte pour un.
+/// comme dans KeyForge 1 : un emoji composé ou un accent décomposé compte pour un. Un accent, composé
+/// ou décomposé, donne le même résultat ; c'est à un site que les deux font deux mots de passe.
 pub fn analyze(password: &str) -> PasswordAnalysis {
     let count = password.graphemes(true).count();
     if count == 0 {
@@ -187,13 +189,19 @@ struct Lowered {
 
 impl Lowered {
     fn new(password: &str, count: usize) -> Self {
-        // Une minuscule tient au plus en une fois et demie sa majuscule (İ) : jamais
-        // d'agrandissement, donc pas de copie non effacée.
-        let mut text = Zeroizing::new(String::with_capacity(password.len().saturating_mul(2)));
+        // Une forme composée tient au plus en trois fois l'original, et une minuscule en une fois et
+        // demie sa majuscule (İ) : jamais d'agrandissement, donc pas de copie non effacée.
+        let mut text = Zeroizing::new(String::with_capacity(password.len().saturating_mul(5)));
         let mut sizes = Vec::with_capacity(count);
         for grapheme in password.graphemes(true) {
             let start = text.len();
-            text.extend(grapheme.chars().flat_map(char::to_lowercase));
+            // Composés, le point d'interrogation et l'accent grave grecs deviendraient « ; » et « ` » :
+            // KeyForge 1 les distinguait.
+            if grapheme.is_ascii() || grapheme.nfc().all(|c| c.is_ascii()) {
+                text.extend(grapheme.chars().flat_map(char::to_lowercase));
+            } else {
+                text.extend(grapheme.nfc().flat_map(char::to_lowercase));
+            }
             sizes.push(text.len() - start);
         }
         Lowered { text, sizes }
@@ -345,7 +353,45 @@ mod tests {
         }
     }
 
+    /// Un mot de passe se tape avec des accents composés, et arrive d'un fichier avec des accents
+    /// décomposés : le jugement est le même.
+    #[test]
+    fn accents_composes_ou_non() {
+        for password in ["\u{e9}\u{e9}\u{e9}\u{e9}", "\u{c9}t\u{e9}\u{c9}t\u{e9}", "\u{1e69}\u{212b}\u{ac00}"]
+        {
+            let composed: String = password.nfc().collect();
+            let decomposed: String = password.nfd().collect();
+            assert_ne!(composed, decomposed);
+            assert_eq!(analyze(&composed), analyze(&decomposed), "{password}");
+            // Mêlés dans un même mot de passe, ils se répètent aussi.
+            assert!(analyze(&format!("{composed}{decomposed}")).has_patterns, "{password}");
+        }
+    }
+
+    /// Trois signes ont un sosie ASCII pour seule décomposition. Ce ne sont pas des accents : ils restent
+    /// d'un autre alphabet, comme dans KeyForge 1.
+    fn has_ascii_twin(c: char) -> bool {
+        !c.is_ascii() && core::iter::once(c).nfd().all(|c| c.is_ascii())
+    }
+
+    #[test]
+    fn les_sosies_de_l_ascii_restent_distincts() {
+        let twins: Vec<char> = (char::MIN..=char::MAX).filter(|c| has_ascii_twin(*c)).collect();
+        assert_eq!(twins, ['\u{37e}', '\u{1fef}', '\u{212a}']);
+        for twin in twins {
+            let ascii: String = core::iter::once(twin).nfd().collect();
+            assert!(analyze(&format!("A{twin}0")).bits > analyze(&format!("A{ascii}0")).bits);
+        }
+    }
+
     proptest! {
+        #[test]
+        fn un_accent_compte_pareil(password in "\\PC{0,30}") {
+            prop_assume!(!password.chars().any(has_ascii_twin));
+            let decomposed: String = password.nfd().collect();
+            prop_assert_eq!(analyze(&password), analyze(&decomposed));
+        }
+
         #[test]
         fn jamais_de_panique(password in "\\PC{0,60}|(?s:.){0,60}") {
             let analysis = analyze(&password);

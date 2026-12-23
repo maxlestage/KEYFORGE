@@ -1,7 +1,7 @@
 //! Les contacts, et ce qu'on s'envoie.
 
 use crate::error::{Failure, Result};
-use crate::items::{CustomField, Payload};
+use crate::items::{CustomField, ItemKind, Payload};
 use crate::session::KeyForgeSession;
 use crate::types::{FilePath, Id, Millis, SecretBytes, SecretString};
 
@@ -176,7 +176,8 @@ pub struct MessageSender {
     pub trust: SenderTrust,
 }
 
-/// Un message ouvert. Il est déjà marqué comme lu : le montrer ou le ranger aussitôt.
+/// Un message ouvert. Il est déjà marqué comme lu ; son contenu attend dans le coffre jusqu'à
+/// `settleMessage`, à appeler une fois qu'il est rangé, ou refusé.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReceivedMessage {
     /// Ce qu'il contient.
@@ -185,6 +186,73 @@ pub struct ReceivedMessage {
     pub sender: MessageSender,
     /// L'identité à qui il était destiné.
     pub identity: Id,
+    /// L'identifiant sous lequel il attend. Toujours présent dans ce que rend le cœur.
+    #[uniffi(default = None)]
+    pub waiting: Option<Id>,
+}
+
+/// Ce qu'une liste montre d'un message en attente. Sans secret.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WaitingContent {
+    /// Un texte.
+    Text,
+    /// Une entrée.
+    Item {
+        /// Son titre.
+        title: String,
+        /// Son type.
+        kind: ItemKind,
+    },
+    /// Un fichier, dont l'exemplaire chiffré voyage à part.
+    File {
+        /// Son nom.
+        file_name: String,
+        /// Son type MIME.
+        mime: String,
+        /// Sa taille en clair, en octets.
+        size: u64,
+        /// Le nom sous lequel l'expéditeur a envoyé le fichier chiffré.
+        blob_name: String,
+    },
+}
+
+/// Un message reçu qui attend d'être rangé. Sans secret.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct WaitingMessage {
+    /// L'identifiant.
+    pub id: Id,
+    /// Quand il a été ouvert.
+    pub received_at: Millis,
+    /// Jusqu'à quand il attend : à annoncer. Il s'efface dans la semaine qui suit, et le journal le dit.
+    pub expires_at: Millis,
+    /// L'identité à qui il était destiné.
+    pub identity: Id,
+    /// Qui l'a écrit, d'après les contacts d'aujourd'hui. Un contact révoqué depuis est `unverified` :
+    /// voir son `status`.
+    pub sender: MessageSender,
+    /// Ce qu'il contient.
+    pub content: WaitingContent,
+}
+
+impl From<keyforge_core::WaitingMessage> for WaitingMessage {
+    fn from(message: keyforge_core::WaitingMessage) -> Self {
+        use keyforge_core::WaitingContent as Content;
+        let content = match message.content {
+            Content::Text => WaitingContent::Text,
+            Content::Item { title, kind } => WaitingContent::Item { title, kind },
+            Content::File { file_name, mime, size, blob_name } => {
+                WaitingContent::File { file_name, mime, size, blob_name }
+            }
+        };
+        WaitingMessage {
+            id: message.id,
+            received_at: message.received_at,
+            expires_at: message.expires_at,
+            identity: message.identity,
+            sender: message.sender.into(),
+            content,
+        }
+    }
 }
 
 /// Le sort d'un des messages collés.
@@ -203,9 +271,18 @@ impl From<keyforge_core::ReceivedMessage> for ReceivedMessage {
             keyforge_core::Body::Item(item) => ReceivedContent::Item(*item),
             keyforge_core::Body::File(file) => ReceivedContent::File(file),
         };
-        let keyforge_core::Sender { exchange_fingerprint, trust, .. } = message.sender;
-        let sender = MessageSender { exchange_fingerprint, trust };
-        ReceivedMessage { content, sender, identity: message.identity }
+        ReceivedMessage {
+            content,
+            sender: message.sender.into(),
+            identity: message.identity,
+            waiting: Some(message.waiting),
+        }
+    }
+}
+
+impl From<keyforge_core::Sender> for MessageSender {
+    fn from(sender: keyforge_core::Sender) -> Self {
+        MessageSender { exchange_fingerprint: sender.exchange_fingerprint, trust: sender.trust }
     }
 }
 
@@ -312,7 +389,9 @@ impl KeyForgeSession {
 /// Les réceptions et les conversations.
 #[uniffi::export]
 impl KeyForgeSession {
-    /// Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas.
+    /// Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
+    /// attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
+    /// (`refused`) **sans être ouvert**, donc sans être perdu.
     pub fn receive(&self, text: String) -> Result<Vec<ReceivedResult>> {
         self.call(|session, now| {
             let results = session.receive(&text, now)?.into_iter();
@@ -323,6 +402,23 @@ impl KeyForgeSession {
                 })
                 .collect())
         })
+    }
+
+    /// Les messages reçus qui attendent d'être rangés, du plus récent au plus ancien : ceux d'une app
+    /// fermée trop tôt y sont. Chacun attend au moins 90 jours. Ils n'entrent ni dans une sauvegarde, ni dans
+    /// iCloud.
+    pub fn waiting_messages(&self) -> Result<Vec<WaitingMessage>> {
+        self.call(|session, _| Ok(session.waiting_messages()?.into_iter().map(Into::into).collect()))
+    }
+
+    /// Un message qui attend, **secret compris**, tel que `receive` l'a rendu.
+    pub fn waiting_message(&self, id: Id) -> Result<ReceivedMessage> {
+        self.call(|session, _| Ok(session.waiting_message(id)?.into()))
+    }
+
+    /// Efface un message en attente : il est rangé, ou refusé. À appeler **après** l'avoir rangé.
+    pub fn settle_message(&self, id: Id) -> Result<()> {
+        self.call(|session, now| session.settle_message(id, now))
     }
 
     /// Range une entrée reçue dans un coffre ; rend son identifiant.

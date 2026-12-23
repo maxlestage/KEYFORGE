@@ -320,6 +320,10 @@ pub enum EventKind {
     ShareReceived,
     /// Message refusé (altéré, rejoué, inconnu).
     ShareRejected,
+    /// Message reçu retiré de l'attente : rangé, ou refusé.
+    MessageSettled,
+    /// Messages reçus effacés sans avoir été rangés : ils attendaient depuis trop longtemps.
+    MessageExpired,
     /// Projet créé.
     ProjectCreated,
     /// Projet modifié.

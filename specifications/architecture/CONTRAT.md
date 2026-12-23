@@ -83,6 +83,11 @@ ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
 - Un enregistrement d'un type ou d'un `schema` inconnu est refusé, jamais effacé.
 - L'état de la synchronisation (§ 11) est dans `records`, en 65 morceaux au plus (type `Sync`,
   compartiment « system »), écrits dans la transaction de ce qu'ils décrivent. Ni sauvegardé, ni exporté.
+- Un message reçu et pas encore rangé est dans `records` (type `Message`, compartiment « identity »), écrit
+  dans la transaction qui le marque comme lu. Ni sauvegardé, ni synchronisé (§ 9).
+- `vectors/next/` fige un enregistrement de **chaque** type et chaque valeur des énumérations du domaine :
+  une valeur ajoutée ou renommée fait échouer `keyforge-recovery/tests/golden.rs` tant qu'elle n'a pas ses
+  vecteurs.
 - Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
   mémoire, coffre ouvert.
 
@@ -112,11 +117,20 @@ u64 BE ‖ octets`, dans cet ordre : `manifest`, `vaults`, `items`, `revisions`,
 manifeste donne l'identifiant, la date, le mode, le schéma, et pour chaque section son nombre
 d'éléments et son SHA-256. Aucun nom, aucun compte, aucune date n'est lisible sans la phrase.
 
+**Mémoire** : une section d'enregistrements se lit élément par élément, sous un budget commun de 512 Mio qui
+compte ce que chaque élément prendra **avant** de le garder (`records.rs`) ; un enregistrement fait 64 Mio
+au plus, comme dans la base, et porte un nombre borné de listes et de nombres. L'écriture applique le même budget : on n'écrit pas ce qu'on ne saurait pas
+relire. Mesuré sur le processus (`tests/memory.rs`) : 515 Mio au pire pour un fichier piégé, 950 avec le
+calcul de sa restauration ; 175 pour 50 000 entrées et 150 000 versions passées, qui n'usent que la moitié
+du budget ; 22 pour un document de 500 Mio, qui ne passe jamais par la mémoire.
+
 Restaurer : lire **tout** le flux jusqu'au dernier bloc, vérifier chaque empreinte, valider chaque
 enregistrement, montrer un aperçu, demander confirmation, écrire en une transaction, relire.
 L'ordre est imposé : balayer les blobs inconnus, **recalculer** le plan, `install_files`,
 `transaction(write_records)`, relire, balayer. `rollback_files` ne sert que si la transaction a été
-annulée avant sa validation ; après une erreur de stockage, rouvrir la base puis balayer. Les
+annulée avant sa validation ; après une erreur de stockage, rouvrir la base puis balayer. Un
+fichier `.<uuid>.tmp` laissé par une app tuée part à la sauvegarde suivante dans le même dossier, s'il
+commence comme une sauvegarde et que personne n'y a touché depuis une heure. Les
 réglages restaurés repassent par `keyforge-privacy`. L'historique n'est écrit qu'en mode Archive.
 
 ## 7. Remplissage automatique
@@ -154,10 +168,10 @@ et `transaction(|tx| …)` pour plusieurs à la fois. `rotate_master(&new, now)`
 
 ### `keyforge-generator`
 Voir la crate : modes mot de passe, phrase, PIN, charabia (**mêmes règles que
-`ios/KeyForge/Core/Generator.swift`**), clé d'API (préfixe, alphabet, longueur), jeton
+KeyForge 1**), clé d'API (préfixe, alphabet, longueur), jeton
 (hex, base64url, base32), codes de secours, UUID v4/v7, octets, profils prêts à l'emploi, modèle
 personnalisé. Chaque résultat porte son entropie en bits. Analyse de robustesse et temps de
-craquage (**mêmes règles que `PasswordAnalyzer.swift`, `Entropy.swift`, `CrackTime.swift`**).
+craquage (**mêmes règles que KeyForge 1**, à une près : un accent composé ou décomposé compte pareil).
 
 ### `keyforge-auth`
 `Otp::parse(texte)` (lien `otpauth://` TOTP ou HOTP, ou secret base32), `uri()`, `code_at(now)`,
@@ -266,7 +280,9 @@ coffre iCloud et la sienne, l'identité (JSON), les réglages. Règles :
    ici ne revient que si KeyForge 1 l'a modifiée depuis. Cette mémoire n'entre dans aucune sauvegarde,
    et une restauration la garde.
 3. Une source illisible arrête la reprise **avant toute écriture** et le dit ; elle n'est jamais
-   comptée comme vide.
+   comptée comme vide. `unreadable_v1_sources` les nomme toutes, par une valeur (`V1Source` : coffre, clé,
+   coffre iCloud, clé iCloud, identité, réglages), sans rien écrire. Une clé qui n'ouvre pas son coffre est
+   nommée elle-même.
 4. Après l'écriture, tout est relu et comparé à la source ; le rapport le dit (`verified`).
 5. Le cœur n'efface jamais l'ancien coffre. L'app le garde tant que le nouveau n'a pas été rouvert
    avec succès lors d'un **autre** lancement.
@@ -305,8 +321,23 @@ l'instantané est à refaire. `leave_sync(now)` quand la clé a disparu du trous
   environnement restent ceux d'aujourd'hui.
 - Une sauvegarde de KeyForge 1 s'ouvre par `open_backup` ; `import` la lit aussi, sans jamais rien
   remplacer. Le calcul demandé par la phrase est borné par l'appelant ; `inspect_backup` le donne avant.
-- `receive` rend un résultat par message collé. Un message ouvert est déjà consommé : l'app le montre ou
-  le range aussitôt. La clé privée d'une identité Brocolis ne s'exporte pas : elle ne voyage que dans
+- `tracked(suivi, |session| …)` suit une sauvegarde, une vérification, une ouverture de sauvegarde, un
+  aperçu, une restauration ou une relecture des documents, et l'arrête depuis un autre fil, au bloc près
+  (le calcul d'une phrase et la transaction vont à leur terme). Arrêtée, elle rend `Cancelled` et ne laisse
+  rien : ni fichier partiel, ni restauration à moitié faite. Une restauration déjà validée est entière ;
+  seule sa relecture s'arrête, et `verified` est faux.
+- `receive` rend un résultat par message collé. Un message ouvert est déjà consommé, et la **même
+  transaction** en garde le contenu, scellé : `waiting_messages` (sans secret), `waiting_message(id)`, puis
+  `settle_message(id)` une fois qu'il est rangé **ou** refusé, dans cet ordre : entre les deux il est deux
+  fois dans la base, jamais zéro. Au plus 200 : le suivant est refusé **avant** d'être ouvert, donc sans être
+  perdu. 90 jours, annoncés par `expires_at` : l'effacement s'inscrit au journal (`MessageExpired`).
+  L'échéance doit s'être vérifiée à une ouverture d'il y a une semaine, et se compte depuis la dernière date du
+  journal si l'horloge retarde sur lui : une horloge fausse n'emporte rien. Un fichier partagé attend de même par sa
+  description ; son exemplaire chiffré reste à la charge de l'app. Un message en attente n'entre **pas** dans
+  une sauvegarde : c'est du courrier en transit, dont le fichier manquerait. `BackupReport.waiting_messages`
+  le dit, pour ranger d'abord ; une restauration n'y touche pas.
+- Une identité ne s'efface pas tant qu'une entrée y renvoie, corbeille comprise ; le message dit laquelle des
+  deux effacer. La clé privée d'une identité Brocolis ne s'exporte pas : elle ne voyage que dans
   une sauvegarde.
 - Effacer le journal y laisse une ligne, avec le nombre de lignes effacées.
 - La politique de confidentialité est dans les réglages. Le cœur ne vérifie aucune authentification :
@@ -332,7 +363,10 @@ un secret n'est rendu que par un appel qui le nomme.
 - `KeyForgeSession` : une par ouverture (`create`, `open`, `openAcceptingOlder`). Utilisable depuis
   plusieurs tâches, un appel à la fois. `lock()` rend la dernière génération ; il attend l'appel en
   cours, fait échouer ceux qui attendaient et arrête une recherche de fuites. Ensuite, tout appel rend
-  `locked` : pour rouvrir, créer un autre objet.
+  `locked` : pour rouvrir, créer un autre objet. `prepareToLock()`, avant lui, revient aussitôt et arrête
+  l'opération longue en cours au lieu de l'attendre.
+- `OperationTracker`, le suivi d'**une** opération longue : `progress()`, `cancel()`, depuis n'importe quelle
+  tâche. Passé en option (`tracker:`), il ne ressert pas.
 - `OpenedBackup` et `PendingImport` contiennent des secrets du coffre ou d'un fichier : `lock()` les
   ferme aussi.
 - `AutofillReader`, pour l'extension. `Dotenv`, un fichier `.env` lu.
@@ -421,7 +455,9 @@ rien refaire.
 - **Un élément illisible ou d'une version plus récente** est ignoré, signalé, jamais effacé ni
   remplacé.
 - **Un trousseau vide n'est pas une suppression** : seule une trace de suppression supprime.
-- **Couper** : efface les éléments iCloud pour le compte ; chaque appareil garde tout son coffre.
+- **Couper** : efface les éléments iCloud pour le compte ; chaque appareil garde tout son coffre. Leur
+  contenu est d'abord reçu ici, car un appareil perdu a pu y laisser ce que lui seul avait ; si tout ne se
+  lit pas, il faut un second accord.
 - **KeyForge 1** : tant que l'ancien élément iCloud existe, il est relu et fusionné à chaque ouverture
   (un autre appareil peut ne pas être à jour), jamais réécrit. L'utilisateur l'efface par un bouton
   quand tous ses appareils sont à jour.
@@ -445,6 +481,11 @@ rien refaire.
   après son `Ok`. Au lancement, s'il reste des clés neuves, essayer les actuelles puis les neuves.
 - Premier octet d'une clé rangée : `1` telle quelle, `2` enveloppe de l'enclave. Comptes temporaires :
   `<clé>.new` (renouvellement), `<clé>.copy` (changement de forme).
+- `autofill.previous` (privé à l'app) : la clé de remplissage d'avant le dernier renouvellement. Un dépôt
+  scellé sous elle et arrivé après se verse encore.
+- `<clé>.aside-<uuid>` : les clés d'un coffre mis de côté, copiées avec lui, celles d'un renouvellement
+  interrompu comprises. L'instantané du remplissage est gardé aussi (`snapshot.aside-<uuid>`) : c'est
+  peut-être la dernière copie lisible des mots de passe. Tout part avec « Effacer le coffre mis de côté ».
 - Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
   cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
   l'instantané **avant** de promouvoir les clés neuves.
@@ -458,11 +499,12 @@ rien refaire.
 - **Démarrage** (`Startup`, règles pures) : installation neuve, mise à jour depuis KeyForge 1, coffre
   fermé, ou coffre qui ne s'ouvre pas ; chaque état dit ce qu'il faut proposer. Déverrouiller ne crée
   jamais de coffre dans une installation neuve : c'est un choix. Un coffre illisible n'est remplacé qu'à
-  la demande, et sa base est **mise de côté** (`KeyForge.aside-<uuid>`), jamais effacée.
+  la demande, et sa base est **mise de côté** (`KeyForge.aside-<uuid>`), jamais effacée. Avant de le
+  remplacer, l'app essaie encore de l'ouvrir : une panne passagère ne coûte pas un coffre sain.
 - **Reprise de KeyForge 1** : `KeyForge.upgrade`, à côté de la base, dit où elle en est. L'ancien coffre
   local et l'ancienne identité ne sont effacés que lors d'un autre lancement, après une nouvelle
   vérification par le cœur (`migrate_v1` rejouée, `verified`). Ce que l'utilisateur a accepté de ne pas
-  reprendre n'est jamais effacé.
+  reprendre n'est jamais effacé. Les réglages proposent de le reprendre plus tard.
 - Après une ouverture ou un changement, regroupés : fusion avec iCloud, dépôts versés, instantané, dépôts
   effacés, fin d'un renouvellement, suggestions d'iOS. Fermer le fait d'abord. Chaque suite se rejoue.
 - **Arrière-plan** : le cœur se ferme toujours. Dans le délai de la politique (`background_lock`), revenir
@@ -471,6 +513,19 @@ rien refaire.
   coffre fermé y est notée, et versée à l'ouverture suivante, après la fusion.
 - Les mêmes tests tournent dans Xcode et sous Linux (`scripts/tester-session-swift.sh`), app coupée après
   chaque geste sur le trousseau, le disque ou le cœur.
+
+### Messages reçus (`Session/Inbox.swift`)
+Le cœur marque un message lu en rendant son contenu. L'app range donc ce contenu dans le même travail de sa
+file, avant de rien montrer : une entrée **archivée**, dossier « Messages reçus », avec un champ masqué qui
+dit d'où elle vient (clé d'échange, contact et son empreinte, description d'un fichier).
+- Archivée, elle reste hors du remplissage automatique tant que l'utilisateur ne l'a pas rangée : un inconnu
+  ne doit pas pouvoir y glisser un identifiant.
+- Le champ est retiré de ce que l'expéditeur envoie : il ne parle pas à la place de KeyForge.
+- L'état de l'expéditeur (vérifié, révoqué) se relit à chaque affichage ; un contact qui a changé d'identité
+  depuis n'est plus l'auteur du message.
+- Entre l'ouverture et le rangement, il y a deux transactions : le cœur garde le contenu entre les deux
+  (§ 9). L'app appelle `settleMessage(waiting)` une fois l'entrée rangée, jamais avant, et reprend ce que
+  `waitingMessages()` rend encore : une app tuée à cet instant ne perd rien.
 
 ### Extension
 Elle lit `autofill`, l'instantané et les dépôts (service `com.maxlestage.KeyForge.autofill`, groupe
@@ -502,12 +557,23 @@ est fermée dès que l'app passe en arrière-plan.
 
 Au lancement, avant toute authentification, l'app efface `staging/export-*` : une copie en clair ne
 survit pas à une app tuée. `lock()` attend la fin d'une sauvegarde ou d'une restauration en cours : le
-passage en arrière-plan demande du temps à iOS au lieu de couper. Si `RestoreChanges.settings` n'est pas
+passage en arrière-plan demande du temps à iOS au lieu de couper. L'app peut aussi l'arrêter proprement :
+`prepareToLock()`, hors de sa file, puis `lock()`. Si `RestoreChanges.settings` n'est pas
 vide, la politique de confidentialité restaurée ne s'applique qu'après authentification.
 
 ### Interface
 - Clair, sombre, ou réglage du système (défaut). Aucune couleur fixe dans une vue : tout vient de
   `Theme`. Contraste d'au moins 4,5:1 pour le texte.
 - iPhone : onglets. iPad : barre latérale et colonnes. Mêmes écrans, aucune logique en double.
+- `AppNavigation` (une par fenêtre) tient la destination, la pile du coffre et la feuille du moment. Un écran
+  demande un `ControlRoute` : une page s'ouvre dans sa pile (`ControlStack`), le reste revient à
+  `AppNavigation.open`. Un écran quitté garde son état ; le verrouillage emporte ce qui vient du coffre.
+- Les mentions de licence viennent de Cargo (`scripts/generer-licences.sh`) ; la CI refuse qu'elles soient périmées.
+- `VaultGate` ouvre le coffre, le crée ou explique la panne pour chaque écran qui en a besoin, et retire
+  l'écran et son état au verrouillage. `SceneGuard` masque la fenêtre entière, feuilles comprises.
+- La fiche montre tous les types d'entrées ; un éditeur n'ouvre que ceux qu'il connaît, et ne reporte que
+  les champs changés sur l'entrée **relue à l'instant**.
 - Dynamic Type jusqu'aux tailles d'accessibilité, VoiceOver, « Réduire les animations ».
+- Un texte porte ses espaces insécables (`\u{A0}`, `\u{202F}`) ; un message passager se montre par `showsToasts()`
+  sur la feuille du dessus, et un échec (`ErrorLine`) se dit à VoiceOver.
 - Le cœur est appelé hors du fil principal ; aucun secret ne reste dans l'état d'une vue fermée.

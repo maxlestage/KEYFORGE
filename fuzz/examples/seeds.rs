@@ -51,6 +51,8 @@ fn main() {
     otp();
     keys_and_certificates();
     others();
+    sync();
+    autofill();
 }
 
 fn seals() {
@@ -235,6 +237,15 @@ fn records_and_backups() {
     let mut values = serde_json::Map::new();
     values.insert("lock_after".into(), 60.into());
     let settings = Settings { id: Settings::ID, values: values.clone() };
+    let part = SyncPart { id: SyncPart::id_of(0), state: "{\"format\":1}".into() };
+    let message = Message {
+        id: id(29),
+        identity: world.identity.id,
+        sender: vec![5; 32],
+        content: "Salut".into(),
+        received_at: NOW,
+        expires_at: NOW.plus_days(90),
+    };
     let others = [
         line(RecordKind::Revision, json(&world.revision)),
         line(RecordKind::Identity, json(&world.identity)),
@@ -246,6 +257,8 @@ fn records_and_backups() {
         line(RecordKind::File, json(&world.file)),
         line(RecordKind::Project, json(&world.project)),
         line(RecordKind::Settings, json(&settings)),
+        line(RecordKind::Sync, json(&part)),
+        line(RecordKind::Message, json(&message)),
     ];
     seed("record", "entrees", &[b"1", &vault, &items]);
     seed("record", "autres", &[b"1", &vault, &others.concat()]);
@@ -429,4 +442,75 @@ fn others() {
         "mots-de-passe",
         &["0Password123!\npassword124\nabcabcabc\nÉté🥦e\u{301}2027\n1234567890".as_bytes()],
     );
+}
+
+/// Des éléments et un état tels que `keyforge-sync` les écrit.
+fn sync() {
+    use keyforge_sync::SyncState;
+    use serde_json::json as value;
+    let world = world();
+    let mut newer = world.items[0].clone();
+    newer.title = "Banque, vue d'ailleurs".into();
+    newer.updated_at = Millis(NOW.0 + 1);
+    let element =
+        |body: serde_json::Value| [json(&value!({ "at": NOW.0 + 1, "body": body })), b"\n".to_vec()].concat();
+    let other = Vault { id: id(9), ..Vault::new("Coffre", NOW) };
+    let contents = [
+        element(value!({ "vault": { "vault": world.vault, "birth": null } })),
+        element(value!({ "item": newer })),
+        element(value!({ "project": world.project })),
+        element(value!({ "vault": { "vault": other, "birth": id(50) } })),
+        element(value!({ "settings": { "theme": "clair" } })),
+    ];
+    seed("sync", "contenus", &[b"1", &contents.concat()]);
+    let deleted = [
+        element(value!({ "deleted": { "id": id(1), "kind": "item" } })),
+        element(value!({ "deleted": { "id": id(9), "kind": "vault", "vault": other } })),
+        element(value!({ "deleted": { "id": id(20), "kind": "project" } })),
+    ];
+    seed("sync", "suppressions", &[b"1", &deleted.concat()]);
+    seed("sync", "octets", &[b"0", &[1; 80]]);
+    let mut state = SyncState::new();
+    state.restored([id(1), id(2)], NOW);
+    state.deleted_in_keyforge_1(id(3), NOW);
+    state.delete_item(&world.items[2], NOW);
+    state.delete_vault(&other, NOW);
+    let parts: Vec<Vec<u8>> = state.to_parts().unwrap().values().map(|part| part.to_vec()).collect();
+    seed("sync", "etat", &[b"2", &parts.join(&b'\n')]);
+}
+
+/// Un instantané et des dépôts, en clair : la cible les scelle.
+fn autofill() {
+    use serde_json::json as value;
+    let passkey = match &world().items[5].payload {
+        Payload::Passkey(passkey) => value!(passkey),
+        _ => unreachable!(),
+    };
+    let entry = value!({
+        "id": id(1), "title": "Banque", "sites": ["https://banque.example"], "username": "ada",
+        "password": "un", "changed": NOW, "otp": OTP, "passkeys": [passkey],
+    });
+    let snapshot = value!({ "version": 1, "entries": [entry], "ingested": [id(60)], "synced": true });
+    let deposit =
+        |action: serde_json::Value| json(&value!({ "version": 1, "at": NOW.0 + 5, "action": action }));
+    let deposits = [
+        deposit(value!({
+            "type": "login", "item": id(1), "title": "Banque", "site": "banque.example", "username": "ada",
+            "password": "deux",
+        })),
+        deposit(value!({
+            "type": "login", "item": id(40), "title": "Forum", "site": "forum.example", "username": "ada",
+            "password": "x",
+        })),
+        deposit(
+            value!({ "type": "passkey", "item": id(41), "title": "Site", "near": id(1), "passkey": passkey }),
+        ),
+        deposit(value!({
+            "type": "counter", "item": id(1), "otp": "otpauth://hotp/A?secret=JBSWY3DPEHPK3PXP&counter=4",
+        })),
+    ];
+    let deposits = deposits.join(&b'\n');
+    seed("autofill", "extension", &[b"1", &json(&snapshot), b"\n", &deposits]);
+    seed("autofill", "depots", &[b"2", &deposits]);
+    seed("autofill", "octets", &[b"0", &[1; 80]]);
 }

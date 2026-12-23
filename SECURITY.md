@@ -20,13 +20,13 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 
 | Menace | Réponse | Limite |
 |---|---|---|
-| iPhone perdu ou volé, verrouillé | Protection des données d'iOS ; base chiffrée ; clés maîtresses enveloppées par la Secure Enclave, libérées après Face ID, Touch ID ou le code | Quelqu'un qui connaît le code de l'appareil peut ouvrir le coffre |
-| Copie des fichiers de l'app | XChaCha20-Poly1305 par enregistrement ; aucun titre ni site en clair | Le nombre d'enregistrements et leur taille arrondie se voient |
+| iPhone perdu ou volé, verrouillé | Protection des données d'iOS ; base chiffrée ; clés maîtresses enveloppées par la Secure Enclave, libérées après Face ID, Touch ID ou le code | Quelqu'un qui connaît le code de l'appareil peut ouvrir le coffre. Verrouillage biométrique coupé, ou appareil sans code : les clés sont dans le trousseau sans cette enveloppe |
+| Copie des fichiers de l'app | XChaCha20-Poly1305 par enregistrement ; aucun titre ni site en clair | Le nombre d'enregistrements, leur taille arrondie, leur répartition entre les coffres et la taille des fichiers se voient |
 | Base modifiée, enregistrement retiré ou remplacé | Contexte authentifié, manifeste scellé, génération gardée dans le trousseau | Restaurer un appareil entier restaure aussi le trousseau |
 | Coupure pendant une écriture | Transactions atomiques ; état en mémoire changé seulement après l'écriture | |
 | Sauvegarde volée | Clé aléatoire protégée par votre phrase (Argon2id) ; contenu et noms illisibles | Une phrase faible se devine : KeyForge en propose une |
-| Sauvegarde ou import piégé | Tailles bornées, versions inconnues refusées, lecture complète et vérifiée avant toute écriture, aperçu | |
-| Message rejoué, altéré, mal adressé | Protocole Brocolis v4 : rejeu refusé, en-têtes chiffrés, identité de l'expéditeur vérifiée | L'empreinte d'un contact doit être comparée par un autre canal |
+| Sauvegarde ou import piégé | Tailles bornées, versions inconnues refusées, lecture complète et vérifiée avant toute écriture, aperçu ; mémoire d'une sauvegarde bornée par un budget, et mesurée | Un fichier piégé dont vous connaissez la phrase peut faire fermer l'app par iOS sur un appareil peu doté ; rien n'est écrit |
+| Message rejoué, altéré, mal adressé | Protocole Brocolis v4 : rejeu refusé, en-têtes chiffrés, identité de l'expéditeur vérifiée. Un message ne s'ouvre qu'une fois : son contenu est gardé, scellé, jusqu'à ce que vous le rangiez ou le refusiez ; après 90 jours sans réponse il s'efface, et le journal le dit | L'empreinte d'un contact doit être comparée par un autre canal |
 | Copie iCloud, si l'utilisateur active la synchronisation (coupée par défaut) | Trousseau iCloud, chiffré de bout en bout par Apple ; éléments scellés par KeyForge sous une clé distincte de celle du coffre | Cette clé est elle aussi dans le trousseau iCloud : qui entre dans le compte Apple et ses appareils de confiance peut lire la copie, comme pour l'app Mots de passe |
 | Futur ordinateur quantique | Échange hybride X25519 **et** ML-KEM-768 | La Secure Enclave et les signatures (P-256, Ed25519) ne sont pas post-quantiques ; elles protègent l'appareil et l'instant présent, pas un message intercepté |
 | Autre app sur l'appareil | Bac à sable d'iOS, groupe de trousseau privé, presse-papiers local et expirant | Une copie reste lisible tant qu'elle n'a pas expiré |
@@ -45,12 +45,12 @@ l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 
 | ID | Exigence | Où | Vérifié par |
 |---|---|---|---|
-| SEC-001 | Aucun secret en clair sur le disque | `keyforge-vault`, `keyforge-files` | tests qui cherchent les clairs dans les fichiers |
+| SEC-001 | Aucun secret en clair sur le disque, sauf la copie de ce que vous ouvrez ou exportez, effacée au verrouillage ou, si l'app a été tuée, à l'ouverture suivante du coffre | `keyforge-vault`, `keyforge-files` | tests qui cherchent les clairs dans les fichiers |
 | SEC-002 | Chiffrement authentifié | `keyforge-crypto` | altération de chaque octet |
-| SEC-003 | Clés dans le trousseau | `ios/…/Services/KeychainStore.swift` | tests XCTest sur appareil |
-| SEC-004 | Secure Enclave si possible | `ios/…/Services/VaultEnclave.swift` | tests XCTest |
-| SEC-005 | Effacement mémoire | types `SecretString`, `SecretBytes`, `Zeroizing` | relecture ; voir la limite ci-dessous |
-| SEC-006 | Sauvegardes protégées | `keyforge-recovery` | corruption, mauvaise phrase, troncature |
+| SEC-003 | Clés dans le trousseau | `ios/…/Services/KeyRing.swift` | tests XCTest, trousseau simulé et simulateur |
+| SEC-004 | Secure Enclave si possible | `ios/…/Services/VaultEnclave.swift` | tests XCTest ; sur un vrai appareil, à la main |
+| SEC-005 | Effacement mémoire | l'allocateur du pont (`keyforge-ffi`) efface toute mémoire que le cœur libère ; types `SecretString`, `SecretBytes`, `Zeroizing` | relecture ; voir la limite ci-dessous |
+| SEC-006 | Sauvegardes protégées | `keyforge-recovery` | corruption, mauvaise phrase, troncature, fichiers piégés à la mémoire mesurée |
 | SEC-007 | Imports vérifiés | `keyforge-formats`, `keyforge-recovery` | tests de propriétés, fuzzing |
 | SEC-008 | Anti-rejeu | `keyforge-share` | scénarios à deux appareils |
 | SEC-009 | Versions cryptographiques | chaque format commence par sa version | versions inconnues refusées |
@@ -59,15 +59,22 @@ l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 | SEC-015 | Extension limitée | instantané de remplissage | contrat §7 |
 | Réseau | Aucun client réseau dans le cœur ni dans l'app | `scripts/verifier-hors-ligne.sh` | CI, à chaque changement |
 
-**Limite de SEC-005** : Rust efface ses secrets. Dès qu'un secret est affiché ou rempli, il devient une
-`String` Swift, qu'iOS ne permet pas d'effacer de façon garantie. KeyForge n'en demande une qu'au
-moment de l'usage, et l'oublie au verrouillage.
+**Limite de SEC-005** : dans l'app et l'extension, l'allocateur du cœur (`zeroizing-alloc`) met à zéro chaque
+zone qu'il rend, tampons du pont et des bibliothèques compris, y compris l'ancienne quand un tampon grandit.
+Restent hors de sa portée la pile et les registres, une app tuée avant d'avoir libéré, et ce que Swift garde :
+dès qu'un secret est affiché ou rempli, il devient une `String` Swift, qu'iOS ne permet pas d'effacer de façon
+garantie. KeyForge n'en demande une qu'au moment de l'usage, et l'oublie au verrouillage.
 
 ## Cryptographie
 
 Aucun algorithme n'est écrit dans KeyForge. Brocolis 🥦 (`brocolis-proto`) apporte Argon2id,
 AES-256-GCM, X25519, Ed25519, ML-KEM-768, HKDF et le triple cliquet ; RustCrypto apporte
-XChaCha20-Poly1305, SHA-2, P-256, SSH et X.509 ; Apple apporte la Secure Enclave. Détails des formats :
+XChaCha20-Poly1305, SHA-2, HMAC, P-256, SSH et X.509 ; Apple apporte la Secure Enclave et CryptoKit.
+KeyForge les assemble, sans rien inventer : chaque enregistrement et chaque clé enveloppée est scellé par
+XChaCha20-Poly1305, nonce tiré au hasard, lié à sa base et à sa place (`seal.rs`) ; les fichiers et les
+sauvegardes, bloc par bloc, par la construction STREAM (`stream.rs`) ; les clés, pour la Secure Enclave, par
+une enveloppe ECIES (P-256, HKDF-SHA-256, AES-256-GCM, `VaultEnclave.swift`). Cet assemblage fait partie de
+ce qu'un audit doit relire. Détails des formats :
 [`specifications/architecture/CONTRAT.md`](specifications/architecture/CONTRAT.md).
 
 **Aucun audit indépendant n'a encore eu lieu**, ni sur KeyForge ni sur Brocolis. C'est une condition de

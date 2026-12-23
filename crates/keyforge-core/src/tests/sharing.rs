@@ -15,65 +15,65 @@ use std::fs;
 use std::path::Path;
 
 /// Quelqu'un : son coffre et son identité Brocolis.
-struct Person {
-    test: TestSession,
-    me: Id,
+pub(super) struct Person {
+    pub(super) test: TestSession,
+    pub(super) me: Id,
 }
 
 impl Person {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let mut test = session();
         let me = test.session.create_identity(name, NewIdentityKind::Brocolis, NOW).unwrap();
         Person { test, me }
     }
 
-    fn bundle(&self) -> String {
+    pub(super) fn bundle(&self) -> String {
         self.test.session.identity_public_key(self.me).unwrap()
     }
 
     /// Ajoute `other` à ses contacts.
-    fn meets(&mut self, other: &Person) -> Id {
+    pub(super) fn meets(&mut self, other: &Person) -> Id {
         self.test.session.add_contact("Contact", &other.bundle(), NOW).unwrap()
     }
 
-    fn write(&mut self, to: Id, text: &str) -> String {
+    pub(super) fn write(&mut self, to: Id, text: &str) -> String {
         self.write_as(to, text, Delivery::Conversation, NOW).unwrap()
     }
 
-    fn write_as(&mut self, to: Id, text: &str, delivery: Delivery, now: Millis) -> Result<String> {
+    pub(super) fn write_as(&mut self, to: Id, text: &str, delivery: Delivery, now: Millis) -> Result<String> {
         Ok(self.test.session.send_text(self.me, to, &text.into(), delivery, now)?.token)
     }
 
-    fn read(&mut self, token: &str) -> Result<ReceivedMessage> {
+    pub(super) fn read(&mut self, token: &str) -> Result<ReceivedMessage> {
         self.read_at(token, NOW)
     }
 
-    fn read_at(&mut self, token: &str, now: Millis) -> Result<ReceivedMessage> {
+    pub(super) fn read_at(&mut self, token: &str, now: Millis) -> Result<ReceivedMessage> {
         self.test.session.receive(token, now)?.remove(0)
     }
 
-    fn reopen(self, now: Millis) -> Self {
+    pub(super) fn reopen(self, now: Millis) -> Self {
         Person { test: self.test.reopen(now), me: self.me }
     }
 
-    fn sessions(&self) -> usize {
+    pub(super) fn sessions(&self) -> usize {
         self.test.session.share_sessions().unwrap().len()
     }
 
-    fn last_event(&self) -> (EventKind, Option<Id>) {
+    pub(super) fn last_event(&self) -> (EventKind, Option<Id>) {
         let last = self.test.session.journal().last().unwrap();
         (last.kind, last.subject)
     }
 }
 
 /// Ada et Bob, chacun ayant l'autre pour contact.
-fn pair() -> (Person, Id, Person, Id) {
+pub(super) fn pair() -> (Person, Id, Person, Id) {
     let (mut ada, mut bob) = (Person::new("Ada"), Person::new("Bob"));
     let (to_bob, to_ada) = (ada.meets(&bob), bob.meets(&ada));
     (ada, to_bob, bob, to_ada)
 }
 
-fn text(received: &ReceivedMessage) -> &str {
+pub(super) fn text(received: &ReceivedMessage) -> &str {
     match &received.body {
         Body::Text(text) => text.expose(),
         _ => panic!("pas un texte"),
@@ -453,7 +453,11 @@ fn panne_pendant_une_reception() {
         let faulty = disk.heal() > step;
         let last = session.generation();
         drop(session);
-        let again = open(last).receive(&token, NOW).unwrap().remove(0);
+        let mut session = open(last);
+        // Lu et gardé, ou ni l'un ni l'autre.
+        assert_eq!(session.waiting_messages().unwrap().len(), usize::from(first.is_ok()), "{step}");
+        let again = session.receive(&token, NOW).unwrap().remove(0);
+        assert_eq!(session.waiting_messages().unwrap().len(), 1);
         match first {
             Ok(message) => {
                 assert_eq!((text(&message), code(again)), ("x", ErrorCode::Replay));

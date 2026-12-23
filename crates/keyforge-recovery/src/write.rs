@@ -2,16 +2,17 @@ use crate::backup::{Backup, FileEntry, count};
 use crate::buffer::Metered;
 use crate::format::{
     CONTACTS, END, FILES, Header, IDENTITIES, ITEMS, KEYS, MAGIC, MANIFEST, MAX_HEADER, MAX_MANIFEST,
-    MAX_RECORDS, MAX_SETTINGS, Manifest, PROJECTS, REVISIONS, SCHEMA, SETTINGS, SectionDigest, VAULTS,
-    VERSION, file_section,
+    MAX_SETTINGS, Manifest, PROJECTS, REVISIONS, SCHEMA, SETTINGS, SectionDigest, VAULTS, VERSION,
+    file_section,
 };
+use crate::records::{Budget, Lists, measure, write_array, write_json};
 use crate::references::document_file;
-use crate::{RecoveryError, Result};
+use crate::{RecoveryError, Result, is_backup};
 use keyforge_crypto::brocolis::{Cost, protect_key};
 use keyforge_crypto::{Context, CryptoError, SymmetricKey, hex, sha256};
 use keyforge_domain::{BackupMode, BackupRecord, FileRecord, Id, Millis, Revision};
 use keyforge_files::stream::SealWriter;
-use keyforge_files::{BlobStore, FilesError, write_atomically};
+use keyforge_files::{BlobStore, FilesError, Step, Tracker, sweep_temporaries, write_atomically};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::io::{self, Write};
@@ -43,36 +44,55 @@ pub fn write_backup(
     options: BackupOptions,
     writer: &mut (impl Write + ?Sized),
 ) -> Result<BackupRecord> {
+    write_backup_tracked(backup, files, phrase, options, &Tracker::new(), writer)
+}
+
+/// [`write_backup`], suivi ([`Step::Writing`]). Arrêtée, elle échoue avec
+/// [`RecoveryError::Cancelled`].
+pub fn write_backup_tracked(
+    backup: &Backup,
+    files: &BlobStore,
+    phrase: &str,
+    options: BackupOptions,
+    tracker: &Tracker,
+    writer: &mut (impl Write + ?Sized),
+) -> Result<BackupRecord> {
     // Ce qui ne se relirait pas ne s'écrit pas.
     backup.validate()?;
     let history: &[Revision] = if options.mode == BackupMode::Archive { &backup.revisions } else { &[] };
     let files_to_attach = attachments(backup, history);
     let entries: Vec<FileEntry> = files_to_attach.iter().copied().map(FileEntry::from).collect();
-    let manifest = manifest(backup, history, &entries, options)?;
+    let (manifest, lens) = manifest(backup, history, &entries, options)?;
+    let json = json_bytes(&manifest, MAX_MANIFEST, MANIFEST)?;
+    let attached = entries.iter().map(|entry| entry.size);
+    tracker.begin(Step::Writing, lens.iter().copied().chain(attached).fold(0, u64::saturating_add))?;
 
     let key = SymmetricKey::random();
     let header = header(&key, phrase, options.cost)?;
     let mut out = Metered::new(writer);
     out.write_all(&header)?;
-    let mut stream = SealWriter::new(out, &key, &Context::new("backup").with(&sha256(&header)))?;
+    let stream = SealWriter::new(out, &key, &Context::new("backup").with(&sha256(&header)))?;
+    let mut out = Sections { stream, lens: lens.into_iter(), tracker };
 
-    let manifest_len = measure(&manifest, MAX_MANIFEST, MANIFEST)?.0;
-    section(&mut stream, MANIFEST, manifest_len, &manifest)?;
-    records(&mut stream, VAULTS, &backup.vaults)?;
-    records(&mut stream, ITEMS, &backup.items)?;
-    records(&mut stream, REVISIONS, &history)?;
-    records(&mut stream, IDENTITIES, &backup.identities)?;
-    records(&mut stream, KEYS, &backup.keys)?;
-    records(&mut stream, CONTACTS, &backup.contacts)?;
-    records(&mut stream, PROJECTS, &backup.projects)?;
-    records(&mut stream, SETTINGS, &backup.settings)?;
-    records(&mut stream, FILES, &entries)?;
+    out.header(MANIFEST, count(json.len()))?;
+    out.stream.write(&json)?;
+    out.records(VAULTS, &backup.vaults)?;
+    out.records(ITEMS, &backup.items)?;
+    out.records(REVISIONS, history)?;
+    out.records(IDENTITIES, &backup.identities)?;
+    out.records(KEYS, &backup.keys)?;
+    out.records(CONTACTS, &backup.contacts)?;
+    out.records(PROJECTS, &backup.projects)?;
+    let settings = json_bytes(&backup.settings, MAX_SETTINGS, SETTINGS)?;
+    out.next_header(SETTINGS)?;
+    out.stream.write(&settings)?;
+    out.records(FILES, &entries)?;
     for file in files_to_attach {
-        attach(&mut stream, files, file)?;
+        out.attach(files, file)?;
     }
-    section_header(&mut stream, END, 0)?;
+    out.header(END, 0)?;
 
-    let out = stream.finish()?;
+    let out = out.stream.finish()?;
     Ok(BackupRecord {
         id: manifest.id,
         created_at: manifest.created_at,
@@ -96,6 +116,13 @@ pub fn write_backup_to_path(
     write_atomically(path, |file| write_backup(backup, files, phrase, options, file))
 }
 
+/// Efface de `dir` les fichiers `.<uuid>.tmp` qu'une sauvegarde interrompue brutalement (app tuée) y a
+/// laissés ; rend leur nombre. Seulement ceux qui commencent comme une sauvegarde, ou sont vides, et que
+/// personne n'a touchés depuis une heure : `dir` est souvent un dossier de l'utilisateur.
+pub fn sweep_unfinished(dir: &Path, now: Millis) -> Result<u64> {
+    Ok(sweep_temporaries(dir, now, |start| start.is_empty() || is_backup(start))?)
+}
+
 /// Tout ce qui précède le flux chiffré.
 fn header(key: &SymmetricKey, phrase: &str, cost: Cost) -> Result<Vec<u8>> {
     let key = protect_key(key, phrase, cost).map_err(|error| match error {
@@ -110,29 +137,44 @@ fn header(key: &SymmetricKey, phrase: &str, cost: Cost) -> Result<Vec<u8>> {
     Ok([MAGIC.as_slice(), &VERSION.to_be_bytes(), &len.to_be_bytes(), &json].concat())
 }
 
+/// Le manifeste, et la longueur de chaque section qu'il annonce, fichiers joints exceptés.
 fn manifest(
     backup: &Backup,
     history: &[Revision],
     entries: &[FileEntry],
     options: BackupOptions,
-) -> Result<Manifest> {
-    let mut sections = vec![
-        digest(VAULTS, backup.vaults.len(), &backup.vaults)?,
-        digest(ITEMS, backup.items.len(), &backup.items)?,
-        digest(REVISIONS, history.len(), &history)?,
-        digest(IDENTITIES, backup.identities.len(), &backup.identities)?,
-        digest(KEYS, backup.keys.len(), &backup.keys)?,
-        digest(CONTACTS, backup.contacts.len(), &backup.contacts)?,
-        digest(PROJECTS, backup.projects.len(), &backup.projects)?,
-        digest(SETTINGS, backup.settings.len(), &backup.settings)?,
-        digest(FILES, entries.len(), &entries)?,
-    ];
+) -> Result<(Manifest, Vec<u64>)> {
+    let budget = &mut Budget::new();
+    let settings = json_bytes(&backup.settings, MAX_SETTINGS, SETTINGS)?;
+    let (lens, mut sections): (Vec<u64>, Vec<SectionDigest>) = [
+        measure(VAULTS, &backup.vaults, budget)?,
+        measure(ITEMS, &backup.items, budget)?,
+        measure(REVISIONS, history, budget)?,
+        measure(IDENTITIES, &backup.identities, budget)?,
+        measure(KEYS, &backup.keys, budget)?,
+        measure(CONTACTS, &backup.contacts, budget)?,
+        measure(PROJECTS, &backup.projects, budget)?,
+        (
+            count(settings.len()),
+            SectionDigest {
+                name: SETTINGS.to_owned(),
+                count: count(backup.settings.len()),
+                sha256: hex(&sha256(&settings)),
+            },
+        ),
+        measure(FILES, entries, budget)?,
+    ]
+    .into_iter()
+    .unzip();
     sections.extend(entries.iter().map(|entry| SectionDigest {
         name: file_section(entry.id),
         count: 1,
         sha256: entry.sha256.clone(),
     }));
-    Ok(Manifest { id: Id::random(), created_at: options.now, mode: options.mode, schema: SCHEMA, sections })
+    let manifest =
+        Manifest { id: Id::random(), created_at: options.now, mode: options.mode, schema: SCHEMA, sections };
+    budget.manifest(&manifest)?;
+    Ok((manifest, lens))
 }
 
 /// Les fichiers à joindre : tous, sauf ceux que seul l'historique citait quand il n'est pas
@@ -144,65 +186,68 @@ fn attachments<'a>(backup: &'a Backup, history: &[Revision]) -> Vec<&'a FileReco
     backup.files.iter().filter(|file| written.contains(&file.id) || !past.contains(&file.id)).collect()
 }
 
-fn limit(name: &str) -> usize {
-    if name == SETTINGS { MAX_SETTINGS } else { MAX_RECORDS }
+/// Une petite section, gardée entière : le manifeste et les réglages, qui n'ont pas de secret.
+fn json_bytes(value: &impl Serialize, max: usize, name: &'static str) -> Result<Vec<u8>> {
+    let mut json = Vec::new();
+    write_json(&mut json, value)?;
+    if json.len() > max { Err(RecoveryError::TooLarge(name)) } else { Ok(json) }
 }
 
-fn digest(name: &'static str, len: usize, value: &impl Serialize) -> Result<SectionDigest> {
-    let (_, sha256) = measure(value, limit(name), name)?;
-    Ok(SectionDigest { name: name.to_owned(), count: count(len), sha256 })
+/// Le flux chiffré, section par section.
+struct Sections<'t, W: Write> {
+    stream: SealWriter<W>,
+    /// Les longueurs déjà mesurées, dans l'ordre des sections.
+    lens: std::vec::IntoIter<u64>,
+    tracker: &'t Tracker,
 }
 
-/// La longueur et l'empreinte de la forme JSON, sans la garder en mémoire : elle est écrite
-/// une seconde fois, directement chiffrée. L'écriture de `serde_json` est déterministe.
-fn measure(value: &impl Serialize, max: usize, name: &'static str) -> Result<(u64, String)> {
-    let mut sink = Metered::new(io::sink());
-    serde_json::to_writer(&mut sink, value).map_err(|_| RecoveryError::Malformed("enregistrement"))?;
-    if sink.len > count(max) {
-        return Err(RecoveryError::TooLarge(name));
+impl<W: Write> Sections<'_, W> {
+    /// `nom (u8 longueur ‖ UTF-8) ‖ longueur u64 BE`.
+    fn header(&mut self, name: &str, len: u64) -> Result<()> {
+        let name_len = u8::try_from(name.len()).map_err(|_| RecoveryError::Malformed("nom de section"))?;
+        self.stream.write(&[name_len])?;
+        self.stream.write(name.as_bytes())?;
+        Ok(self.stream.write(&len.to_be_bytes())?)
     }
-    Ok((sink.len, hex(&sink.hasher.finalize())))
-}
 
-fn records<W: Write>(stream: &mut SealWriter<W>, name: &'static str, value: &impl Serialize) -> Result<()> {
-    let (len, _) = measure(value, limit(name), name)?;
-    section(stream, name, len, value)
-}
-
-fn section<W: Write>(stream: &mut SealWriter<W>, name: &str, len: u64, value: &impl Serialize) -> Result<()> {
-    section_header(stream, name, len)?;
-    let mut target = Sealed { stream, error: None };
-    let written = serde_json::to_writer(&mut target, value);
-    if let Some(error) = target.error {
-        return Err(error.into());
+    fn next_header(&mut self, name: &str) -> Result<()> {
+        let len = self.lens.next().ok_or(RecoveryError::Malformed("manifeste"))?;
+        self.header(name, len)
     }
-    written.map_err(|_| RecoveryError::Malformed("enregistrement"))
-}
 
-/// `nom (u8 longueur ‖ UTF-8) ‖ longueur u64 BE`.
-fn section_header<W: Write>(stream: &mut SealWriter<W>, name: &str, len: u64) -> Result<()> {
-    let name_len = u8::try_from(name.len()).map_err(|_| RecoveryError::Malformed("nom de section"))?;
-    stream.write(&[name_len])?;
-    stream.write(name.as_bytes())?;
-    Ok(stream.write(&len.to_be_bytes())?)
-}
-
-fn attach<W: Write>(stream: &mut SealWriter<W>, files: &BlobStore, file: &FileRecord) -> Result<()> {
-    let unreadable = |reason| RecoveryError::File { id: file.id, reason };
-    // `open` vérifie que la taille est celle du disque, et la fin de la lecture que
-    // l'empreinte est celle du manifeste : la section aura bien la longueur annoncée.
-    let mut blob = files.open(file).map_err(unreadable)?;
-    section_header(stream, &file_section(file.id), file.size)?;
-    while let Some(chunk) = blob.next_chunk().map_err(unreadable)? {
-        stream.write(&chunk)?;
+    fn records<T: Serialize + Lists>(&mut self, name: &str, records: &[T]) -> Result<()> {
+        self.next_header(name)?;
+        let mut out = Sealed { stream: &mut self.stream, error: None, written: 0 };
+        let mut seen = 0usize;
+        let written = write_array(&mut out, records, |out, _| {
+            let len = out.written.saturating_sub(core::mem::replace(&mut seen, out.written));
+            Ok(self.tracker.advance(len)?)
+        });
+        match out.error {
+            Some(error) => Err(error.into()),
+            None => written,
+        }
     }
-    Ok(())
+
+    fn attach(&mut self, files: &BlobStore, file: &FileRecord) -> Result<()> {
+        let unreadable = |reason| RecoveryError::File { id: file.id, reason };
+        // `open` vérifie que la taille est celle du disque, et la fin de la lecture que
+        // l'empreinte est celle du manifeste : la section aura bien la longueur annoncée.
+        let mut blob = files.open(file).map_err(unreadable)?;
+        self.header(&file_section(file.id), file.size)?;
+        while let Some(chunk) = blob.next_chunk().map_err(unreadable)? {
+            self.stream.write(&chunk)?;
+            self.tracker.advance(chunk.len())?;
+        }
+        Ok(())
+    }
 }
 
 /// Donne à `serde_json` un [`Write`] vers le flux chiffré, sans perdre la vraie erreur.
 struct Sealed<'a, W: Write> {
     stream: &'a mut SealWriter<W>,
     error: Option<FilesError>,
+    written: usize,
 }
 
 impl<W: Write> Write for Sealed<'_, W> {
@@ -211,6 +256,7 @@ impl<W: Write> Write for Sealed<'_, W> {
             self.error = Some(error);
             io::Error::from(io::ErrorKind::Other)
         })?;
+        self.written = self.written.saturating_add(data.len());
         Ok(data.len())
     }
 

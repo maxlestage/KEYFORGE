@@ -17,17 +17,28 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 5. `keyforge-ffi` : pont UniFFI, bindings Swift, essais Swift contre la vraie bibliothèque sous Linux.
 - [x] 5 bis. `keyforge-sync` et son branchement dans core et ffi. Le propriétaire a demandé de **garder
       iCloud**. Rien n'a encore tourné sur un vrai trousseau iCloud.
-- [x] 6. `fuzz/` : douze cibles, sans plantage.
+- [x] 6. `fuzz/` : quatorze cibles, sans plantage.
+- [x] 6 ter. Limites levées : mémoire bornée et mesurée à la lecture d'une sauvegarde piégée ; message reçu
+      gardé jusqu'à son rangement ; sources illisibles de KeyForge 1 nommées par une valeur ; opérations
+      longues suivies et annulables ; identité protégée par la corbeille ; accents composés ou non ;
+      restes d'une sauvegarde interrompue ; vecteurs figés avec chaque type d'enregistrement.
 
-814 tests passent dans l'espace de travail le 23 décembre.
+- [x] 6 bis. CI : fuzzing, pont Swift et logique de l'app contre le vrai cœur sous Linux ; cœur lié dans Xcode.
+- [x] 9. Cryptographie Swift en double retirée : il ne reste de CryptoKit que l'enveloppe des clés par la
+      Secure Enclave (`Services/VaultEnclave.swift`).
+
+846 tests passent dans l'espace de travail le 23 décembre.
 
 ## À faire
-- [ ] 6 bis. CI : tâches « fuzz » et « iOS » de `core.yml`, liaison du cœur dans Xcode. Prêtes, à pousser.
-- [ ] 7. App iOS sur le cœur Rust : xcframework dans Xcode, migration sans perte, extension sur
-      l'instantané, passkeys, synchronisation iCloud gardée (`architecture/CONTRAT.md` § 11).
-- [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre,
-      accessibilité, tests d'interface.
-- [ ] 9. Retrait de la cryptographie Swift en double.
+- [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite,
+      relue deux fois, compilée par Xcode ; 221 tests lancés sur simulateur, un seul en échec (il lisait un état
+      trop tôt), corrigé. Reste une CI iOS entièrement verte.
+- [ ] 7 bis. Filets : reprendre les identifiants depuis l'instantané resté dans le trousseau (app
+      réinstallée, coffre abîmé), rouvrir un coffre mis de côté, sauvegarde proposée avant « Remplacer »,
+      favoris en tête dans l'extension.
+- [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
+      Écrits, relus, et regardés une première fois en captures (défauts corrigés). Reste à revoir les captures
+      suivantes, dont celles d'un vrai simulateur d'iPad.
 - [ ] 10. Documentation, `APP_STORE.md`, textes du site ; CI entièrement verte ; build TestFlight.
 
 ## Revient au propriétaire
@@ -35,9 +46,13 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - Audit de sécurité externe.
 - Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
 
-## À décider
-- Une identité peut être effacée si la seule entrée qui y renvoie est à la corbeille.
-
 ## Limites connues
-- Une sauvegarde hostile dont on connaît la phrase peut consommer beaucoup de mémoire à la lecture.
-- L'analyse d'un mot de passe ne rapproche pas é composé et é décomposé.
+- Une sauvegarde piégée dont on connaît la phrase fait encore prendre 515 Mio au processus, 950 avec l'aperçu
+  de sa restauration (mesuré) : un iPhone de 3 Go peut fermer l'app. Rien n'est alors écrit.
+- Une archive ne peut pas dépasser 512 Mio d'enregistrements en mémoire : 50 000 entrées et six versions
+  passées de chacune environ. Au-delà, elle est refusée à l'écriture, et le message propose la
+  sauvegarde complète, sans l'historique, qui passe.
+- L'app ne se sert pas encore du suivi des opérations longues (`OperationTracker`) ni de
+  `unreadableKeyforge1Sources` : en cours de branchement.
+- Un message en attente n'entre pas dans une sauvegarde ; le rapport en donne le nombre.
+- Une version passée d'une entrée peut renvoyer à une identité effacée depuis.

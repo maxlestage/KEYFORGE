@@ -7,7 +7,7 @@
 use crate::session::create_private_dir;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_domain::{Document, EventKind, FileRecord, Id, Item, ItemKind, Millis, Payload, Revision};
-use keyforge_files::{FilesError, NewFile, safe_file_name, write_atomically};
+use keyforge_files::{FilesError, NewFile, Step, safe_file_name, write_atomically};
 use keyforge_vault::{ItemFilter, Saved};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -217,13 +217,19 @@ impl Session {
 
     /// Parmi les fichiers cités, ceux qui sont perdus ou altérés.
     pub(crate) fn damaged_files(&self, cited: &BTreeMap<Id, BTreeSet<Id>>) -> Result<Vec<DamagedFile>> {
+        let engine = self.engine()?;
+        let records = cited.keys().map(|file| Ok(engine.get::<FileRecord>(*file)?));
+        let records = records.collect::<Result<Vec<_>>>()?;
+        let sizes = records.iter().flatten().map(|record| record.size);
+        self.tracker().begin(Step::Checking, sizes.fold(0, u64::saturating_add))?;
         let mut damaged = Vec::new();
-        for (file, items) in cited {
-            let record = self.engine()?.get::<FileRecord>(*file)?;
-            let Err(error) = record.ok_or(FilesError::Missing).and_then(|file| self.blobs().verify(&file))
-            else {
-                continue;
-            };
+        for ((file, items), record) in cited.iter().zip(records) {
+            let checked = record.ok_or(FilesError::Missing);
+            let checked = checked.and_then(|file| self.blobs().verify_tracked(&file, self.tracker()));
+            let Err(error) = checked else { continue };
+            if error == FilesError::Cancelled {
+                return Err(error.into());
+            }
             damaged.push(DamagedFile {
                 file: *file,
                 items: items.iter().copied().collect(),

@@ -7,13 +7,16 @@
 //! - **à la réception**, la clé (qui retient ce qu'elle a déjà lu) et la conversation sont
 //!   écrites ensemble avant que le contenu soit rendu, et relues avant le message suivant.
 //!
-//! Un message reçu ne s'ouvre donc qu'une fois : l'app doit montrer ou ranger aussitôt ce que
-//! [`Session::receive`] rend.
+//! Un message ne s'ouvre donc qu'une fois. Son contenu est gardé dans la base, scellé, par la même
+//! transaction ([`Session::waiting_messages`]), jusqu'à ce que l'app dise qu'il est rangé ou refusé
+//! ([`Session::settle_message`]) : une app tuée entre les deux ne perd rien.
 
+use crate::change::Change;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_domain::{
     Contact, ContactStatus, Document, EventKind, FileRecord, Id, Identity, IdentityStatus, IdentityType,
-    Item, KeyMaterial, Limits, Millis, Payload, PublicKeyAlgorithm, SecretString, ShareSession,
+    Item, ItemKind, KeyMaterial, Limits, Message, Millis, Payload, PublicKeyAlgorithm, SecretString,
+    ShareSession,
 };
 use keyforge_files::{BlobReader, BlobWriter, FilesError, NewFile, safe_file_name, write_atomically};
 use keyforge_identity::IdentityError;
@@ -28,6 +31,16 @@ use zeroize::Zeroizing;
 
 /// Le nombre de messages qu'un seul texte collé peut contenir.
 const MAX_MESSAGES: usize = 64;
+
+/// Le nombre de messages reçus qui peuvent attendre d'être rangés. Au-delà, un message de plus est
+/// refusé **avant** d'être ouvert : il s'ouvrira quand il y aura de la place.
+pub const WAITING_MAX: usize = 200;
+
+/// Les jours pendant lesquels un message reçu attend d'être rangé, au moins.
+pub const WAITING_DAYS: u64 = 90;
+
+/// Les jours pendant lesquels une échéance doit se vérifier avant que quoi que ce soit ne parte.
+const CONFIRMED_DAYS: u64 = 7;
 
 /// Un contact, tel que les listes le montrent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +123,50 @@ pub struct ReceivedMessage {
     pub sender: Sender,
     /// L'identité à qui il était destiné.
     pub identity: Id,
+    /// Sous quel identifiant il attend ([`Session::settle_message`]).
+    pub waiting: Id,
+}
+
+/// Un message reçu qui attend d'être rangé, sans son secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingMessage {
+    /// L'identifiant.
+    pub id: Id,
+    /// Quand il a été ouvert.
+    pub received_at: Millis,
+    /// Jusqu'à quand il attend. Ensuite il s'efface tout seul, dans la semaine. À annoncer.
+    pub expires_at: Millis,
+    /// L'identité à qui il était destiné.
+    pub identity: Id,
+    /// Qui l'a écrit, d'après les contacts d'aujourd'hui. Un contact révoqué depuis est « non vérifié ».
+    pub sender: Sender,
+    /// Ce qu'il contient.
+    pub content: WaitingContent,
+}
+
+/// Le contenu d'un message en attente, tel qu'une liste le montre.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WaitingContent {
+    /// Un texte.
+    Text,
+    /// Une entrée.
+    Item {
+        /// Son titre.
+        title: String,
+        /// Son type.
+        kind: ItemKind,
+    },
+    /// Un fichier, dont l'exemplaire chiffré voyage à part.
+    File {
+        /// Son nom.
+        file_name: String,
+        /// Son type MIME.
+        mime: String,
+        /// Sa taille en clair, en octets.
+        size: u64,
+        /// Le nom sous lequel l'expéditeur a envoyé le fichier chiffré.
+        blob_name: String,
+    },
 }
 
 /// Contacts.
@@ -395,6 +452,10 @@ impl Session {
     /// Quand cette méthode rend un contenu, il est déjà marqué comme lu : le rouvrir sera
     /// refusé ([`ErrorCode::Replay`]). Une identité remplacée lit encore, une identité révoquée
     /// non. Un expéditeur inconnu ([`Trust::Unknown`]) ou non vérifié est à signaler.
+    ///
+    /// Le contenu attend aussi dans la base, écrit par la même transaction. Une fois rangé, ou refusé par
+    /// l'utilisateur : [`Session::settle_message`]. Quand [`WAITING_MAX`] messages attendent, le suivant
+    /// est refusé sans être ouvert ([`ErrorCode::Refused`]).
     pub fn receive(&mut self, text: &str, now: Millis) -> Result<Vec<Result<ReceivedMessage>>> {
         let messages = keyforge_share::find_messages(text);
         if messages.is_empty() {
@@ -409,6 +470,11 @@ impl Session {
     fn receive_one(&mut self, message: &str, now: Millis) -> Result<ReceivedMessage> {
         // Tout est relu à chaque message : le précédent a changé la clé et sa conversation.
         let engine = self.engine()?;
+        if engine.ids::<Message>().len() >= WAITING_MAX {
+            let message =
+                "trop de messages reçus attendent : ranger ou effacer les anciens, puis rouvrir celui-ci";
+            return Err(CoreError::new(ErrorCode::Refused, message));
+        }
         let reads = |identity: &Identity| {
             identity.identity_type == IdentityType::Brocolis
                 && !matches!(identity.status, IdentityStatus::Revoked { .. })
@@ -432,6 +498,16 @@ impl Session {
             Trust::Verified(id) | Trust::Unverified(id) => Some(id),
             Trust::Unknown | Trust::Myself => None,
         };
+        // Une horloge en retard ne vieillit pas d'avance ce qu'elle date : le journal sait quand on est.
+        let latest = self.journal().iter().map(|event| event.at).max().map_or(now, |at| at.max(now));
+        let waiting = Message {
+            id: Id::random(),
+            identity: received.identity,
+            sender: received.sender.identity_key.to_vec(),
+            content: received.text,
+            received_at: now,
+            expires_at: latest.plus_days(WAITING_DAYS),
+        };
         self.change(now, |change| {
             if let Some(key) = &received.key {
                 change.tx.put(key)?;
@@ -439,9 +515,55 @@ impl Session {
             if let Some(session) = &received.session {
                 change.tx.put(session)?;
             }
+            change.tx.put(&waiting)?;
             change.log(EventKind::ShareReceived, subject, None)
         })?;
-        Ok(ReceivedMessage { body: received.body, sender: received.sender, identity: received.identity })
+        let (body, sender, identity) = (received.body, received.sender, received.identity);
+        Ok(ReceivedMessage { body, sender, identity, waiting: waiting.id })
+    }
+
+    /// Les messages reçus qui attendent d'être rangés, du plus récent au plus ancien, sans secret. Ils
+    /// attendent [`WAITING_DAYS`] jours ; une ouverture de la semaine suivante les efface et l'inscrit au
+    /// journal ([`EventKind::MessageExpired`]). Ils n'entrent ni dans une sauvegarde, ni dans la synchronisation.
+    pub fn waiting_messages(&self) -> Result<Vec<WaitingMessage>> {
+        let engine = self.engine()?;
+        let mut messages = engine.all::<Message>()?;
+        messages.sort_by_key(|message| core::cmp::Reverse(message.received_at));
+        let known = Known::load(self)?;
+        messages
+            .into_iter()
+            .map(|message| {
+                let ReceivedMessage { body, sender, identity, waiting } = known.open(&message)?;
+                let content = match body {
+                    Body::Text(_) => WaitingContent::Text,
+                    Body::Item(item) => WaitingContent::Item { kind: item.payload.kind(), title: item.title },
+                    Body::File(file) => WaitingContent::File {
+                        blob_name: file.blob_name(),
+                        file_name: file.file_name,
+                        mime: file.mime,
+                        size: file.size,
+                    },
+                };
+                let (received_at, expires_at) = (message.received_at, message.expires_at);
+                Ok(WaitingMessage { id: waiting, received_at, expires_at, identity, sender, content })
+            })
+            .collect()
+    }
+
+    /// Un message qui attend, **secret compris**, tel que [`Session::receive`] l'a rendu.
+    pub fn waiting_message(&self, id: Id) -> Result<ReceivedMessage> {
+        let message = self.engine()?.get::<Message>(id)?.ok_or_else(CoreError::not_found)?;
+        Known::load(self)?.open(&message)
+    }
+
+    /// Efface un message qui attendait : l'utilisateur l'a rangé, ou n'en veut pas. À appeler **après**
+    /// l'avoir rangé : entre les deux, il est deux fois dans la base, jamais zéro.
+    pub fn settle_message(&mut self, id: Id, now: Millis) -> Result<()> {
+        self.engine()?.get::<Message>(id)?.ok_or_else(CoreError::not_found)?;
+        self.change(now, |change| {
+            change.tx.remove::<Message>(id)?;
+            change.log(EventKind::MessageSettled, None, None)
+        })
     }
 
     /// Range une entrée reçue dans un coffre ; rend son identifiant. Son contenu est gardé tel
@@ -525,6 +647,52 @@ impl Session {
             change.tx.remove::<ShareSession>(id)?;
             change.log(EventKind::ContactUpdated, contact, None)
         })
+    }
+}
+
+/// Ce qu'il faut savoir pour dire d'où vient un message gardé.
+struct Known {
+    contacts: Vec<Contact>,
+    identities: Vec<Identity>,
+}
+
+impl Known {
+    fn load(session: &Session) -> Result<Self> {
+        let engine = session.engine()?;
+        Ok(Known { contacts: engine.all()?, identities: engine.all()? })
+    }
+
+    fn open(&self, message: &Message) -> Result<ReceivedMessage> {
+        let key: [u8; 32] = message.sender.as_slice().try_into().map_err(|_| ShareError::State)?;
+        let mut sender = keyforge_share::recognize(key, &self.contacts);
+        let own = self.identities.iter().filter(|identity| identity.id == message.identity);
+        if own.flat_map(|identity| &identity.public_keys).any(|known| {
+            known.algorithm == PublicKeyAlgorithm::BrocolisBundle
+                && PublicBundle::from_bytes(&known.bytes).is_ok_and(|bundle| bundle.identity_key() == key)
+        }) {
+            sender.trust = Trust::Myself;
+        }
+        let body = Body::decode(message.content.clone())?;
+        Ok(ReceivedMessage { body, sender, identity: message.identity, waiting: message.id })
+    }
+}
+
+impl Change<'_, '_> {
+    /// Efface les messages qui attendent d'être rangés depuis trop longtemps, et le dit au journal.
+    ///
+    /// L'échéance devait déjà être passée à une ouverture d'il y a [`CONFIRMED_DAYS`] jours : l'app se
+    /// rouvre plusieurs fois par jour, et une horloge en avance une heure n'emporte rien.
+    pub(crate) fn expire_messages(&mut self) -> Result<()> {
+        let Some(confirmed) = self.last_opening_before(CONFIRMED_DAYS) else { return Ok(()) };
+        let mut expired = self.tx.all::<Message>()?;
+        expired.retain(|message| message.expires_at <= confirmed);
+        for message in &expired {
+            self.tx.remove::<Message>(message.id)?;
+        }
+        if expired.is_empty() {
+            return Ok(());
+        }
+        self.log(EventKind::MessageExpired, None, Some(expired.len() as u64))
     }
 }
 

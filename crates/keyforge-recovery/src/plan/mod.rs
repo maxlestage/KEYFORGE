@@ -8,7 +8,7 @@ use keyforge_domain::{
     Contact, FileRecord, Id, Identity, Item, KeyMaterial, Millis, Project, Record, RecordKind, Revision,
     Vault,
 };
-use keyforge_files::{BlobStore, FilesError, OnExisting};
+use keyforge_files::{BlobStore, FilesError, OnExisting, Step, Tracker};
 use std::collections::HashSet;
 
 /// Comment restaurer dans un coffre qui contient déjà quelque chose.
@@ -269,18 +269,23 @@ impl RestorePlan {
 
     /// Range dans `live` les fichiers que ce plan crée ou répare. `backup` est la sauvegarde
     /// dont vient le plan ; elle n'est pas modifiée. En cas d'erreur, ce qui a été rangé est
-    /// retiré.
-    pub fn install_files(&self, backup: &VerifiedBackup, live: &BlobStore) -> Result<()> {
+    /// retiré. `tracker` la suit ([`Step::Installing`]) et peut l'arrêter.
+    pub fn install_files(&self, backup: &VerifiedBackup, live: &BlobStore, tracker: &Tracker) -> Result<()> {
+        let sizes = self.blobs.iter().map(|blob| blob.source.size);
+        tracker.begin(Step::Installing, sizes.fold(0, u64::saturating_add))?;
         for (done, blob) in self.blobs.iter().enumerate() {
             let on_existing = if blob.repair { OnExisting::Replace } else { OnExisting::Refuse };
             let installed = backup
                 .staged_files()
                 .ok_or(FilesError::Missing)
-                .and_then(|staged| live.install(staged, &blob.source, &blob.target, on_existing));
+                .and_then(|staged| live.install(staged, &blob.source, &blob.target, on_existing, tracker));
             if let Err(reason) = installed {
                 // L'erreur utile est la première ; un reste éventuel est un orphelin, balayé plus tard.
                 let _ = remove(self.blobs.iter().take(done), live);
-                return Err(RecoveryError::File { id: blob.source.id, reason });
+                return Err(match reason {
+                    FilesError::Cancelled => RecoveryError::Cancelled,
+                    reason => RecoveryError::File { id: blob.source.id, reason },
+                });
             }
         }
         Ok(())
@@ -312,7 +317,8 @@ impl RestorePlan {
                 | RecordKind::Event
                 | RecordKind::Backup
                 | RecordKind::Settings
-                | RecordKind::Sync => {}
+                | RecordKind::Sync
+                | RecordKind::Message => {}
             }
         }
         // Les versions après l'effacement des autres : l'historique est borné, et celles qui

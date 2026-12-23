@@ -231,7 +231,12 @@ fn supprimer_efface_les_deux_moities() {
     let home = test.home();
     let entry = test.save(Item::new(home, "Clé", Payload::Identity(IdentityRef { identity: id }), NOW));
     assert_eq!(code(test.session.delete_identity(id, NOW)), ErrorCode::Refused);
+    // De la corbeille, l'entrée peut encore revenir.
     test.session.trash(&[entry], NOW).unwrap();
+    let refusal = test.session.delete_identity(id, NOW).unwrap_err();
+    assert_eq!(refusal.code, ErrorCode::Refused);
+    assert!(refusal.message.contains("corbeille"), "{refusal}");
+    test.session.purge(&[entry], NOW).unwrap();
     test.session.delete_identity(id, NOW).unwrap();
     assert_eq!(last_event(&test.session), (EventKind::IdentityDeleted, Some(id)));
     assert_eq!((count::<Identity>(&test.session), count::<KeyMaterial>(&test.session)), (1, 1));

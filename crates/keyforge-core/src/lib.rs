@@ -59,14 +59,17 @@ pub use identities::{
     signing_key_fingerprint,
 };
 pub use items::{ItemQuery, ItemSort};
-pub use migration::{MigrationReport, V1Sources};
+pub use migration::{MigrationReport, UnreadableV1Source, V1Source, V1Sources, unreadable_v1_sources};
 pub use preferences::Preference;
 pub use privacy::{read_policy, write_policy};
 pub use projects::{
     DotenvChanges, DotenvFile, Environment, EnvironmentSummary, ProjectSummary, SecretSummary, read_dotenv,
 };
 pub use session::{Session, SessionKeys, SessionReport};
-pub use sharing::{BundleInfo, ContactSummary, ReceivedMessage, SentFile, SentMessage, ShareSessionSummary};
+pub use sharing::{
+    BundleInfo, ContactSummary, ReceivedMessage, SentFile, SentMessage, ShareSessionSummary, WAITING_DAYS,
+    WAITING_MAX, WaitingContent, WaitingMessage,
+};
 pub use summary::{ItemSummary, RevisionSummary};
 pub use sync::SyncReport;
 pub use transfer::{
@@ -81,6 +84,7 @@ pub use keyforge_crypto::SymmetricKey;
 pub use keyforge_crypto::brocolis::Cost;
 pub use keyforge_developer as developer;
 pub use keyforge_domain as domain;
+pub use keyforge_files::{Progress, Step, Tracker};
 pub use keyforge_formats as formats;
 pub use keyforge_generator as generator;
 pub use keyforge_guard as guard;

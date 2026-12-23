@@ -30,6 +30,11 @@ impl SecretBuffer {
     pub(crate) fn as_slice(&self) -> &[u8] {
         &self.bytes
     }
+
+    /// Le vide pour resservir. La zone sera effacée à la destruction.
+    pub(crate) fn clear(&mut self) {
+        self.bytes.clear();
+    }
 }
 
 /// Compte et résume ce qui passe vers (ou depuis) `inner`.

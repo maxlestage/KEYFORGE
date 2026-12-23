@@ -1,6 +1,6 @@
 use crate::stream::{OpenReader, SealWriter, read_full};
 use crate::temp::{TempFile, create_private_dir, sync_dir, write_atomically};
-use crate::{FilesError, Result, safe_file_name};
+use crate::{FilesError, Result, Tracker, safe_file_name};
 use keyforge_crypto::stream::{CHUNK, HEADER};
 use keyforge_crypto::{Context, Sha256Hasher, SymmetricKey, constant_time_eq, hex};
 use keyforge_domain::{FileRecord, Id, Millis, SecretBytes};
@@ -189,8 +189,15 @@ impl BlobStore {
 
     /// Relit un fichier entier et le vérifie, sans rien garder.
     pub fn verify(&self, record: &FileRecord) -> Result<()> {
+        self.verify_tracked(record, &Tracker::new())
+    }
+
+    /// [`BlobStore::verify`], suivi : chaque bloc relu avance l'étape en cours.
+    pub fn verify_tracked(&self, record: &FileRecord, tracker: &Tracker) -> Result<()> {
         let mut blob = self.open(record)?;
-        while blob.next_chunk()?.is_some() {}
+        while let Some(chunk) = blob.next_chunk()? {
+            tracker.advance(chunk.len())?;
+        }
         Ok(())
     }
 
@@ -222,32 +229,38 @@ impl BlobStore {
             created_at: now,
             ..source.clone()
         };
-        self.install(self, source, &target, OnExisting::Refuse)?;
+        self.install(self, source, &target, OnExisting::Refuse, &Tracker::new())?;
         Ok(target)
     }
 
     /// Range ici, sous l'enregistrement `target`, le fichier `source` du dossier `from`. Les
     /// deux décrivent le même contenu ; l'identifiant et la clé peuvent changer. `from`
-    /// n'est pas modifié : l'opération peut être reprise.
+    /// n'est pas modifié : l'opération peut être reprise. Arrêtée par `tracker`, elle ne range rien.
     pub fn install(
         &self,
         from: &BlobStore,
         source: &FileRecord,
         target: &FileRecord,
         on_existing: OnExisting,
+        tracker: &Tracker,
     ) -> Result<()> {
         if (source.size, &source.sha256) != (target.size, &target.sha256) {
             return Err(FilesError::Damaged);
         }
+        tracker.check()?;
         target.validate()?;
         self.refuse_existing(target.id, on_existing)?;
         if source.id == target.id && source.key == target.key {
-            return self.install_copy(from, source, on_existing);
+            self.install_copy(from, source, on_existing)?;
+            // Le fichier est rangé : une demande d'arrêt attendra le suivant.
+            let _ = tracker.advance(usize::try_from(source.size).unwrap_or(usize::MAX));
+            return Ok(());
         }
         let mut blob = from.open(source)?;
         let mut writer = self.start(target.clone(), source.size, on_existing)?;
         while let Some(chunk) = blob.next_chunk()? {
             writer.write(&chunk)?;
+            tracker.advance(chunk.len())?;
         }
         writer.finish().map(|_| ())
     }

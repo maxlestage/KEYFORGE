@@ -1242,24 +1242,27 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Écrit une sauvegarde chiffrée par `phrase`, et la relit en entier avant de lui donner son
      * nom. Peut être long.
      */
-    func createBackup(file: FilePath, phrase: SecretString, request: BackupRequest) throws  -> BackupReport
+    func createBackup(file: FilePath, phrase: SecretString, request: BackupRequest, tracker: OperationTracker?) throws  -> BackupReport
 
     /**
      * Ouvre une sauvegarde pour la restaurer : la lit et la vérifie **en entier**, ou échoue. Lit
      * aussi celles de KeyForge 1.
      */
-    func openBackup(file: FilePath, phrase: SecretString, limit: KeyCost?) throws  -> OpenedBackup
+    func openBackup(file: FilePath, phrase: SecretString, limit: KeyCost?, tracker: OperationTracker?) throws  -> OpenedBackup
 
     /**
      * Ce que restaurer cette sauvegarde changerait. N'écrit rien.
      */
-    func previewRestore(backup: OpenedBackup, strategy: RestoreStrategy) throws  -> RestoreChanges
+    func previewRestore(backup: OpenedBackup, strategy: RestoreStrategy, tracker: OperationTracker?) throws  -> RestoreChanges
 
     /**
      * Restaure : tout, ou rien. Le calcul est refait sur le contenu du moment. Ensuite, refaire
      * l'instantané du remplissage automatique.
+     *
+     * Arrêtée une fois écrite (`verifying`), la restauration est faite : seule sa relecture manque, et
+     * `verified` est faux.
      */
-    func restoreBackup(backup: OpenedBackup, strategy: RestoreStrategy) throws  -> RestoreReport
+    func restoreBackup(backup: OpenedBackup, strategy: RestoreStrategy, tracker: OperationTracker?) throws  -> RestoreReport
 
     /**
      * Relit et vérifie une sauvegarde `.keyforge`, sans rien restaurer.
@@ -1267,7 +1270,7 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * `limit`, ici et ailleurs : le calcul le plus lourd accepté pour la phrase (`nil` : la
      * limite conseillée). Au-delà, `refused` ; `inspectBackup` le dit d'avance.
      */
-    func verifyBackup(file: FilePath, phrase: SecretString, limit: KeyCost?) throws  -> BackupVerification
+    func verifyBackup(file: FilePath, phrase: SecretString, limit: KeyCost?, tracker: OperationTracker?) throws  -> BackupVerification
 
     /**
      * Arrête `checkLeaks`, depuis une autre tâche. Sans effet si la comparaison n'a pas commencé.
@@ -1319,9 +1322,10 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func clearExports() throws
 
     /**
-     * Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long.
+     * Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long : `tracker` le
+     * suit et l'arrête.
      */
-    func damagedDocuments() throws  -> [DamagedFile]
+    func damagedDocuments(tracker: OperationTracker?) throws  -> [DamagedFile]
 
     /**
      * Le fichier d'un document. `damaged` s'il n'est pas dans KeyForge.
@@ -1446,7 +1450,8 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Reprend les données de KeyForge 1, puis les relit. Une source illisible arrête tout **avant
-     * la moindre écriture**, et le message la nomme. Rejouer la reprise n'ajoute rien.
+     * la moindre écriture**, et le message la nomme ; `unreadableKeyforge1Sources` les dit toutes.
+     * Rejouer la reprise n'ajoute rien.
      *
      * Rien de KeyForge 1 n'est effacé ici. L'app ne le fait que si le rapport est `verified` **et**
      * que le nouveau coffre a été rouvert avec succès lors d'un autre lancement.
@@ -1640,6 +1645,8 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * disque, et ferme les sauvegardes et imports ouverts. Attend la fin de l'appel en cours ;
      * ceux qui attendaient échouent. Rend la dernière génération, à ranger ; `nil` si la session
      * était déjà fermée. Même en erreur, elle l'est.
+     *
+     * Pour ne pas attendre une opération longue : `prepareToLock` d'abord.
      */
     func lock() throws  -> UInt64?
 
@@ -1662,6 +1669,17 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Le code à compteur suivant. Le compteur est enregistré avant que le code ne soit rendu.
      */
     func nextCode(id: Id) throws  -> SecretString
+
+    /**
+     * Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
+     * vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
+     * au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+     * appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
+     *
+     * Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
+     * plus aucune opération longue.
+     */
+    func prepareToLock()
 
     /**
      * Efface pour de bon des entrées, leurs versions et leurs fichiers, après confirmation.
@@ -1812,7 +1830,9 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func readBundle(text: String) throws  -> BundleInfo
 
     /**
-     * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas.
+     * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
+     * attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
+     * (`refused`) **sans être ouvert**, donc sans être perdu.
      */
     func receive(text: String) throws  -> [ReceivedResult]
 
@@ -1852,6 +1872,11 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func sendText(from: Id, to: Id, text: SecretString, delivery: MessageDelivery) throws  -> SentMessage
 
     /**
+     * Efface un message en attente : il est rangé, ou refusé. À appeler **après** l'avoir rangé.
+     */
+    func settleMessage(id: Id) throws
+
+    /**
      * Les conversations en cours, de la plus récente à la plus ancienne.
      */
     func shareSessions() throws  -> [ShareSessionSummary]
@@ -1866,6 +1891,18 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * avec lui ; une autre est refusée (`fingerprintMismatch`).
      */
     func verifyContact(id: Id, comparedFingerprint: String) throws
+
+    /**
+     * Un message qui attend, **secret compris**, tel que `receive` l'a rendu.
+     */
+    func waitingMessage(id: Id) throws  -> ReceivedMessage
+
+    /**
+     * Les messages reçus qui attendent d'être rangés, du plus récent au plus ancien : ceux d'une app
+     * fermée trop tôt y sont. Chacun attend au moins 90 jours. Ils n'entrent ni dans une sauvegarde, ni dans
+     * iCloud.
+     */
+    func waitingMessages() throws  -> [WaitingMessage]
 
     /**
      * Vrai si cet appareil synchronise.
@@ -2088,14 +2125,15 @@ open func checkReadyToRestore(syncKey: SecretBytes?)throws   {try rustCallWithEr
      * Écrit une sauvegarde chiffrée par `phrase`, et la relit en entier avant de lui donner son
      * nom. Peut être long.
      */
-open func createBackup(file: FilePath, phrase: SecretString, request: BackupRequest)throws  -> BackupReport  {
+open func createBackup(file: FilePath, phrase: SecretString, request: BackupRequest, tracker: OperationTracker? = nil)throws  -> BackupReport  {
     return try  FfiConverterTypeBackupReport_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_create_backup(
             self.uniffiCloneHandle(),
         FfiConverterTypeFilePath_lower(file),
         FfiConverterTypeSecretString_lower(phrase),
-        FfiConverterTypeBackupRequest_lower(request),uniffiCallStatus
+        FfiConverterTypeBackupRequest_lower(request),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2104,14 +2142,15 @@ open func createBackup(file: FilePath, phrase: SecretString, request: BackupRequ
      * Ouvre une sauvegarde pour la restaurer : la lit et la vérifie **en entier**, ou échoue. Lit
      * aussi celles de KeyForge 1.
      */
-open func openBackup(file: FilePath, phrase: SecretString, limit: KeyCost?)throws  -> OpenedBackup  {
+open func openBackup(file: FilePath, phrase: SecretString, limit: KeyCost?, tracker: OperationTracker? = nil)throws  -> OpenedBackup  {
     return try  FfiConverterTypeOpenedBackup_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_open_backup(
             self.uniffiCloneHandle(),
         FfiConverterTypeFilePath_lower(file),
         FfiConverterTypeSecretString_lower(phrase),
-        FfiConverterOptionTypeKeyCost.lower(limit),uniffiCallStatus
+        FfiConverterOptionTypeKeyCost.lower(limit),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2119,13 +2158,14 @@ open func openBackup(file: FilePath, phrase: SecretString, limit: KeyCost?)throw
     /**
      * Ce que restaurer cette sauvegarde changerait. N'écrit rien.
      */
-open func previewRestore(backup: OpenedBackup, strategy: RestoreStrategy)throws  -> RestoreChanges  {
+open func previewRestore(backup: OpenedBackup, strategy: RestoreStrategy, tracker: OperationTracker? = nil)throws  -> RestoreChanges  {
     return try  FfiConverterTypeRestoreChanges_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_preview_restore(
             self.uniffiCloneHandle(),
         FfiConverterTypeOpenedBackup_lower(backup),
-        FfiConverterTypeRestoreStrategy_lower(strategy),uniffiCallStatus
+        FfiConverterTypeRestoreStrategy_lower(strategy),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2133,14 +2173,18 @@ open func previewRestore(backup: OpenedBackup, strategy: RestoreStrategy)throws 
     /**
      * Restaure : tout, ou rien. Le calcul est refait sur le contenu du moment. Ensuite, refaire
      * l'instantané du remplissage automatique.
+     *
+     * Arrêtée une fois écrite (`verifying`), la restauration est faite : seule sa relecture manque, et
+     * `verified` est faux.
      */
-open func restoreBackup(backup: OpenedBackup, strategy: RestoreStrategy)throws  -> RestoreReport  {
+open func restoreBackup(backup: OpenedBackup, strategy: RestoreStrategy, tracker: OperationTracker? = nil)throws  -> RestoreReport  {
     return try  FfiConverterTypeRestoreReport_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_restore_backup(
             self.uniffiCloneHandle(),
         FfiConverterTypeOpenedBackup_lower(backup),
-        FfiConverterTypeRestoreStrategy_lower(strategy),uniffiCallStatus
+        FfiConverterTypeRestoreStrategy_lower(strategy),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2151,14 +2195,15 @@ open func restoreBackup(backup: OpenedBackup, strategy: RestoreStrategy)throws  
      * `limit`, ici et ailleurs : le calcul le plus lourd accepté pour la phrase (`nil` : la
      * limite conseillée). Au-delà, `refused` ; `inspectBackup` le dit d'avance.
      */
-open func verifyBackup(file: FilePath, phrase: SecretString, limit: KeyCost?)throws  -> BackupVerification  {
+open func verifyBackup(file: FilePath, phrase: SecretString, limit: KeyCost?, tracker: OperationTracker? = nil)throws  -> BackupVerification  {
     return try  FfiConverterTypeBackupVerification_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_verify_backup(
             self.uniffiCloneHandle(),
         FfiConverterTypeFilePath_lower(file),
         FfiConverterTypeSecretString_lower(phrase),
-        FfiConverterOptionTypeKeyCost.lower(limit),uniffiCallStatus
+        FfiConverterOptionTypeKeyCost.lower(limit),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2280,13 +2325,15 @@ open func clearExports()throws   {try rustCallWithError(FfiConverterTypeKeyForge
 }
 
     /**
-     * Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long.
+     * Relit **tous** les fichiers et rend ceux qui sont perdus ou altérés. Peut être long : `tracker` le
+     * suit et l'arrête.
      */
-open func damagedDocuments()throws  -> [DamagedFile]  {
+open func damagedDocuments(tracker: OperationTracker? = nil)throws  -> [DamagedFile]  {
     return try  FfiConverterSequenceTypeDamagedFile.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_damaged_documents(
-            self.uniffiCloneHandle(),uniffiCallStatus
+            self.uniffiCloneHandle(),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2607,7 +2654,8 @@ open func verifyText(text: String, signature: String)throws  -> VerifiedSignatur
 
     /**
      * Reprend les données de KeyForge 1, puis les relit. Une source illisible arrête tout **avant
-     * la moindre écriture**, et le message la nomme. Rejouer la reprise n'ajoute rien.
+     * la moindre écriture**, et le message la nomme ; `unreadableKeyforge1Sources` les dit toutes.
+     * Rejouer la reprise n'ajoute rien.
      *
      * Rien de KeyForge 1 n'est effacé ici. L'app ne le fait que si le rapport est `verified` **et**
      * que le nouveau coffre a été rouvert avec succès lors d'un autre lancement.
@@ -3108,6 +3156,8 @@ open func keyDates()throws  -> KeyDates  {
      * disque, et ferme les sauvegardes et imports ouverts. Attend la fin de l'appel en cours ;
      * ceux qui attendaient échouent. Rend la dernière génération, à ranger ; `nil` si la session
      * était déjà fermée. Même en erreur, elle l'est.
+     *
+     * Pour ne pas attendre une opération longue : `prepareToLock` d'abord.
      */
 open func lock()throws  -> UInt64?  {
     return try  FfiConverterOptionUInt64.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -3167,6 +3217,23 @@ open func nextCode(id: Id)throws  -> SecretString  {
         FfiConverterTypeId_lower(id),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
+     * vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
+     * au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+     * appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
+     *
+     * Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
+     * plus aucune opération longue.
+     */
+open func prepareToLock()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_prepare_to_lock(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -3544,7 +3611,9 @@ open func readBundle(text: String)throws  -> BundleInfo  {
 }
 
     /**
-     * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas.
+     * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
+     * attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
+     * (`refused`) **sans être ouvert**, donc sans être perdu.
      */
 open func receive(text: String)throws  -> [ReceivedResult]  {
     return try  FfiConverterSequenceTypeReceivedResult.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -3661,6 +3730,18 @@ open func sendText(from: Id, to: Id, text: SecretString, delivery: MessageDelive
 }
 
     /**
+     * Efface un message en attente : il est rangé, ou refusé. À appeler **après** l'avoir rangé.
+     */
+open func settleMessage(id: Id)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_settle_message(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),uniffiCallStatus
+    )
+}
+}
+
+    /**
      * Les conversations en cours, de la plus récente à la plus ancienne.
      */
 open func shareSessions()throws  -> [ShareSessionSummary]  {
@@ -3699,6 +3780,33 @@ open func verifyContact(id: Id, comparedFingerprint: String)throws   {try rustCa
         FfiConverterString.lower(comparedFingerprint),uniffiCallStatus
     )
 }
+}
+
+    /**
+     * Un message qui attend, **secret compris**, tel que `receive` l'a rendu.
+     */
+open func waitingMessage(id: Id)throws  -> ReceivedMessage  {
+    return try  FfiConverterTypeReceivedMessage_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_waiting_message(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Les messages reçus qui attendent d'être rangés, du plus récent au plus ancien : ceux d'une app
+     * fermée trop tôt y sont. Chacun attend au moins 90 jours. Ils n'entrent ni dans une sauvegarde, ni dans
+     * iCloud.
+     */
+open func waitingMessages()throws  -> [WaitingMessage]  {
+    return try  FfiConverterSequenceTypeWaitingMessage.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_waiting_messages(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
 }
 
     /**
@@ -3992,6 +4100,183 @@ public func FfiConverterTypeOpenedBackup_lift(_ handle: UInt64) throws -> Opened
 #endif
 @Sendable public func FfiConverterTypeOpenedBackup_lower(_ value: OpenedBackup) -> UInt64 {
     return FfiConverterTypeOpenedBackup.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Le suivi d'**une** opération : à créer avant elle, à lui passer, puis à lire ou à arrêter depuis
+ * n'importe quelle tâche, sans attendre. Un suivi ne ressert pas.
+ */
+public protocol OperationTrackerProtocol: AnyObject, Sendable {
+
+    /**
+     * Demande l'arrêt et revient aussitôt. L'opération échoue avec `cancelled` au bloc suivant, sans rien
+     * laisser. Le calcul d'une phrase et l'écriture dans la base vont à leur terme.
+     */
+    func cancel()
+
+    /**
+     * Vrai si l'arrêt a été demandé.
+     */
+    func isCancelled()  -> Bool
+
+    /**
+     * L'avancement, à relire quelques fois par seconde.
+     */
+    func progress()  -> OperationProgress
+
+}
+/**
+ * Le suivi d'**une** opération : à créer avant elle, à lui passer, puis à lire ou à arrêter depuis
+ * n'importe quelle tâche, sans attendre. Un suivi ne ressert pas.
+ */
+open class OperationTracker: OperationTrackerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_keyforge_ffi_fn_clone_operationtracker(self.handle, $0) }
+    }
+    /**
+     * Un suivi neuf.
+     */
+public convenience init() {
+    let handle =
+        try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_constructor_operationtracker_new(uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_keyforge_ffi_fn_free_operationtracker(handle, $0) }
+    }
+
+
+
+
+    /**
+     * Demande l'arrêt et revient aussitôt. L'opération échoue avec `cancelled` au bloc suivant, sans rien
+     * laisser. Le calcul d'une phrase et l'écriture dans la base vont à leur terme.
+     */
+open func cancel()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_operationtracker_cancel(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Vrai si l'arrêt a été demandé.
+     */
+open func isCancelled() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_operationtracker_is_cancelled(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * L'avancement, à relire quelques fois par seconde.
+     */
+open func progress() -> OperationProgress  {
+    return try!  FfiConverterTypeOperationProgress_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_operationtracker_progress(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationTracker: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = OperationTracker
+
+    public static func lift(_ handle: UInt64) throws -> OperationTracker {
+        return OperationTracker(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: OperationTracker) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationTracker {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: OperationTracker, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationTracker_lift(_ handle: UInt64) throws -> OperationTracker {
+    return try FfiConverterTypeOperationTracker.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOperationTracker_lower(_ value: OperationTracker) -> UInt64 {
+    return FfiConverterTypeOperationTracker.lower(value)
 }
 
 
@@ -5073,6 +5358,11 @@ public struct BackupReport: Equatable, Hashable {
      * KeyForge ne s'en souviendra pas.
      */
     public var recorded: Bool
+    /**
+     * Les messages reçus qui attendent d'être rangés (`waitingMessages`) : ils ne sont pas dans la
+     * sauvegarde. À dire s'il y en a.
+     */
+    public var waitingMessages: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -5086,10 +5376,15 @@ public struct BackupReport: Equatable, Hashable {
         /**
          * Faux si la trace n'a pas pu être inscrite (disque plein) : la sauvegarde est bonne, mais
          * KeyForge ne s'en souviendra pas.
-         */recorded: Bool) {
+         */recorded: Bool,
+        /**
+         * Les messages reçus qui attendent d'être rangés (`waitingMessages`) : ils ne sont pas dans la
+         * sauvegarde. À dire s'il y en a.
+         */waitingMessages: UInt64 = UInt64(0)) {
         self.record = record
         self.omitted = omitted
         self.recorded = recorded
+        self.waitingMessages = waitingMessages
     }
 
 
@@ -5110,7 +5405,8 @@ public struct FfiConverterTypeBackupReport: FfiConverterRustBuffer {
             try BackupReport(
                 record: FfiConverterTypeBackupRecord.read(from: &buf),
                 omitted: FfiConverterSequenceTypeDamagedFile.read(from: &buf),
-                recorded: FfiConverterBool.read(from: &buf)
+                recorded: FfiConverterBool.read(from: &buf),
+                waitingMessages: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -5118,6 +5414,7 @@ public struct FfiConverterTypeBackupReport: FfiConverterRustBuffer {
         FfiConverterTypeBackupRecord.write(value.record, into: &buf)
         FfiConverterSequenceTypeDamagedFile.write(value.omitted, into: &buf)
         FfiConverterBool.write(value.recorded, into: &buf)
+        FfiConverterUInt64.write(value.waitingMessages, into: &buf)
     }
 }
 
@@ -10724,6 +11021,95 @@ public func FfiConverterTypeNewSecret_lift(_ buf: RustBuffer) throws -> NewSecre
 
 
 /**
+ * L'avancement d'une opération, à un instant.
+ */
+public struct OperationProgress: Equatable, Hashable {
+    /**
+     * L'étape.
+     */
+    public var step: OperationStep
+    /**
+     * Les octets traités dans cette étape.
+     */
+    public var done: UInt64
+    /**
+     * Les octets de cette étape ; 0 si elle n'en a pas.
+     */
+    public var total: UInt64
+    /**
+     * La part faite de cette étape, entre 0 et 1.
+     */
+    public var fraction: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * L'étape.
+         */step: OperationStep,
+        /**
+         * Les octets traités dans cette étape.
+         */done: UInt64,
+        /**
+         * Les octets de cette étape ; 0 si elle n'en a pas.
+         */total: UInt64,
+        /**
+         * La part faite de cette étape, entre 0 et 1.
+         */fraction: Double) {
+        self.step = step
+        self.done = done
+        self.total = total
+        self.fraction = fraction
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OperationProgress: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationProgress: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationProgress {
+        return
+            try OperationProgress(
+                step: FfiConverterTypeOperationStep.read(from: &buf),
+                done: FfiConverterUInt64.read(from: &buf),
+                total: FfiConverterUInt64.read(from: &buf),
+                fraction: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: OperationProgress, into buf: inout [UInt8]) {
+        FfiConverterTypeOperationStep.write(value.step, into: &buf)
+        FfiConverterUInt64.write(value.done, into: &buf)
+        FfiConverterUInt64.write(value.total, into: &buf)
+        FfiConverterDouble.write(value.fraction, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationProgress_lift(_ buf: RustBuffer) throws -> OperationProgress {
+    return try FfiConverterTypeOperationProgress.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOperationProgress_lower(_ value: OperationProgress) -> RustBuffer {
+    return FfiConverterTypeOperationProgress.lower(value)
+}
+
+
+/**
  * Un générateur de codes seul (sans identifiant).
  */
 public struct Otp: Equatable, Hashable {
@@ -12882,7 +13268,8 @@ public func FfiConverterTypeProjectSummary_lift(_ buf: RustBuffer) throws -> Pro
 
 
 /**
- * Un message ouvert. Il est déjà marqué comme lu : le montrer ou le ranger aussitôt.
+ * Un message ouvert. Il est déjà marqué comme lu ; son contenu attend dans le coffre jusqu'à
+ * `settleMessage`, à appeler une fois qu'il est rangé, ou refusé.
  */
 public struct ReceivedMessage: Equatable, Hashable {
     /**
@@ -12897,6 +13284,10 @@ public struct ReceivedMessage: Equatable, Hashable {
      * L'identité à qui il était destiné.
      */
     public var identity: Id
+    /**
+     * L'identifiant sous lequel il attend. Toujours présent dans ce que rend le cœur.
+     */
+    public var waiting: Id?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -12909,10 +13300,14 @@ public struct ReceivedMessage: Equatable, Hashable {
          */sender: MessageSender,
         /**
          * L'identité à qui il était destiné.
-         */identity: Id) {
+         */identity: Id,
+        /**
+         * L'identifiant sous lequel il attend. Toujours présent dans ce que rend le cœur.
+         */waiting: Id? = nil) {
         self.content = content
         self.sender = sender
         self.identity = identity
+        self.waiting = waiting
     }
 
 
@@ -12933,7 +13328,8 @@ public struct FfiConverterTypeReceivedMessage: FfiConverterRustBuffer {
             try ReceivedMessage(
                 content: FfiConverterTypeReceivedContent.read(from: &buf),
                 sender: FfiConverterTypeMessageSender.read(from: &buf),
-                identity: FfiConverterTypeId.read(from: &buf)
+                identity: FfiConverterTypeId.read(from: &buf),
+                waiting: FfiConverterOptionTypeId.read(from: &buf)
         )
     }
 
@@ -12941,6 +13337,7 @@ public struct FfiConverterTypeReceivedMessage: FfiConverterRustBuffer {
         FfiConverterTypeReceivedContent.write(value.content, into: &buf)
         FfiConverterTypeMessageSender.write(value.sender, into: &buf)
         FfiConverterTypeId.write(value.identity, into: &buf)
+        FfiConverterOptionTypeId.write(value.waiting, into: &buf)
     }
 }
 
@@ -15989,6 +16386,77 @@ public func FfiConverterTypeTokenRecipe_lift(_ buf: RustBuffer) throws -> TokenR
 
 
 /**
+ * Une source de KeyForge 1 qui ne se lit pas.
+ */
+public struct UnreadableKeyForge1Source: Equatable, Hashable {
+    /**
+     * Laquelle. Une clé absente ou qui n'ouvre pas son coffre est nommée elle-même ; un coffre au chiffré
+     * altéré ne s'en distingue pas.
+     */
+    public var source: KeyForge1Source
+    /**
+     * Pourquoi ; le message nomme aussi la source.
+     */
+    public var failure: Failure
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Laquelle. Une clé absente ou qui n'ouvre pas son coffre est nommée elle-même ; un coffre au chiffré
+         * altéré ne s'en distingue pas.
+         */source: KeyForge1Source,
+        /**
+         * Pourquoi ; le message nomme aussi la source.
+         */failure: Failure) {
+        self.source = source
+        self.failure = failure
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension UnreadableKeyForge1Source: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUnreadableKeyForge1Source: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UnreadableKeyForge1Source {
+        return
+            try UnreadableKeyForge1Source(
+                source: FfiConverterTypeKeyForge1Source.read(from: &buf),
+                failure: FfiConverterTypeFailure.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: UnreadableKeyForge1Source, into buf: inout [UInt8]) {
+        FfiConverterTypeKeyForge1Source.write(value.source, into: &buf)
+        FfiConverterTypeFailure.write(value.failure, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUnreadableKeyForge1Source_lift(_ buf: RustBuffer) throws -> UnreadableKeyForge1Source {
+    return try FfiConverterTypeUnreadableKeyForge1Source.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeUnreadableKeyForge1Source_lower(_ value: UnreadableKeyForge1Source) -> RustBuffer {
+    return FfiConverterTypeUnreadableKeyForge1Source.lower(value)
+}
+
+
+/**
  * Un UUID.
  */
 public struct UuidRecipe: Equatable, Hashable {
@@ -16390,6 +16858,117 @@ public func FfiConverterTypeVerifiedSignature_lift(_ buf: RustBuffer) throws -> 
 #endif
 @Sendable public func FfiConverterTypeVerifiedSignature_lower(_ value: VerifiedSignature) -> RustBuffer {
     return FfiConverterTypeVerifiedSignature.lower(value)
+}
+
+
+/**
+ * Un message reçu qui attend d'être rangé. Sans secret.
+ */
+public struct WaitingMessage: Equatable, Hashable {
+    /**
+     * L'identifiant.
+     */
+    public var id: Id
+    /**
+     * Quand il a été ouvert.
+     */
+    public var receivedAt: Millis
+    /**
+     * Jusqu'à quand il attend : à annoncer. Il s'efface dans la semaine qui suit, et le journal le dit.
+     */
+    public var expiresAt: Millis
+    /**
+     * L'identité à qui il était destiné.
+     */
+    public var identity: Id
+    /**
+     * Qui l'a écrit, d'après les contacts d'aujourd'hui. Un contact révoqué depuis est `unverified` :
+     * voir son `status`.
+     */
+    public var sender: MessageSender
+    /**
+     * Ce qu'il contient.
+     */
+    public var content: WaitingContent
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * L'identifiant.
+         */id: Id,
+        /**
+         * Quand il a été ouvert.
+         */receivedAt: Millis,
+        /**
+         * Jusqu'à quand il attend : à annoncer. Il s'efface dans la semaine qui suit, et le journal le dit.
+         */expiresAt: Millis,
+        /**
+         * L'identité à qui il était destiné.
+         */identity: Id,
+        /**
+         * Qui l'a écrit, d'après les contacts d'aujourd'hui. Un contact révoqué depuis est `unverified` :
+         * voir son `status`.
+         */sender: MessageSender,
+        /**
+         * Ce qu'il contient.
+         */content: WaitingContent) {
+        self.id = id
+        self.receivedAt = receivedAt
+        self.expiresAt = expiresAt
+        self.identity = identity
+        self.sender = sender
+        self.content = content
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WaitingMessage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingMessage {
+        return
+            try WaitingMessage(
+                id: FfiConverterTypeId.read(from: &buf),
+                receivedAt: FfiConverterTypeMillis.read(from: &buf),
+                expiresAt: FfiConverterTypeMillis.read(from: &buf),
+                identity: FfiConverterTypeId.read(from: &buf),
+                sender: FfiConverterTypeMessageSender.read(from: &buf),
+                content: FfiConverterTypeWaitingContent.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: WaitingMessage, into buf: inout [UInt8]) {
+        FfiConverterTypeId.write(value.id, into: &buf)
+        FfiConverterTypeMillis.write(value.receivedAt, into: &buf)
+        FfiConverterTypeMillis.write(value.expiresAt, into: &buf)
+        FfiConverterTypeId.write(value.identity, into: &buf)
+        FfiConverterTypeMessageSender.write(value.sender, into: &buf)
+        FfiConverterTypeWaitingContent.write(value.content, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingMessage_lift(_ buf: RustBuffer) throws -> WaitingMessage {
+    return try FfiConverterTypeWaitingMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingMessage_lower(_ value: WaitingMessage) -> RustBuffer {
+    return FfiConverterTypeWaitingMessage.lower(value)
 }
 
 
@@ -17486,6 +18065,10 @@ public enum ErrorCode: Equatable, Hashable, CaseIterable {
      */
     case fingerprintMismatch
     /**
+     * L'opération a été arrêtée à la demande de l'utilisateur. Rien n'a changé.
+     */
+    case cancelled
+    /**
      * Un défaut de KeyForge.
      */
     case `internal`
@@ -17560,7 +18143,9 @@ public struct FfiConverterTypeErrorCode: FfiConverterRustBuffer {
 
         case 25: return .fingerprintMismatch
 
-        case 26: return .`internal`
+        case 26: return .cancelled
+
+        case 27: return .`internal`
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -17670,8 +18255,12 @@ public struct FfiConverterTypeErrorCode: FfiConverterRustBuffer {
             writeInt(&buf, Int32(25))
 
 
-        case .`internal`:
+        case .cancelled:
             writeInt(&buf, Int32(26))
+
+
+        case .`internal`:
+            writeInt(&buf, Int32(27))
 
         }
     }
@@ -17950,6 +18539,14 @@ public enum EventKind: Equatable, Hashable, CaseIterable {
      */
     case shareRejected
     /**
+     * Message reçu retiré de l'attente : rangé, ou refusé.
+     */
+    case messageSettled
+    /**
+     * Messages reçus effacés sans avoir été rangés : ils attendaient depuis trop longtemps.
+     */
+    case messageExpired
+    /**
      * Projet créé.
      */
     case projectCreated
@@ -18060,19 +18657,23 @@ public struct FfiConverterTypeEventKind: FfiConverterRustBuffer {
 
         case 31: return .shareRejected
 
-        case 32: return .projectCreated
+        case 32: return .messageSettled
 
-        case 33: return .projectUpdated
+        case 33: return .messageExpired
 
-        case 34: return .projectDeleted
+        case 34: return .projectCreated
 
-        case 35: return .keysRotated
+        case 35: return .projectUpdated
 
-        case 36: return .settingsChanged
+        case 36: return .projectDeleted
 
-        case 37: return .journalCleared
+        case 37: return .keysRotated
 
-        case 38: return .integrityAlert
+        case 38: return .settingsChanged
+
+        case 39: return .journalCleared
+
+        case 40: return .integrityAlert
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -18206,32 +18807,40 @@ public struct FfiConverterTypeEventKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(31))
 
 
-        case .projectCreated:
+        case .messageSettled:
             writeInt(&buf, Int32(32))
 
 
-        case .projectUpdated:
+        case .messageExpired:
             writeInt(&buf, Int32(33))
 
 
-        case .projectDeleted:
+        case .projectCreated:
             writeInt(&buf, Int32(34))
 
 
-        case .keysRotated:
+        case .projectUpdated:
             writeInt(&buf, Int32(35))
 
 
-        case .settingsChanged:
+        case .projectDeleted:
             writeInt(&buf, Int32(36))
 
 
-        case .journalCleared:
+        case .keysRotated:
             writeInt(&buf, Int32(37))
 
 
-        case .integrityAlert:
+        case .settingsChanged:
             writeInt(&buf, Int32(38))
+
+
+        case .journalCleared:
+            writeInt(&buf, Int32(39))
+
+
+        case .integrityAlert:
+            writeInt(&buf, Int32(40))
 
         }
     }
@@ -19490,6 +20099,121 @@ public func FfiConverterTypeKeyAlphabet_lift(_ buf: RustBuffer) throws -> KeyAlp
 
 
 /**
+ * Une donnée laissée par KeyForge 1.
+ */
+
+public enum KeyForge1Source: Equatable, Hashable, CaseIterable {
+
+    /**
+     * Le coffre de l'appareil.
+     */
+    case vault
+    /**
+     * Sa clé.
+     */
+    case key
+    /**
+     * Le coffre du trousseau iCloud.
+     */
+    case cloudVault
+    /**
+     * La clé du trousseau iCloud.
+     */
+    case cloudKey
+    /**
+     * L'identité post-quantique.
+     */
+    case identity
+    /**
+     * Les réglages.
+     */
+    case settings
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension KeyForge1Source: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKeyForge1Source: FfiConverterRustBuffer {
+    typealias SwiftType = KeyForge1Source
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KeyForge1Source {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .vault
+
+        case 2: return .key
+
+        case 3: return .cloudVault
+
+        case 4: return .cloudKey
+
+        case 5: return .identity
+
+        case 6: return .settings
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: KeyForge1Source, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .vault:
+            writeInt(&buf, Int32(1))
+
+
+        case .key:
+            writeInt(&buf, Int32(2))
+
+
+        case .cloudVault:
+            writeInt(&buf, Int32(3))
+
+
+        case .cloudKey:
+            writeInt(&buf, Int32(4))
+
+
+        case .identity:
+            writeInt(&buf, Int32(5))
+
+
+        case .settings:
+            writeInt(&buf, Int32(6))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKeyForge1Source_lift(_ buf: RustBuffer) throws -> KeyForge1Source {
+    return try FfiConverterTypeKeyForge1Source.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeKeyForge1Source_lower(_ value: KeyForge1Source) -> RustBuffer {
+    return FfiConverterTypeKeyForge1Source.lower(value)
+}
+
+
+
+/**
  * Un échec du cœur. Ne contient ni secret, ni titre, ni nom, ni chemin.
  */
 public
@@ -19829,6 +20553,131 @@ public func FfiConverterTypeNewIdentityKind_lift(_ buf: RustBuffer) throws -> Ne
 #endif
 @Sendable public func FfiConverterTypeNewIdentityKind_lower(_ value: NewIdentityKind) -> RustBuffer {
     return FfiConverterTypeNewIdentityKind.lower(value)
+}
+
+
+
+/**
+ * Où en est une opération longue.
+ */
+
+public enum OperationStep: Equatable, Hashable, CaseIterable {
+
+    /**
+     * Pas encore commencée.
+     */
+    case waiting
+    /**
+     * Relit les fichiers du coffre.
+     */
+    case checking
+    /**
+     * Écrit la sauvegarde.
+     */
+    case writing
+    /**
+     * Lit et vérifie la sauvegarde.
+     */
+    case reading
+    /**
+     * Range dans le coffre les fichiers de la sauvegarde.
+     */
+    case installing
+    /**
+     * Relit ce qui vient d'être restauré : c'est fait, l'arrêter ne défait rien.
+     */
+    case verifying
+    /**
+     * Terminée, bien ou mal.
+     */
+    case finished
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OperationStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOperationStep: FfiConverterRustBuffer {
+    typealias SwiftType = OperationStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OperationStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .waiting
+
+        case 2: return .checking
+
+        case 3: return .writing
+
+        case 4: return .reading
+
+        case 5: return .installing
+
+        case 6: return .verifying
+
+        case 7: return .finished
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OperationStep, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .waiting:
+            writeInt(&buf, Int32(1))
+
+
+        case .checking:
+            writeInt(&buf, Int32(2))
+
+
+        case .writing:
+            writeInt(&buf, Int32(3))
+
+
+        case .reading:
+            writeInt(&buf, Int32(4))
+
+
+        case .installing:
+            writeInt(&buf, Int32(5))
+
+
+        case .verifying:
+            writeInt(&buf, Int32(6))
+
+
+        case .finished:
+            writeInt(&buf, Int32(7))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOperationStep_lift(_ buf: RustBuffer) throws -> OperationStep {
+    return try FfiConverterTypeOperationStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOperationStep_lower(_ value: OperationStep) -> RustBuffer {
+    return FfiConverterTypeOperationStep.lower(value)
 }
 
 
@@ -20954,6 +21803,10 @@ public enum RecordKind: Equatable, Hashable, CaseIterable {
      * Un morceau de l'état de la synchronisation.
      */
     case sync
+    /**
+     * Un message reçu, pas encore rangé.
+     */
+    case message
 
 
 
@@ -21000,6 +21853,8 @@ public struct FfiConverterTypeRecordKind: FfiConverterRustBuffer {
         case 12: return .settings
 
         case 13: return .sync
+
+        case 14: return .message
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -21059,6 +21914,10 @@ public struct FfiConverterTypeRecordKind: FfiConverterRustBuffer {
 
         case .sync:
             writeInt(&buf, Int32(13))
+
+
+        case .message:
+            writeInt(&buf, Int32(14))
 
         }
     }
@@ -23318,6 +24177,119 @@ public func FfiConverterTypeVariableSkipReason_lift(_ buf: RustBuffer) throws ->
 
 
 /**
+ * Ce qu'une liste montre d'un message en attente. Sans secret.
+ */
+
+public enum WaitingContent: Equatable, Hashable {
+
+    /**
+     * Un texte.
+     */
+    case text
+    /**
+     * Une entrée.
+     */
+    case item(
+        /**
+         * Son titre.
+         */title: String,
+        /**
+         * Son type.
+         */kind: ItemKind
+    )
+    /**
+     * Un fichier, dont l'exemplaire chiffré voyage à part.
+     */
+    case file(
+        /**
+         * Son nom.
+         */fileName: String,
+        /**
+         * Son type MIME.
+         */mime: String,
+        /**
+         * Sa taille en clair, en octets.
+         */size: UInt64,
+        /**
+         * Le nom sous lequel l'expéditeur a envoyé le fichier chiffré.
+         */blobName: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension WaitingContent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWaitingContent: FfiConverterRustBuffer {
+    typealias SwiftType = WaitingContent
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WaitingContent {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .text
+
+        case 2: return .item(title: try FfiConverterString.read(from: &buf), kind: try FfiConverterTypeItemKind.read(from: &buf)
+        )
+
+        case 3: return .file(fileName: try FfiConverterString.read(from: &buf), mime: try FfiConverterString.read(from: &buf), size: try FfiConverterUInt64.read(from: &buf), blobName: try FfiConverterString.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: WaitingContent, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .text:
+            writeInt(&buf, Int32(1))
+
+
+        case let .item(title,kind):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(title, into: &buf)
+            FfiConverterTypeItemKind.write(kind, into: &buf)
+
+
+        case let .file(fileName,mime,size,blobName):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(fileName, into: &buf)
+            FfiConverterString.write(mime, into: &buf)
+            FfiConverterUInt64.write(size, into: &buf)
+            FfiConverterString.write(blobName, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWaitingContent_lift(_ buf: RustBuffer) throws -> WaitingContent {
+    return try FfiConverterTypeWaitingContent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeWaitingContent_lower(_ value: WaitingContent) -> RustBuffer {
+    return FfiConverterTypeWaitingContent.lower(value)
+}
+
+
+
+/**
  * Le séparateur des mots d'une phrase.
  */
 
@@ -23488,6 +24460,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeOperationTracker: FfiConverterRustBuffer {
+    typealias SwiftType = OperationTracker?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeOperationTracker.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeOperationTracker.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -25079,6 +26075,31 @@ fileprivate struct FfiConverterSequenceTypeSyncIgnored: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeUnreadableKeyForge1Source: FfiConverterRustBuffer {
+    typealias SwiftType = [UnreadableKeyForge1Source]
+
+    public static func write(_ value: [UnreadableKeyForge1Source], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeUnreadableKeyForge1Source.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UnreadableKeyForge1Source] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UnreadableKeyForge1Source]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeUnreadableKeyForge1Source.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeVaultPreview: FfiConverterRustBuffer {
     typealias SwiftType = [VaultPreview]
 
@@ -25121,6 +26142,31 @@ fileprivate struct FfiConverterSequenceTypeVaultSummary: FfiConverterRustBuffer 
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeVaultSummary.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeWaitingMessage: FfiConverterRustBuffer {
+    typealias SwiftType = [WaitingMessage]
+
+    public static func write(_ value: [WaitingMessage], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeWaitingMessage.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [WaitingMessage] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [WaitingMessage]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeWaitingMessage.read(from: &buf))
         }
         return seq
     }
@@ -25591,6 +26637,19 @@ public func inspectBackup(file: FilePath)throws  -> BackupInfo  {
 })
 }
 /**
+ * Efface de `directory` les fichiers `.<uuid>.tmp` qu'une sauvegarde interrompue par la mort de l'app y a
+ * laissés ; rend leur nombre. Rien d'autre n'est touché : ni un autre fichier, ni une sauvegarde en cours
+ * (moins d'une heure). `createBackup` le fait déjà dans le dossier où elle écrit.
+ */
+public func sweepUnfinishedBackups(directory: FilePath)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_func_sweep_unfinished_backups(
+        FfiConverterTypeFilePath_lower(directory),uniffiCallStatus
+    )
+})
+}
+/**
  * Un code en deux groupes, pour la lecture (« 123 456 »).
  */
 public func groupedCode(code: SecretString) -> SecretString  {
@@ -25790,6 +26849,18 @@ public func newItem(vault: Id, title: String, payload: Payload) -> Item  {
         FfiConverterTypeId_lower(vault),
         FfiConverterString.lower(title),
         FfiConverterTypePayload_lower(payload),uniffiCallStatus
+    )
+})
+}
+/**
+ * **Toutes** les sources de KeyForge 1 qui ne se lisent pas, sans rien écrire : ce qui fait échouer
+ * `migrateKeyforge1`, qui ne nomme que la première, dans son message. Vide : elles se lisent toutes.
+ */
+public func unreadableKeyforge1Sources(sources: KeyForge1Sources)throws  -> [UnreadableKeyForge1Source]  {
+    return try  FfiConverterSequenceTypeUnreadableKeyForge1Source.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_func_unreadable_keyforge_1_sources(
+        FfiConverterTypeKeyForge1Sources_lower(sources),uniffiCallStatus
     )
 })
 }
@@ -26014,6 +27085,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_func_inspect_backup() != 41489) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_func_sweep_unfinished_backups() != 28108) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_func_grouped_code() != 28229) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26066,6 +27140,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_func_new_item() != 5396) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_func_unreadable_keyforge_1_sources() != 21330) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_func_clipboard_expiry() != 6838) {
@@ -26179,19 +27256,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_check_ready_to_restore() != 27711) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_create_backup() != 8373) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_create_backup() != 41275) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_open_backup() != 8099) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_open_backup() != 42027) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_preview_restore() != 54679) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_preview_restore() != 20375) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_restore_backup() != 44991) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_restore_backup() != 60340) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_verify_backup() != 18336) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_verify_backup() != 42346) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_cancel_leak_check() != 52884) {
@@ -26221,7 +27298,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_clear_exports() != 7102) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_damaged_documents() != 38997) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_damaged_documents() != 8423) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_document() != 64256) {
@@ -26293,7 +27370,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_verify_text() != 15470) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_migrate_keyforge_1() != 54363) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_migrate_keyforge_1() != 54169) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_policy() != 17886) {
@@ -26401,7 +27478,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_key_dates() != 58096) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_lock() != 43122) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_lock() != 65379) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_log_secret_access() != 35986) {
@@ -26414,6 +27491,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_next_code() != 18562) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_prepare_to_lock() != 10214) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_purge() != 52837) {
@@ -26500,7 +27580,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_read_bundle() != 46326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_receive() != 6032) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_receive() != 39895) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_reinstate_contact() != 23377) {
@@ -26524,6 +27604,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_send_text() != 55531) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_settle_message() != 19114) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_share_sessions() != 22532) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26531,6 +27614,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_verify_contact() != 22944) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_waiting_message() != 31277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_waiting_messages() != 21509) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_is_syncing() != 6246) {
@@ -26554,6 +27643,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_read_import() != 11784) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_operationtracker_cancel() != 4654) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_operationtracker_is_cancelled() != 64159) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_operationtracker_progress() != 33889) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_pendingimport_close() != 18730) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -26573,6 +27671,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_constructor_keyforgesession_open_accepting_older() != 31209) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_constructor_operationtracker_new() != 37538) {
         return InitializationResult.apiChecksumMismatch
     }
 

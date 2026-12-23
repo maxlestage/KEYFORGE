@@ -87,6 +87,16 @@ tempfile = "3"
 # Argon2id et ML-KEM sont inutilisables sans optimisation, même en test.
 opt-level = 3
 
+# Des centaines de Mio passent par ces trois-là dans les tests : trente fois plus vite ainsi.
+[profile.dev.package.keyforge-crypto]
+opt-level = 2
+
+[profile.dev.package.keyforge-files]
+opt-level = 2
+
+[profile.dev.package.keyforge-recovery]
+opt-level = 2
+
 [profile.dev.package.uniffi_bindgen]
 # L'outil qui écrit l'API Swift : l'optimiser prend des minutes, pour rien.
 opt-level = 0

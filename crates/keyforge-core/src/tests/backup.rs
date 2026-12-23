@@ -4,7 +4,7 @@ use crate::testing::disk::{Fault, FaultyDisk};
 use crate::testing::*;
 use crate::{
     BackupFormat, BackupReport, BackupRequest, BackupScope, Cost, ErrorCode, ItemQuery, KeyCost, OpenBackup,
-    Result, Session, SessionKeys, inspect_backup,
+    Result, Session, SessionKeys, Tracker, inspect_backup,
 };
 use keyforge_domain::*;
 use keyforge_recovery::{Selection, Strategy};
@@ -14,10 +14,10 @@ use keyforge_vault::{MasterKeys, TRASH_DAYS, VaultEngine};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const PHRASE: &str = "correct cheval pile agrafe";
+pub(super) const PHRASE: &str = "correct cheval pile agrafe";
 const LIMIT: KeyCost = KeyCost::LIMIT;
 
-fn request(scope: BackupScope) -> BackupRequest {
+pub(super) fn request(scope: BackupScope) -> BackupRequest {
     BackupRequest { scope, cost: Cost::Minimum, without_damaged_files: false }
 }
 
@@ -61,7 +61,7 @@ fn read(session: &mut Session, document: Id) -> Vec<u8> {
 }
 
 /// Un coffre avec un identifiant à deux versions et un document.
-fn filled() -> (TestSession, Id, Id) {
+pub(super) fn filled() -> (TestSession, Id, Id) {
     let mut t = session();
     let bank = login(t.home(), "Banque", "ada", "un", "banque.fr");
     let id = t.save(bank.clone());
@@ -590,7 +590,7 @@ fn restauration_coupee_apres_les_fichiers() {
     let staged = keyforge_recovery::read_backup(fs::File::open(&path).unwrap(), PHRASE, t.session.staging());
     let staged = staged.unwrap();
     let plan = staged.plan_restore(&existing, Strategy::Merge, NOW);
-    plan.install_files(&staged, t.session.blobs()).unwrap();
+    plan.install_files(&staged, t.session.blobs(), &Tracker::new()).unwrap();
     // Tuée : ni balayage, ni effacement des copies de travail.
     core::mem::forget((staged, backup));
     let mut t = t.reopen(later(1));
@@ -684,4 +684,28 @@ fn la_memoire_de_la_reprise_ne_voyage_pas() {
         let report = t.session.migrate_v1(&sources, later(5)).unwrap();
         assert_eq!(report.identity, None, "effacée, elle ne revient pas");
     }
+}
+
+/// Vingt-huit longues notes, vingt versions passées de chacune : l'historique ne tient pas dans une
+/// sauvegarde. Le refus dit laquelle choisir, et celle-là se fait.
+#[test]
+#[ignore = "une minute et demie : à lancer après un changement du budget de lecture"]
+fn un_historique_trop_gros_se_dit() {
+    let mut t = session();
+    let home = t.home();
+    let mut notes: Vec<Item> = (0..28).map(|rank| note(home, &format!("Note {rank}"), "")).collect();
+    for version in 0..=20u8 {
+        for item in &mut notes {
+            item.notes = String::from_utf8(vec![b'a' + version; 1024 * 1024]).unwrap().into();
+            t.save_at(item.clone(), later(version.into()));
+        }
+    }
+    let out = tempfile::tempdir().unwrap();
+    let path = out.path().join("copie.keyforge");
+    let refused = t.session.create_backup(&path, PHRASE, &request(BackupScope::Archive), NOW).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::TooLarge);
+    assert!(refused.message.contains("sauvegarde complète"), "{}", refused.message);
+    assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
+    let report = t.session.create_backup(&path, PHRASE, &request(BackupScope::Complete), NOW).unwrap();
+    assert_eq!(report.record.items, 28);
 }

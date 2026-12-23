@@ -22,6 +22,17 @@ import Foundation
         throw CheckFailed(message: "rejeu accepté")
     }
     try equal(replay.code, .replay)
+
+    // Son contenu attend dans le coffre, même si l'app se ferme, jusqu'à ce qu'il soit rangé.
+    let waiting = try some(try bob.waitingMessages().first)
+    try equal(waiting.id, try some(message.waiting))
+    try equal(waiting.content, .text)
+    try equal(waiting.sender, message.sender)
+    try check(waiting.expiresAt > waiting.receivedAt && !"\(waiting)".contains("bonjour"))
+    try equal(try bob.waitingMessage(id: waiting.id), message)
+    try bob.settleMessage(id: waiting.id)
+    try check(try bob.waitingMessages().isEmpty)
+    try fails(.notFound) { try bob.waitingMessage(id: waiting.id) }
     try fails(.invalid) { try bob.receive(text: "rien ici") }
 
     // Une entrée, une fois Ada connue.
@@ -36,6 +47,7 @@ import Foundation
     try equal(second.sender.trust, .unverified(adaAtBob))
     let accepted = try bob.acceptItem(item: received, vault: try bob.home())
     try equal(try bob.login(accepted).password, "ouvre-toi")
+    try equal(try bob.waitingMessages().map(\.content), [.item(title: "Wi-Fi", kind: .login)])
 
     // Un fichier : le message d'un côté, le chiffré de l'autre.
     let file = try workspace.write("photo.bin", String(repeating: "octets ", count: 40_000))
@@ -46,6 +58,11 @@ import Foundation
         case .file(let description) = third.content
     else { throw CheckFailed(message: "fichier refusé") }
     try equal(description.fileName, "photo.bin")
+    guard case .file(let name, _, _, let blobName) = try some(try bob.waitingMessages().first).content else {
+        throw CheckFailed(message: "le fichier n'attend pas")
+    }
+    try equal(name, "photo.bin")
+    try equal(blobName, outgoing.path.lastPathComponent)
     let document = try bob.acceptFile(file: description, blob: outgoing.path, vault: try bob.home())
     try equal(try Data(contentsOf: try bob.exportDocument(id: document)), try Data(contentsOf: file))
     let clear = workspace.file("reçu.bin")

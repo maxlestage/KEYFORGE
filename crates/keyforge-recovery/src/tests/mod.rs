@@ -10,7 +10,7 @@ use keyforge_domain::{
     IdentityRef, IdentityStatus, IdentityType, Item, KeyMaterial, Millis, Payload, Project, PublicKey,
     PublicKeyAlgorithm, Revision, SecretBytes, Vault,
 };
-use keyforge_files::{BlobStore, NewFile};
+use keyforge_files::{BlobStore, NewFile, Tracker};
 use keyforge_testkit::{NOW, login, note};
 use tempfile::TempDir;
 
