@@ -1,0 +1,578 @@
+{
+  "generation": 14,
+  "records": {
+    "backups": [
+      {
+        "created_at": 1798761600000,
+        "id": "2ffa060a-06e2-4d55-88ee-080c1798c08b",
+        "items": 3,
+        "mode": "archive",
+        "sha256": "ab",
+        "size": 10,
+        "verified_at": 1798761600000
+      }
+    ],
+    "contacts": [
+      {
+        "bundle": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "bundle_at": 1798761600000,
+        "created_at": 1798761600000,
+        "fingerprint": "WXYZ",
+        "id": "583106fd-32e8-487a-a3e7-2974988adf76",
+        "name": "Grace",
+        "status": "verified",
+        "updated_at": 1798761600000,
+        "verified_at": 1798761600000
+      }
+    ],
+    "events": [
+      {
+        "at": 1798761600000,
+        "count": 2,
+        "id": "05f00834-b4bc-4ce0-93f5-61611030a8cc",
+        "kind": "unlocked",
+        "subject": null
+      }
+    ],
+    "files": [
+      {
+        "created_at": 1798761600000,
+        "file_name": "a.pdf",
+        "id": "87880ce4-0e88-459a-b2a7-a94c2be16691",
+        "key": "275461ca7eecb542d01edecca59f10758a5f3efb837a2a06b39fce838b016494",
+        "mime": "application/pdf",
+        "sha256": "ef9857c7cf3f1c2f6af3086ddd0e497d4c1395914e97699f9a3a8205605bc577",
+        "size": 33,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      }
+    ],
+    "identities": [
+      {
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "fingerprint": "ABCD-EFGH",
+        "id": "48cc1181-d2de-4e33-91de-9a18433bcb05",
+        "identity_type": "signing",
+        "name": "Ada",
+        "private_keys": [
+          "7e23f89b-6c46-480b-b22d-6148555aa141"
+        ],
+        "protocol_version": 1,
+        "public_keys": [
+          {
+            "algorithm": "ed25519",
+            "bytes": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ],
+        "status": {
+          "state": "active"
+        }
+      }
+    ],
+    "items": [
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": 1798762600000,
+        "favorite": true,
+        "fields": [
+          {
+            "hidden": false,
+            "label": "Code client",
+            "value": "0042"
+          }
+        ],
+        "folder": "Perso/Banques",
+        "id": "0c1aadc3-f2e9-4e17-b07d-ec8d4061da52",
+        "notes": "Une note\nsur deux lignes, « accentuée ».",
+        "payload": {
+          "data": {
+            "otp": "otpauth://totp/Banque:ada?secret=JBSWY3DPEHPK3PXP&issuer=Banque",
+            "password": "second 🔑",
+            "password_changed_at": 1798761600010,
+            "urls": [
+              "https://banque.example"
+            ],
+            "username": "ada"
+          },
+          "type": "login"
+        },
+        "tags": [
+          "été",
+          "banque"
+        ],
+        "title": "Banque",
+        "trashed_at": null,
+        "updated_at": 1798761600010,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "0f19a8a5-1b16-40b8-8fac-f90d580ddbb8",
+        "notes": "",
+        "payload": {
+          "data": {
+            "codes": [
+              {
+                "code": "1111-2222",
+                "used_at": 1798761600000
+              }
+            ],
+            "service": "Banque"
+          },
+          "type": "recovery"
+        },
+        "tags": [],
+        "title": "Secours",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "1cb2a7e3-a640-44ba-b581-793fe961c47c",
+        "notes": "",
+        "payload": {
+          "data": {
+            "fingerprint": "",
+            "issuer": "",
+            "not_after": null,
+            "not_before": null,
+            "pem": "",
+            "private_key": "",
+            "subject": ""
+          },
+          "type": "certificate"
+        },
+        "tags": [],
+        "title": "Certificat",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "20a74977-18ad-4253-aeb3-954dfed685d7",
+        "notes": "",
+        "payload": {
+          "data": {
+            "credential_id": [
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6,
+              6
+            ],
+            "private_key": "0707070707070707070707070707070707070707070707070707070707070707",
+            "relying_party": "banque.example",
+            "user_handle": "05050505050505050505050505050505",
+            "username": "ada"
+          },
+          "type": "passkey"
+        },
+        "tags": [],
+        "title": "Passkey",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "673effc5-379d-43f5-b0b1-cf5efcd6bba9",
+        "notes": "",
+        "payload": {
+          "data": {
+            "expiry_month": 12,
+            "expiry_year": 2030,
+            "holder": "",
+            "number": "",
+            "pin": "",
+            "security_code": ""
+          },
+          "type": "payment"
+        },
+        "tags": [],
+        "title": "Carte",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "83a27a43-6628-438f-b29f-bccf2a5b39ed",
+        "notes": "",
+        "payload": {
+          "data": {
+            "content": "ordre du jour"
+          },
+          "type": "secure_note"
+        },
+        "tags": [],
+        "title": "Réunion",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "a77c061e-09d6-4d1a-b7e8-9d2e50da5872"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "8ba04209-85ee-4905-814c-c99cc9d7f191",
+        "notes": "",
+        "payload": {
+          "data": {
+            "uri": "otpauth://hotp/A?secret=JBSWY3DPEHPK3PXP&counter=3"
+          },
+          "type": "otp"
+        },
+        "tags": [],
+        "title": "Code seul",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "8bcaf5d8-1818-4a41-ba94-ffd4259671d4",
+        "notes": "",
+        "payload": {
+          "data": {
+            "environment": "",
+            "name": "STRIPE_KEY",
+            "project": null,
+            "rotate_every_days": 90,
+            "rotated_at": 1798761600000,
+            "service": "",
+            "value": "sk_test_factice"
+          },
+          "type": "api_secret"
+        },
+        "tags": [],
+        "title": "STRIPE_KEY",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "a77c061e-09d6-4d1a-b7e8-9d2e50da5872"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "d43a6cc5-9557-4b87-aae7-a57bc47dde66",
+        "notes": "",
+        "payload": {
+          "data": {
+            "algorithm": "",
+            "fingerprint": "",
+            "passphrase": "",
+            "private_key": "",
+            "public_key": ""
+          },
+          "type": "ssh_key"
+        },
+        "tags": [],
+        "title": "Clé SSH",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      },
+      {
+        "archived": false,
+        "created_at": 1798761600000,
+        "expires_at": null,
+        "favorite": false,
+        "fields": [],
+        "folder": "",
+        "id": "da7b6de5-efff-4837-b14c-16a4e100b1dc",
+        "notes": "",
+        "payload": {
+          "data": {
+            "file": "87880ce4-0e88-459a-b2a7-a94c2be16691",
+            "file_name": "a.pdf",
+            "mime": "application/pdf",
+            "size": 33
+          },
+          "type": "document"
+        },
+        "tags": [],
+        "title": "Passeport",
+        "trashed_at": null,
+        "updated_at": 1798761600000,
+        "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+      }
+    ],
+    "keys": [
+      {
+        "id": "7e23f89b-6c46-480b-b22d-6148555aa141",
+        "identity": "48cc1181-d2de-4e33-91de-9a18433bcb05",
+        "secret": "0909090909090909090909090909090909090909090909090909090909090909"
+      }
+    ],
+    "projects": [],
+    "revisions": [
+      {
+        "id": "c554381d-cfde-4422-b7f6-0121fe30dab8",
+        "item": {
+          "archived": false,
+          "created_at": 1798761600000,
+          "expires_at": 1798762600000,
+          "favorite": true,
+          "fields": [
+            {
+              "hidden": false,
+              "label": "Code client",
+              "value": "0042"
+            }
+          ],
+          "folder": "Perso/Banques",
+          "id": "0c1aadc3-f2e9-4e17-b07d-ec8d4061da52",
+          "notes": "Une note\nsur deux lignes, « accentuée ».",
+          "payload": {
+            "data": {
+              "otp": null,
+              "password": "premier",
+              "password_changed_at": null,
+              "urls": [
+                "https://banque.example"
+              ],
+              "username": "ada"
+            },
+            "type": "login"
+          },
+          "tags": [
+            "été",
+            "banque"
+          ],
+          "title": "Banque",
+          "trashed_at": null,
+          "updated_at": 1798761600000,
+          "vault": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f"
+        },
+        "replaced_at": 1798761600010
+      }
+    ],
+    "sessions": [
+      {
+        "contact": "583106fd-32e8-487a-a3e7-2974988adf76",
+        "id": "4ee8b0e6-08b3-480a-9725-ac77cec23bdd",
+        "identity": "48cc1181-d2de-4e33-91de-9a18433bcb05",
+        "last_used_at": 1798761600000,
+        "state": "{\"etat\":1}"
+      }
+    ],
+    "vaults": [
+      {
+        "color": "",
+        "created_at": 1798761600000,
+        "icon": "",
+        "id": "94a8c05d-bc64-4eb8-98e6-81333e4ff59f",
+        "name": "Personnel",
+        "updated_at": 1798761600000
+      },
+      {
+        "color": "",
+        "created_at": 1798761600001,
+        "icon": "",
+        "id": "a77c061e-09d6-4d1a-b7e8-9d2e50da5872",
+        "name": "Travail 🥦",
+        "updated_at": 1798761600001
+      }
+    ]
+  }
+}

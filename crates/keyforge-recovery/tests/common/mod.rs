@@ -15,7 +15,7 @@ use keyforge_vault::{MasterKeys, Result, VaultEngine, VaultError, VaultTx};
 use std::collections::HashSet;
 use tempfile::TempDir;
 
-const PHRASE: &str = "correct cheval pile agrafe";
+pub const PHRASE: &str = "correct cheval pile agrafe";
 
 pub struct Device {
     pub vault: VaultEngine,
