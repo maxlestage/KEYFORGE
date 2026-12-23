@@ -1,6 +1,7 @@
 # Sécurité de KeyForge
 
-KeyForge garde des secrets sur un iPhone ou un iPad, sans compte, sans serveur et sans réseau. Ce
+KeyForge garde des secrets sur un iPhone ou un iPad, sans compte KeyForge, sans serveur et sans
+client réseau. Ce
 document dit contre quoi il protège, comment, et ce qu'il ne peut pas promettre.
 
 ## Signaler une faille
@@ -26,6 +27,7 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 | Sauvegarde volée | Clé aléatoire protégée par votre phrase (Argon2id) ; contenu et noms illisibles | Une phrase faible se devine : KeyForge en propose une |
 | Sauvegarde ou import piégé | Tailles bornées, versions inconnues refusées, lecture complète et vérifiée avant toute écriture, aperçu | |
 | Message rejoué, altéré, mal adressé | Protocole Brocolis v4 : rejeu refusé, en-têtes chiffrés, identité de l'expéditeur vérifiée | L'empreinte d'un contact doit être comparée par un autre canal |
+| Copie iCloud, si l'utilisateur active la synchronisation (coupée par défaut) | Trousseau iCloud, chiffré de bout en bout par Apple ; éléments scellés par KeyForge sous une clé distincte de celle du coffre | Cette clé est elle aussi dans le trousseau iCloud : qui entre dans le compte Apple et ses appareils de confiance peut lire la copie, comme pour l'app Mots de passe |
 | Futur ordinateur quantique | Échange hybride X25519 **et** ML-KEM-768 | La Secure Enclave et les signatures (P-256, Ed25519) ne sont pas post-quantiques ; elles protègent l'appareil et l'instant présent, pas un message intercepté |
 | Autre app sur l'appareil | Bac à sable d'iOS, groupe de trousseau privé, presse-papiers local et expirant | Une copie reste lisible tant qu'elle n'a pas expiré |
 | Extension de remplissage compromise | Elle ne possède ni la clé du coffre ni celle des identités, seulement un instantané des identifiants, codes et passkeys | Cet instantané contient des mots de passe |
@@ -36,7 +38,7 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 espion), un utilisateur trompé ou contraint, un secret divulgué par le site lui-même. Sans réseau, il
 ne peut pas non plus savoir si un mot de passe a fuité : il le dit au lieu de l'inventer.
 
-Perdre l'appareil, c'est perdre le coffre, sauf sauvegarde. Faites-en une, ailleurs que sur
+Sans synchronisation, perdre l'appareil, c'est perdre le coffre, sauf sauvegarde. Faites-en une, ailleurs que sur
 l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 
 ## Exigences et vérification

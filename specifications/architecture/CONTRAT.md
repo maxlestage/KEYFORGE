@@ -5,7 +5,9 @@ divergence entre le code et ce contrat est un défaut de l'un ou de l'autre : co
 
 ## 1. Principes
 
-1. **Local** : aucun réseau, aucun compte, aucune télémétrie. Aucune crate du cœur ne dépend
+1. **Local** : aucun réseau, aucun compte KeyForge, aucune télémétrie. La seule sortie possible est
+   la synchronisation par le trousseau iCloud (§ 11), faite par iOS, coupée tant que l'utilisateur
+   ne l'active pas ; tout marche sans elle, en mode avion. Aucune crate du cœur ne dépend
    d'un client réseau (`scripts/verifier-hors-ligne.sh` le vérifie en CI).
 2. **Une seule cryptographie** : `keyforge-crypto`. Les autres crates n'appellent aucun
    algorithme de chiffrement elles-mêmes. Exceptions nommées : HMAC des codes OTP
@@ -269,3 +271,35 @@ un secret n'est rendu que par un appel qui le nomme.
   `Vec<u8>`. Les énumérations de l'app se font sans correspondance de texte.
 - Les fichiers passent par des **chemins**, jamais par des octets en mémoire.
 - Tout appel est synchrone ; l'app appelle hors du fil principal.
+
+## 11. Synchronisation par le trousseau iCloud (décision du propriétaire, 23 décembre 2026)
+
+La synchronisation de KeyForge 1 est **gardée** : en option, coupée par défaut, active pour tout le
+compte Apple dès qu'un appareil l'active. Qui l'avait activée la garde après la mise à jour, sans
+rien refaire.
+
+- **Transport** : des éléments synchronisables du trousseau, écrits et lus par l'app seule. iOS les
+  transporte, chiffrés de bout en bout par Apple. Le cœur n'y accède pas : `keyforge-sync` reçoit et
+  rend des couples (nom, octets).
+- **Un élément par enregistrement**, et non un bloc unique : deux appareils qui modifient deux
+  entrées différentes ne s'écrasent jamais. Nom : HMAC de l'identifiant sous une clé dérivée, donc
+  opaque. Valeur : scellée par `keyforge-crypto`, liée à son nom, à la taille masquée.
+- **Clé de synchronisation** : 256 bits, propre à cet usage, dans le trousseau iCloud. Ce n'est
+  **pas** la clé maîtresse : le coffre de l'appareil reste protégé par la Secure Enclave, même
+  synchronisé (KeyForge 1 devait y renoncer). Les réglages disent ce que cela implique : la copie
+  iCloud a la protection du trousseau iCloud, comme l'app Mots de passe.
+- **Voyagent** : coffres, entrées (codes, passkeys et corbeille compris), projets, réglages partagés,
+  suppressions. **Restent sur l'appareil** : fichiers joints et entrées Document, identités et clés
+  privées, contacts, sessions, historique, journal, sauvegardes, verrouillage biométrique.
+- **Fusion** : par enregistrement, la modification la plus récente l'emporte ; à égalité, un ordre
+  fixe, le même sur tous les appareils. Une suppression l'emporte sur ce qui la précède, jamais sur ce
+  qui la suit, et sa trace vit un an. Le contenu local remplacé va dans l'historique de l'entrée : rien
+  n'est perdu sans recours. Fusionner deux fois ne change rien, dans n'importe quel ordre.
+- **Un élément illisible ou d'une version plus récente** est ignoré, signalé, jamais effacé ni
+  remplacé.
+- **Un trousseau vide n'est pas une suppression** : seule une trace de suppression supprime.
+- **Couper** : efface les éléments iCloud pour le compte ; chaque appareil garde tout son coffre.
+- **KeyForge 1** : tant que l'ancien élément iCloud existe, il est relu et fusionné à chaque ouverture
+  (un autre appareil peut ne pas être à jour), jamais réécrit. L'utilisateur l'efface par un bouton
+  quand tous ses appareils sont à jour.
+- Une passkey annonce `BS = 1` quand la synchronisation est active.

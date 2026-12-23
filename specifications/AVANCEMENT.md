@@ -15,9 +15,11 @@ contrat technique est dans `architecture/CONTRAT.md`.
       automatique (instantané, boîte de dépôt), tableau de bord, journal.
 - [ ] 5. `keyforge-ffi` : pont UniFFI, bindings Swift, `scripts/tester-pont-swift.sh`, essai du pont
       sous Linux, tâche CI « Compilation iOS et pont Swift ».
+- [ ] 5 bis. `keyforge-sync` et son branchement dans core et ffi : synchronisation par le trousseau
+      iCloud, un élément par enregistrement. Le propriétaire a demandé de **garder iCloud**.
 - [ ] 6. `fuzz/` : cibles des entrées hostiles, tâche CI de fuzzing court.
 - [ ] 7. App iOS sur le cœur Rust : xcframework dans Xcode, migration sans perte, extension sur
-      l'instantané, passkeys, retrait d'iCloud (dernière lecture, puis bouton d'effacement).
+      l'instantané, passkeys, synchronisation iCloud gardée (`architecture/CONTRAT.md` § 11).
 - [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre,
       accessibilité, tests d'interface.
 - [ ] 9. Retrait de la cryptographie Swift en double.

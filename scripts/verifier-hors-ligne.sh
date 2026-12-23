@@ -29,11 +29,11 @@ if grep -rnE '\b(URLSession|NSURLConnection|URLRequest|CFSocket|CFStream|NWConne
   echo "::error::L'app utilise une API réseau."; status=1
 fi
 
-# 4. Rien de synchronisable dans le trousseau, hors du seul fichier qui relit l'ancienne
-#    copie iCloud de KeyForge 1 pour la rapatrier.
+# 4. La synchronisation par le trousseau iCloud (en option, voulue par le propriétaire) reste
+#    dans les fichiers qui en ont la charge : aucun autre ne crée d'élément synchronisable.
 if grep -rln 'kSecAttrSynchronizable' ios/KeyForge ios/KeyForgeAutoFill --include='*.swift' \
-    | grep -vE '/(KeychainStore|LegacyMigration)\.swift$'; then
-  echo "::error::Un élément synchronisable du trousseau est utilisé."; status=1
+    | grep -vE '/(KeychainStore|LegacyMigration|CloudSync)\.swift$'; then
+  echo "::error::Un élément synchronisable du trousseau est utilisé hors de CloudSync."; status=1
 fi
 
 [ "$status" -eq 0 ] && echo "Politique hors ligne respectée."
