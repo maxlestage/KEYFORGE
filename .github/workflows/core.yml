@@ -101,10 +101,11 @@ jobs:
         with:
           tool: cargo-fuzz
       - run: |
+          # Le cargo-fuzz préinstallé est lié à musl et viserait musl, sans AddressSanitizer.
           for cible in $(cargo +nightly fuzz list); do
             echo "::group::$cible"
             mkdir -p "fuzz/corpus/$cible"
-            cargo +nightly fuzz run "$cible" "fuzz/corpus/$cible" "fuzz/seeds/$cible" -- \
+            cargo +nightly fuzz run --target x86_64-unknown-linux-gnu "$cible" "fuzz/corpus/$cible" "fuzz/seeds/$cible" -- \
               -max_total_time=45 -timeout=20 -rss_limit_mb=2048
             echo "::endgroup::"
           done
