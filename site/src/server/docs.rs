@@ -1,13 +1,14 @@
-//! Les pages de contenu : sécurité, guide, aide, nouveautés, presse, pages légales et
-//! « introuvable ». Chacune a un en-tête animé, un sommaire qui suit la lecture et des
-//! sections qui apparaissent au défilement.
+//! Les pages de contenu : sécurité, guide, aide, nouveautés, feuille de route, presse,
+//! pages légales et « introuvable ». Chacune a un en-tête animé, un sommaire qui suit la
+//! lecture et des sections qui apparaissent au défilement.
 
 use paquets::prelude::*;
 
 use super::pages::{Ctx, REPO, eyebrow, faq_list, layout, split};
+use super::roadmap::{Entry, ROADMAP, STEPS, State, Text};
 use crate::i18n::Lang;
 use crate::icons::{icon, logo};
-use crate::routes::PageKind;
+use crate::routes::{PageKind, Route};
 
 /// Un bloc de contenu.
 enum Block {
@@ -65,6 +66,7 @@ fn related(ctx: &Ctx, current: PageKind) -> Element {
         (PageKind::Guide, "book"),
         (PageKind::Help, "lifebuoy"),
         (PageKind::Changelog, "bolt"),
+        (PageKind::Roadmap, "route"),
         (PageKind::Press, "news"),
         (PageKind::Privacy, "eyeoff"),
     ];
@@ -789,6 +791,17 @@ fn changelog(l: Lang) -> Doc {
         ),
         sections: vec![
             sec(
+                "next",
+                t("Et ensuite\u{202f}?", "What's next"),
+                vec![
+                    Block::P(t(
+                        "La feuille de route dit ce qui est en cours, ce qui est prévu et ce qu'il reste à faire avant la sortie sur l'App Store.",
+                        "The roadmap says what is in progress, what is planned and what is left to do before the App Store release.",
+                    )),
+                    Block::View(page_link(l, PageKind::Roadmap, "route")),
+                ],
+            ),
+            sec(
                 "app-1-0",
                 t("Application iOS 1.0", "iOS app 1.0"),
                 vec![Block::View(release(
@@ -797,12 +810,20 @@ fn changelog(l: Lang) -> Doc {
                     t("App", "App"),
                     vec![
                         t(
-                            "Générateur de mots de passe (4 à 128 caractères), phrases de passe (3 à 20 mots) et codes PIN.",
-                            "Password (4 to 128 characters), passphrase (3 to 20 words) and PIN generator.",
+                            "Générateur de mots de passe (4 à 128 caractères), phrases de passe (3 à 20 mots), codes PIN et charabia.",
+                            "Password (4 to 128 characters), passphrase (3 to 20 words), PIN and gibberish generator.",
                         ),
                         t(
                             "Coffre dans le Trousseau iOS, verrouillé par Face ID, Touch ID ou le code.",
                             "Vault in the iOS Keychain, locked by Face ID, Touch ID or passcode.",
+                        ),
+                        t(
+                            "Remplissage automatique dans Safari et dans les apps\u{202f}; sur iOS 26.2 et plus récent, enregistrement des nouveaux identifiants.",
+                            "AutoFill in Safari and in apps; on iOS 26.2 and later, new logins can be saved too.",
+                        ),
+                        t(
+                            "Codes de validation à usage unique, ajoutés par QR code et calculés sur l'appareil.",
+                            "One-time verification codes, added by QR code and computed on the device.",
                         ),
                         t(
                             "Analyse de robustesse avec temps de cassage estimé.",
@@ -819,6 +840,10 @@ fn changelog(l: Lang) -> Doc {
                         t(
                             "Sauvegarde chiffrée du coffre au format Brocolis 🥦 (Argon2id + message v4).",
                             "Encrypted vault backup in the Brocolis 🥦 format (Argon2id + v4 message).",
+                        ),
+                        t(
+                            "Transfert des identifiants vers l'app Mots de passe d'Apple ou un autre gestionnaire, sur iOS 26 et plus récent.",
+                            "Transfer of your logins to Apple's Passwords app or to another manager, on iOS 26 and later.",
                         ),
                         t(
                             "Synchronisation du coffre par votre trousseau iCloud, en option et coupée par défaut\u{a0}: chiffrée de bout en bout par Apple, le coffre restant scellé par Brocolis 🥦.",
@@ -884,6 +909,160 @@ fn changelog(l: Lang) -> Doc {
                         ),
                     ],
                 ))],
+            ),
+        ],
+    }
+}
+
+/// Un bouton vers une autre page du site.
+fn page_link(l: Lang, page: PageKind, ic: &'static str) -> Element {
+    div().class("row").child(
+        a().class("btn btn--ghost")
+            .href(Route::new(l, page).path())
+            .child(icon(ic))
+            .child(span().text(page.label(l))),
+    )
+}
+
+/// L'état d'une ligne : une forme et un mot, la couleur en plus.
+fn state_badge(code: &'static str, ic: &'static str, label: &'static str) -> Element {
+    span()
+        .class(format!("state state--{code}"))
+        .child(icon(ic))
+        .child(span().text(label))
+}
+
+/// Une ligne de la feuille de route.
+fn road_row(
+    l: Lang,
+    (id, ic): (&'static str, &'static str),
+    (title, text): (Text, Text),
+    badge: Element,
+) -> Element {
+    li().id(id)
+        .class("road__row")
+        .child(span().class("road__icon").child(icon(ic)))
+        .child(h3().class("road__title").text(l.t(title.0, title.1)))
+        .child(badge)
+        .child(p().class("road__text").text(l.t(text.0, text.1)))
+}
+
+fn roadmap(l: Lang) -> Doc {
+    let t = |fr, en| l.t(fr, en);
+    let badge = |s: State| state_badge(s.code(), s.icon(), s.label(l));
+    let legend = ul()
+        .class("legend")
+        .children(State::ALL.into_iter().map(|s| {
+            li().child(badge(s))
+                .child(p().class("legend__text").text(s.meaning(l)))
+        }));
+    let group = |state: State, lead: &'static str| {
+        let rows = ROADMAP.iter().filter(|e| e.state == state).enumerate().map(
+            |(i, e): (usize, &Entry)| {
+                road_row(l, (e.id, e.icon), (e.title, e.text), badge(state))
+                    .attr("data-state", state.code())
+                    .style(format!("--i:{i}"))
+            },
+        );
+        sec(
+            state.code(),
+            state.label(l),
+            vec![
+                Block::P(lead),
+                Block::View(ul().class("road").children(rows)),
+            ],
+        )
+    };
+    let steps = STEPS.iter().enumerate().map(|(i, s)| {
+        let badge = if s.done {
+            state_badge("available", "state-full", t("Fait", "Done"))
+        } else {
+            state_badge("planned", "state-empty", t("À faire", "To do"))
+        };
+        road_row(l, (s.id, s.icon), (s.title, s.text), badge).style(format!("--i:{i}"))
+    });
+    let mut release = vec![
+        Block::P(t(
+            "Une fois la nouvelle version terminée, il restera trois étapes, dans cet ordre.",
+            "Once the new version is finished, three steps will remain, in this order.",
+        )),
+        Block::View(ol().class("road").children(steps)),
+    ];
+    if STEPS.iter().all(|s| !s.done) {
+        release.push(Block::Note(
+            "help",
+            t(
+                "Aucune de ces étapes n'est faite aujourd'hui. En particulier, KeyForge n'a pas encore été examiné par un auditeur indépendant.",
+                "None of these steps is done today. In particular, KeyForge has not been examined by an independent auditor yet.",
+            ),
+        ));
+    }
+    Doc {
+        icon: "route",
+        kicker: t("Feuille de route", "Roadmap"),
+        title: t(
+            "Ce qui est là, ce qui arrive.",
+            "What is here, what is coming.",
+        ),
+        lead: t(
+            "Où en est KeyForge, ce qui se construit en ce moment et ce qu'il reste à faire avant l'App Store.",
+            "Where KeyForge stands, what is being built right now and what is left to do before the App Store.",
+        ),
+        description: t(
+            "La feuille de route de KeyForge\u{a0}: ce qui est disponible en test, ce qui est en cours, ce qui est prévu et ce qu'il reste à faire avant l'App Store.",
+            "The KeyForge roadmap: what is available for testing, what is in progress, what is planned and what is left to do before the App Store.",
+        ),
+        sections: vec![
+            sec(
+                "direction",
+                t("Où va KeyForge", "Where KeyForge is going"),
+                vec![
+                    Block::P(t(
+                        "KeyForge est aujourd'hui un générateur et un coffre de mots de passe. Il doit devenir l'endroit où vous gardez aussi vos passkeys, vos documents et vos clés.",
+                        "Today, KeyForge is a password generator and vault. It is meant to become the place where you also keep your passkeys, your documents and your keys.",
+                    )),
+                    Block::P(t(
+                        "Le principe ne change pas\u{a0}: tout se passe sur votre appareil, sans compte ni serveur KeyForge. La synchronisation iCloud est gardée, en option et coupée par défaut.",
+                        "The principle does not change: everything happens on your device, with no KeyForge account or server. iCloud sync is kept, optional and off by default.",
+                    )),
+                    Block::Note(
+                        "map",
+                        t(
+                            "Cette page ne promet aucune date, et l'ordre peut changer. Chaque ligne porte l'un des trois états ci-dessous.",
+                            "This page promises no dates, and the order may change. Each line carries one of the three states below.",
+                        ),
+                    ),
+                    Block::View(legend),
+                ],
+            ),
+            group(
+                State::Available,
+                t(
+                    "Voici ce que contient la version de test actuelle, distribuée par TestFlight. KeyForge n'est pas encore sur l'App Store.",
+                    "Here is what the current test version contains, distributed through TestFlight. KeyForge is not on the App Store yet.",
+                ),
+            ),
+            group(
+                State::InProgress,
+                t(
+                    "Le cœur de l'app est en train d'être remplacé, et ses écrans avec lui. Rien de ce qui suit n'est encore dans la version de test.",
+                    "The core of the app is being replaced, and its screens along with it. Nothing below is in the test version yet.",
+                ),
+            ),
+            group(
+                State::Planned,
+                t(
+                    "Ces modules viendront s'appuyer sur le nouveau cœur. Certains existent déjà dans son code, mais aucun n'est encore dans l'app.",
+                    "These modules will build on the new core. Some already exist in its code, but none is in the app yet.",
+                ),
+            ),
+            sec(
+                "release",
+                t(
+                    "Avant la sortie sur l'App Store",
+                    "Before the App Store release",
+                ),
+                release,
             ),
         ],
     }
@@ -1411,6 +1590,7 @@ pub fn render(ctx: &Ctx) -> Page {
         PageKind::Guide => guide(l),
         PageKind::Help => help(l),
         PageKind::Changelog => changelog(l),
+        PageKind::Roadmap => roadmap(l),
         PageKind::Press => press(l),
         PageKind::Privacy => privacy(l),
         PageKind::Terms => terms(l),

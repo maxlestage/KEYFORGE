@@ -114,6 +114,17 @@ pub fn svg(name: &str) -> &'static str {
         "map" => {
             r#"<path d="m9 4-6 2.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>"#
         }
+        "route" => {
+            r#"<circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/>"#
+        }
+        // Les états de la feuille de route : une forme chacun, lisible sans la couleur.
+        "state-full" => {
+            r#"<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m8 12.3 2.8 2.8L16 9.6" stroke="var(--surface)" stroke-width="2.4"/>"#
+        }
+        "state-half" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>"#
+        }
+        "state-empty" => r#"<circle cx="12" cy="12" r="9" stroke-dasharray="3 3.3"/>"#,
         "anvil" => {
             r#"<path d="M3 7h12c0 2.5 2 4 6 4v1c-3 0-5 1-6 3H9c-1-2-3-3-6-3z"/><path d="M8 15v3H5v2h14v-2h-3v-3"/>"#
         }

@@ -517,6 +517,7 @@ fn site_footer(ctx: &Ctx) -> Element {
                         (ctx.home("screens"), t("Captures d'écran", "Screenshots"), "phone"),
                         (ctx.home("download"), t("Télécharger", "Download"), "download"),
                         (ctx.href(PageKind::Changelog), t("Nouveautés", "What's new"), "bolt"),
+                        (ctx.href(PageKind::Roadmap), PageKind::Roadmap.label(ctx.lang()), "route"),
                     ],
                 ))
                 .child(footer_col(

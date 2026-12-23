@@ -10,6 +10,7 @@ pub enum PageKind {
     Guide,
     Help,
     Changelog,
+    Roadmap,
     Press,
     Privacy,
     Terms,
@@ -20,12 +21,13 @@ pub enum PageKind {
 
 impl PageKind {
     /// Toutes les pages, sauf « introuvable ».
-    pub const ALL: [PageKind; 10] = [
+    pub const ALL: [PageKind; 11] = [
         PageKind::Home,
         PageKind::Security,
         PageKind::Guide,
         PageKind::Help,
         PageKind::Changelog,
+        PageKind::Roadmap,
         PageKind::Press,
         PageKind::Privacy,
         PageKind::Terms,
@@ -44,6 +46,8 @@ impl PageKind {
             (Help, Lang::En) => "help",
             (Changelog, Lang::Fr) => "nouveautes",
             (Changelog, Lang::En) => "changelog",
+            (Roadmap, Lang::Fr) => "feuille-de-route",
+            (Roadmap, Lang::En) => "roadmap",
             (Press, Lang::Fr) => "presse",
             (Press, Lang::En) => "press",
             (Privacy, Lang::Fr) => "confidentialite",
@@ -66,6 +70,7 @@ impl PageKind {
             Guide => lang.t("Guide des bons mots de passe", "Password guide"),
             Help => lang.t("Centre d'aide", "Help center"),
             Changelog => lang.t("Nouveautés", "What's new"),
+            Roadmap => lang.t("Feuille de route", "Roadmap"),
             Press => lang.t("Kit presse", "Press kit"),
             Privacy => lang.t("Confidentialité", "Privacy"),
             Terms => lang.t("Conditions d'utilisation", "Terms of use"),

@@ -292,3 +292,176 @@ async fn pwa_sitemap_robots_and_health() {
         assert_eq!(client.get(file).await.status(), 200, "{file}");
     }
 }
+
+/// L'intérieur de `<main>`, sans la ligne « Mis à jour le… » commune aux pages de contenu.
+fn main_text(html: &str) -> String {
+    let start = html.find("<main").expect("<main>");
+    let end = html.find("</main>").expect("</main>");
+    visible_text(&html[start..end])
+        .lines()
+        .filter(|l| !l.starts_with("Mis à jour le") && !l.starts_with("Updated on"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Les lignes de la feuille de route d'une page : (ancre, état), dans l'ordre.
+fn roadmap_rows(html: &str) -> Vec<(String, String)> {
+    let attr = |tag: &str, name: &str| {
+        let rest = tag.split(&format!(" {name}=\"")).nth(1)?;
+        Some(rest.split('"').next()?.to_owned())
+    };
+    html.split("<li")
+        .skip(1)
+        .filter_map(|li| {
+            let tag = li.split('>').next()?;
+            Some((attr(tag, "id")?, attr(tag, "data-state")?))
+        })
+        .collect()
+}
+
+/// La feuille de route montre les mêmes lignes, aux mêmes états, dans les deux langues :
+/// celles de `ROADMAP`, chacune sous le mot de son état.
+#[tokio::test]
+async fn the_roadmap_is_the_same_in_both_languages() {
+    use keyforge_site::i18n::Lang;
+    use keyforge_site::server::roadmap::{ROADMAP, STEPS, State};
+    let expected: Vec<_> = State::ALL
+        .into_iter()
+        .flat_map(|s| ROADMAP.iter().filter(move |e| e.state == s))
+        .map(|e| (e.id.to_owned(), e.state.code().to_owned()))
+        .collect();
+    let client = app().test().await;
+    for (lang, path, title) in [
+        (Lang::Fr, "/fr/feuille-de-route/", "Feuille de route"),
+        (Lang::En, "/en/roadmap/", "Roadmap"),
+    ] {
+        assert_eq!(Route::new(lang, PageKind::Roadmap).path(), path);
+        let res = client.get(path).await;
+        assert_eq!(res.status(), 200, "{path}");
+        let html = res.text();
+        assert!(html.contains(&format!("<title>{title} · KeyForge</title>")));
+        for l in ["fr", "en"] {
+            assert!(html.contains(&format!(r#"hreflang="{l}""#)), "{path} : {l}");
+        }
+        assert_eq!(roadmap_rows(&html), expected, "{path}");
+        let text = plain(&main_text(&html));
+        for state in State::ALL {
+            // Une fois dans la légende, puis une fois par ligne au moins.
+            let label = plain(state.label(lang));
+            let rows = ROADMAP.iter().filter(|e| e.state == state).count();
+            assert!(text.matches(&label).count() > rows, "{path} : {label}");
+        }
+        for (fr, en) in ROADMAP
+            .iter()
+            .flat_map(|e| [e.title, e.text])
+            .chain(STEPS.iter().flat_map(|s| [s.title, s.text]))
+        {
+            let needle = plain(lang.t(fr, en));
+            assert!(text.contains(&needle), "{path} : {needle}");
+        }
+    }
+}
+
+/// On trouve la feuille de route depuis chaque page (pied de page), depuis les nouveautés
+/// et dans le plan du site.
+#[tokio::test]
+async fn the_roadmap_is_linked() {
+    let client = app().test().await;
+    for route in Route::all() {
+        let html = client.get(&route.path()).await.text();
+        let link = format!(
+            r#"href="{}""#,
+            Route::new(route.lang, PageKind::Roadmap).path()
+        );
+        let (page, footer) = html
+            .split_once("class=\"footer\"")
+            .expect("un pied de page");
+        assert!(footer.contains(&link), "{}", route.path());
+        if route.page == PageKind::Changelog {
+            assert!(page.contains(&link), "{}", route.path());
+        }
+    }
+    let sitemap = client.get("/sitemap.xml").await.text();
+    for path in ["/fr/feuille-de-route/", "/en/roadmap/"] {
+        assert!(sitemap.contains(&format!("{path}</loc>")), "{path}");
+    }
+}
+
+/// La feuille de route ne promet aucune date, et le dit.
+#[tokio::test]
+async fn the_roadmap_promises_no_date() {
+    const DATES: [&str; 42] = [
+        "janvier",
+        "février",
+        "mars",
+        "avril",
+        "mai",
+        "juin",
+        "juillet",
+        "août",
+        "septembre",
+        "octobre",
+        "novembre",
+        "décembre",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "printemps",
+        "été",
+        "automne",
+        "hiver",
+        "spring",
+        "summer",
+        "autumn",
+        "winter",
+        "trimestre",
+        "semestre",
+        "quarter",
+        "semaine",
+        "semaines",
+        "week",
+        "weeks",
+        "mois",
+        "month",
+        "months",
+    ];
+    /// Le premier mot qui date une phrase : une année, un mois, une saison, un délai. « may »
+    /// (« the order may change ») et « été » (« n'a pas été ») servent aussi à autre chose.
+    fn dated(text: &str) -> Option<String> {
+        let text = plain(text)
+            .replace("may change", "")
+            .replace("pas encore été", "");
+        text.split(|c: char| !c.is_alphanumeric())
+            .find(|w| {
+                let year = w.len() == 4 && w.starts_with("20") && w.parse::<u16>().is_ok();
+                year || DATES.contains(w)
+            })
+            .map(str::to_owned)
+    }
+    assert_eq!(dated("Sortie en mars.").as_deref(), Some("mars"));
+    assert_eq!(dated("Out in 2027").as_deref(), Some("2027"));
+
+    let client = app().test().await;
+    for (path, promise) in [
+        ("/fr/feuille-de-route/", "ne promet aucune date"),
+        ("/en/roadmap/", "promises no dates"),
+    ] {
+        let html = client.get(path).await.text();
+        let text = main_text(&html);
+        assert_eq!(dated(&text), None, "{path}");
+        assert!(plain(&text).contains(promise), "{path}");
+        let head = html.split("</head>").next().unwrap_or_default();
+        for content in head.split("content=\"").skip(1) {
+            assert_eq!(dated(content.split('"').next().unwrap_or_default()), None);
+        }
+    }
+}

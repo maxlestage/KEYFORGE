@@ -6,6 +6,7 @@
 pub mod docs;
 pub mod export;
 pub mod pages;
+pub mod roadmap;
 
 use std::path::{Path, PathBuf};
 

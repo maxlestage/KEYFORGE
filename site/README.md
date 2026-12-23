@@ -11,6 +11,7 @@ navigateur partagent la même crate Rust.
 | `src/islands.rs` | les îlots : générateur, analyseur, échange post-quantique, scelleur, thème, statut PWA |
 | `src/server/pages.rs` | la mise en page (navigation, menu, footer), l'accueil et ses sections |
 | `src/server/docs.rs` | les pages de contenu et la 404 |
+| `src/server/roadmap.rs` | la feuille de route : une ligne par sujet, avec son état (un seul champ à changer) |
 | `src/server/export.rs` | l'export statique pour GitHub Pages (`keyforge-site export dist`, `BASE_PATH`, `SITE_URL`) |
 | `src/server/mod.rs` | l'`App` Paquets : routes, PWA, sitemap, robots, santé |
 | `src/client/` | le bundle du navigateur : hydratation, hasard (`crypto.getRandomValues`), animations |
