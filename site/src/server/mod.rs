@@ -158,7 +158,7 @@ fn site_dir() -> PathBuf {
     }
 }
 
-/// `cargo run` : le serveur, sur `PORT` (Heroku) ou 3000.
+/// `cargo run` : le serveur, sur `PORT` (fixé par l'hébergeur) ou 3000.
 pub fn run() -> std::io::Result<()> {
     let dir = site_dir();
     if dir != Path::new(".") {

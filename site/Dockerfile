@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# L'image de production du site (Heroku, et telle quelle sur Fly.io, Render, Cloud Run…).
+# L'image de production du site (Render, et telle quelle sur Fly.io, Cloud Run…).
 # Le contexte de construction est la racine du dépôt (le site lit shared/wordlist-fr.txt) :
 #
 #   docker build -f site/Dockerfile -t keyforge-site . && docker run --rm -p 8080:8080 keyforge-site
@@ -24,7 +24,7 @@ COPY --from=build /src/site/target/release/keyforge-site /usr/local/bin/server
 COPY --from=build /src/site/public ./public
 COPY --from=build /src/site/pkg ./pkg
 USER keyforge
-# Heroku fixe PORT au démarrage ; 8080 ailleurs.
+# L'hébergeur fixe PORT au démarrage ; 8080 ailleurs.
 ENV PORT=8080
 EXPOSE 8080
 CMD ["server"]

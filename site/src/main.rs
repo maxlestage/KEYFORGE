@@ -1,4 +1,4 @@
-//! `cargo run` : le site, sur http://localhost:3000 (`PORT` sur Heroku). À lancer depuis
+//! `cargo run` : le site, sur http://localhost:3000 (`PORT` chez l'hébergeur). À lancer depuis
 //! `site/`, après avoir construit le bundle du navigateur (voir `README.md`).
 //!
 //! `cargo run -- export dist` : tout le site en fichiers statiques dans `dist/`, pour

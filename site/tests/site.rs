@@ -51,6 +51,77 @@ async fn navigation_names_are_real_text() {
     assert!(html.contains(r#"aria-controls="menu""#));
 }
 
+/// Le texte seulement : hors balises, scripts et styles.
+fn visible_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        text.push_str(&rest[..start]);
+        let tag = &rest[start..];
+        let skip = ["<script", "<style"]
+            .iter()
+            .find(|t| tag.starts_with(**t))
+            .map(|t| format!("</{}>", &t[1..]));
+        // Les titres sont découpés en `<span>` ; toute autre balise sépare deux textes.
+        if !tag.starts_with("<span") && !tag.starts_with("</span") {
+            text.push('\n');
+        }
+        rest = match skip.and_then(|end| tag.find(&end).map(|i| &tag[i..])) {
+            Some(after) => &after[after.find('>').map_or(0, |i| i + 1)..],
+            None => &tag[tag.find('>').map_or(tag.len(), |i| i + 1)..],
+        };
+    }
+    text.push_str(rest);
+    text
+}
+
+/// Minuscules, espaces et apostrophes ordinaires : pour comparer des phrases.
+fn plain(text: &str) -> String {
+    text.replace(['\u{a0}', '\u{202f}'], " ")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace('’', "'")
+        .to_lowercase()
+}
+
+/// La première phrase qui affirme, sans condition, que le coffre n'est jamais synchronisé
+/// ou ne quitte jamais l'appareil : la synchronisation iCloud est une option de l'app.
+fn denies_sync(text: &str) -> Option<String> {
+    const ABSOLUTE: [&str; 17] = [
+        "jamais synchronis",
+        "ni synchronis",
+        "pas synchronis",
+        "pas non plus synchronis",
+        "quitte jamais votre iphone",
+        "quittent jamais votre iphone",
+        "uniquement sur votre iphone",
+        "que sur votre appareil",
+        "secrets ne peuvent pas partir",
+        "never synced",
+        "neither synced",
+        "not synced",
+        "never leave your iphone",
+        "never leaves your iphone",
+        "only on your iphone",
+        "only on your device",
+        "secrets cannot leave",
+    ];
+    const CONDITION: [&str; 6] = [
+        "par défaut",
+        "sans la synchronisation",
+        "si vous",
+        "by default",
+        "without icloud sync",
+        "if you",
+    ];
+    plain(text)
+        .split(['.', '?', '!', '\n'])
+        .find(|s| {
+            ABSOLUTE.iter().any(|a| s.contains(a)) && !CONDITION.iter().any(|c| s.contains(c))
+        })
+        .map(|s| s.trim().to_owned())
+}
+
 /// En français, une espace insécable précède « ? ! : ; » et borde les guillemets : sans
 /// elle, la ponctuation peut passer seule au début d'une ligne sur téléphone.
 #[tokio::test]
@@ -58,27 +129,90 @@ async fn french_punctuation_never_starts_a_line() {
     let client = app().test().await;
     for route in Route::all().filter(|r| r.lang.code() == "fr") {
         let html = client.get(&route.path()).await.text();
-        // Le texte seulement : hors balises, scripts et styles.
-        let mut text = String::new();
-        let mut rest = html.as_str();
-        while let Some(start) = rest.find('<') {
-            text.push_str(&rest[..start]);
-            let tag = &rest[start..];
-            let skip = ["<script", "<style"]
-                .iter()
-                .find(|t| tag.starts_with(**t))
-                .map(|t| format!("</{}>", &t[1..]));
-            rest = match skip.and_then(|end| tag.find(&end).map(|i| &tag[i..])) {
-                Some(after) => &after[after.find('>').map_or(0, |i| i + 1)..],
-                None => &tag[tag.find('>').map_or(tag.len(), |i| i + 1)..],
-            };
-        }
-        text.push_str(rest);
+        let text = visible_text(&html);
         for bad in [" ?", " !", " :", " ;", " »", "« "] {
             if let Some(i) = text.find(bad) {
                 let from = text.floor_char_boundary(i.saturating_sub(40));
                 panic!("{} : « {} »", route.path(), &text[from..i + bad.len()]);
             }
+        }
+    }
+}
+
+/// Le coffre peut être synchronisé par le trousseau iCloud (en option, coupée par
+/// défaut) : aucune page, dans aucune langue, texte ou métadonnées, ne dit le contraire.
+#[tokio::test]
+async fn no_page_denies_the_icloud_option() {
+    // Les anciennes formules sont bien reconnues ; les phrases conditionnelles passent.
+    for old in [
+        "Lié à cet appareil\u{a0}: ni synchronisé par iCloud, ni restauré sur un autre iPhone.",
+        "Il n&#39;est pas non plus synchronisé par iCloud.",
+        "Vos secrets ne quittent jamais votre iPhone.",
+        "Since it is not synced, keep a copy of your most important logins.",
+        "Your secrets are stored only on your device.",
+    ] {
+        assert!(denies_sync(old).is_some(), "{old}");
+    }
+    assert_eq!(
+        denies_sync("Par défaut, vos secrets sont enregistrés uniquement sur votre iPhone."),
+        None
+    );
+
+    let client = app().test().await;
+    for route in Route::all() {
+        let html = client.get(&route.path()).await.text();
+        if let Some(s) = denies_sync(&visible_text(&html)) {
+            panic!("{} : « {s} »", route.path());
+        }
+        // Descriptions, Open Graph et JSON-LD : tout ce qui est entre guillemets.
+        if let Some(s) = html.split('"').find_map(denies_sync) {
+            panic!("{} (métadonnées) : « {s} »", route.path());
+        }
+    }
+}
+
+/// La politique de confidentialité dit ce qui part dans iCloud, chez qui, et comment
+/// l'arrêter.
+#[tokio::test]
+async fn the_privacy_page_explains_the_icloud_option() {
+    use keyforge_site::i18n::Lang;
+    let client = app().test().await;
+    for (lang, needles) in [
+        (
+            Lang::Fr,
+            [
+                "coupée par défaut",
+                "synchroniser avec icloud",
+                "trousseau icloud, celui de votre compte apple",
+                "la clé qui ouvre ce coffre",
+                "plus dans la secure enclave",
+                "de bout en bout",
+                "sont effacés d'icloud",
+                "pour tous les appareils de votre compte",
+                "vers l'app mots de passe d'apple",
+            ],
+        ),
+        (
+            Lang::En,
+            [
+                "off by default",
+                "synchroniser avec icloud",
+                "icloud keychain, the one of your own apple account",
+                "the key that opens this vault",
+                "no longer in the secure enclave",
+                "end to end",
+                "are erased from icloud",
+                "to every device of your account",
+                "to apple's passwords app",
+            ],
+        ),
+    ] {
+        let path = Route::new(lang, PageKind::Privacy).path();
+        let html = client.get(&path).await.text();
+        assert!(html.contains(r#"id="icloud""#), "{path}");
+        let text = plain(&visible_text(&html));
+        for needle in needles {
+            assert!(text.contains(needle), "{path} : {needle}");
         }
     }
 }

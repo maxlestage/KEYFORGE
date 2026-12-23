@@ -7,12 +7,11 @@
 **Forgez des clés incassables.**
 
 Mots de passe, phrases de passe et codes PIN impossibles à deviner, rangés derrière Face ID.
-Sans compte, sans réseau, sans publicité.
+Sans compte, sans serveur, sans publicité.
 
 [![Site](https://github.com/maxlestage/KEYFORGE/actions/workflows/site.yml/badge.svg)](https://github.com/maxlestage/KEYFORGE/actions/workflows/site.yml)
 [![iOS](https://github.com/maxlestage/KEYFORGE/actions/workflows/ios.yml/badge.svg)](https://github.com/maxlestage/KEYFORGE/actions/workflows/ios.yml)
 [![GitHub Pages](https://github.com/maxlestage/KEYFORGE/actions/workflows/pages.yml/badge.svg)](https://maxlestage.github.io/KEYFORGE/)
-[![Heroku](https://github.com/maxlestage/KEYFORGE/actions/workflows/deploy.yml/badge.svg)](https://github.com/maxlestage/KEYFORGE/actions/workflows/deploy.yml)
 
 **[maxlestage.github.io/KEYFORGE](https://maxlestage.github.io/KEYFORGE/)**
 
@@ -94,24 +93,14 @@ cd site && ./build.sh && BASE_PATH=/KEYFORGE ./target/release/keyforge-site expo
 
 Réglage unique : *Settings → Pages → Build and deployment → Source* : **GitHub Actions**.
 
-### Déployer (GitHub Actions → Heroku)
+### Render et Docker
 
-[`deploy.yml`](.github/workflows/deploy.yml) déploie le site après chaque CI verte de `master`
-(ou à la main : *Actions → Déployer le site → Run workflow*). L'image Docker
-([`site/Dockerfile`](site/Dockerfile)) est construite dans GitHub Actions, poussée dans le
-registre de Heroku, puis publiée par l'API Platform ; le workflow attend que `/health` réponde.
+Render redéploie le site à chaque push sur `master`. L'image Docker
+([`site/Dockerfile`](site/Dockerfile)) tourne aussi telle quelle ailleurs :
+`docker build -f site/Dockerfile -t keyforge-site .`
 
-Dans *Settings → Secrets and variables → Actions* :
-
-| Nom | Type | Valeur |
-|---|---|---|
-| `HEROKU_API_KEY` | secret | Heroku → *Account settings* → *API Key* |
-| `HEROKU_APP_NAME` | variable | le nom de l'application (créée si elle n'existe pas, pile `container`) |
-| `HEROKU_REGION` | variable, facultative | `us` (défaut) ou `eu` |
-| `REPOS_TOKEN` | secret, facultatif | un jeton GitHub qui peut lire les dépôts de Paquets s'ils sont privés |
-
-Sans `HEROKU_API_KEY` ni `HEROKU_APP_NAME`, le déploiement est simplement sauté. L'image tourne
-aussi telle quelle ailleurs : `docker build -f site/Dockerfile -t keyforge-site .`
+Si les dépôts de Paquets sont privés, le secret `REPOS_TOKEN` (*Settings → Secrets and variables →
+Actions*), un jeton GitHub qui peut les lire, sert aux workflows du site.
 
 ## L'application iOS
 
@@ -121,6 +110,11 @@ seul, découverte animée, **partage post-quantique** (protocole v4 de Brocolis 
 écrit en Swift, X25519 par CryptoKit) et **sauvegarde chiffrée** au même format, vérifiés contre
 les vecteurs de brocolis. Détails, architecture et modèle de sécurité :
 [`ios/README.md`](ios/README.md).
+
+Par défaut, le coffre reste sur l'appareil. La **synchronisation iCloud** est une option, coupée par
+défaut : le coffre, toujours scellé par Brocolis 🥦, passe alors avec sa clé par le trousseau iCloud
+de l'utilisateur, chiffré de bout en bout par Apple. L'app ne contient aucun client réseau : c'est
+iOS qui transporte.
 
 ```sh
 open ios/KeyForge.xcodeproj   # Xcode 16 ou plus récent

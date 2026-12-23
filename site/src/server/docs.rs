@@ -36,8 +36,8 @@ struct Doc {
     sections: Vec<Section>,
 }
 
-const UPDATED_FR: &str = "Mis à jour le 23 novembre 2026";
-const UPDATED_EN: &str = "Updated on November 23, 2026";
+const UPDATED_FR: &str = "Mis à jour le 23 décembre 2026";
+const UPDATED_EN: &str = "Updated on December 23, 2026";
 
 fn block(b: Block) -> Node {
     match b {
@@ -204,12 +204,12 @@ fn security(l: Lang) -> Doc {
         kicker: t("Modèle de sécurité", "Security model"),
         title: t("Ce qui protège vos secrets.", "What protects your secrets."),
         lead: t(
-            "KeyForge repose sur un principe simple\u{a0}: ce qui ne quitte jamais votre iPhone ne peut pas fuiter. Voici, sans jargon superflu, comment l'app génère, range et protège vos clés.",
-            "KeyForge rests on a simple principle: what never leaves your iPhone cannot leak. Here is, without needless jargon, how the app generates, stores and protects your keys.",
+            "KeyForge repose sur un principe simple\u{a0}: ce qui ne quitte pas votre iPhone ne peut pas fuiter, et rien n'en sort sans votre accord. Voici, sans jargon superflu, comment l'app génère, range et protège vos clés.",
+            "KeyForge rests on a simple principle: what doesn't leave your iPhone cannot leak, and nothing leaves it without your consent. Here is, without needless jargon, how the app generates, stores and protects your keys.",
         ),
         description: t(
-            "Le modèle de sécurité de KeyForge\u{a0}: génération cryptographique, Trousseau iOS, Face ID, aucune connexion réseau.",
-            "KeyForge's security model: cryptographic generation, iOS Keychain, Face ID, no network connection.",
+            "Le modèle de sécurité de KeyForge\u{a0}: génération cryptographique, Trousseau iOS, Face ID, aucune connexion réseau, synchronisation iCloud en option.",
+            "KeyForge's security model: cryptographic generation, iOS Keychain, Face ID, no network connection, optional iCloud sync.",
         ),
         sections: vec![
             sec(
@@ -260,8 +260,8 @@ fn security(l: Lang) -> Doc {
                 t("Le stockage", "Storage"),
                 vec![
                     Block::P(t(
-                        "Le coffre est enregistré dans le Trousseau iOS, chiffré par l'iPhone avec des clés protégées par la Secure Enclave et votre code.",
-                        "The vault is saved in the iOS Keychain, encrypted by the iPhone with keys protected by the Secure Enclave and your passcode.",
+                        "Le coffre, scellé par Brocolis 🥦, est enregistré dans le Trousseau iOS, chiffré par l'iPhone. Avec le verrouillage biométrique (activé par défaut), la clé du coffre est confiée à la Secure Enclave, sauf si vous activez la synchronisation iCloud.",
+                        "The vault, sealed by Brocolis 🥦, is saved in the iOS Keychain, encrypted by the iPhone. With the biometric lock (on by default), the vault's key is entrusted to the Secure Enclave, unless you turn iCloud sync on.",
                     )),
                     Block::List(vec![
                         t(
@@ -269,12 +269,47 @@ fn security(l: Lang) -> Doc {
                             "Readable only while the iPhone is unlocked.",
                         ),
                         t(
-                            "Lié à cet appareil\u{a0}: ni synchronisé par iCloud, ni restauré sur un autre iPhone.",
-                            "Tied to this device: neither synced through iCloud nor restored to another iPhone.",
+                            "Lié à cet appareil par défaut\u{a0}: sans la synchronisation iCloud, il n'est ni copié ni restauré sur un autre iPhone.",
+                            "Tied to this device by default: without iCloud sync, it is neither copied nor restored to another iPhone.",
                         ),
                         t(
                             "Effaçable entièrement depuis les réglages de l'app.",
                             "Fully erasable from the app's settings.",
+                        ),
+                    ]),
+                ],
+            ),
+            sec(
+                "icloud",
+                t(
+                    "La synchronisation iCloud, en option",
+                    "iCloud sync, optional",
+                ),
+                vec![
+                    Block::P(t(
+                        "Coupée par défaut, elle s'active dans les réglages de KeyForge («\u{a0}Synchroniser avec iCloud\u{a0}»), après Face ID, Touch ID ou le code. Le coffre passe alors par votre trousseau iCloud, chiffré de bout en bout par Apple, vers les appareils de votre compte Apple où le trousseau iCloud est activé. C'est iOS qui le transporte\u{a0}: il n'existe ni compte ni serveur KeyForge.",
+                        "Off by default, it is turned on in KeyForge's settings (“Synchroniser avec iCloud”, sync with iCloud), after Face ID, Touch ID or your passcode. The vault then travels through your iCloud Keychain, end-to-end encrypted by Apple, to the devices of your Apple Account that have iCloud Keychain on. iOS carries it: there is no KeyForge account or server.",
+                    )),
+                    Block::List(vec![
+                        t(
+                            "L'activer sur un appareil l'active pour tous ceux du compte où KeyForge est installé\u{a0}: chacun la rejoint à l'ouverture suivante du coffre, et les coffres sont réunis.",
+                            "Turning it on from one device turns it on for every device of the account that has KeyForge: each one joins the next time its vault is opened, and the vaults are merged.",
+                        ),
+                        t(
+                            "Le coffre y reste scellé par Brocolis 🥦, comme sur l'iPhone.",
+                            "The vault stays sealed by Brocolis 🥦 there, as on the iPhone.",
+                        ),
+                        t(
+                            "Sa clé, commune à vos appareils, est alors dans le trousseau iCloud et non plus dans la Secure Enclave\u{a0}: la sécurité de votre compte Apple compte d'autant plus.",
+                            "Its key, shared by your devices, is then in the iCloud Keychain and no longer in the Secure Enclave: the security of your Apple Account matters all the more.",
+                        ),
+                        t(
+                            "Une entrée supprimée sur un appareil l'est aussi sur les autres\u{a0}: la synchronisation ne remplace pas une sauvegarde chiffrée.",
+                            "An entry deleted on one device is deleted on the others too: sync does not replace an encrypted backup.",
+                        ),
+                        t(
+                            "Couper l'option efface d'iCloud le coffre et sa clé, pour tout le compte\u{202f}; chaque appareil garde son coffre et, avec le verrouillage biométrique, en confie de nouveau la clé à la Secure Enclave.",
+                            "Turning the option off erases the vault and its key from iCloud, for the whole account; every device keeps its own vault and, with the biometric lock, entrusts its key to the Secure Enclave again.",
                         ),
                     ]),
                 ],
@@ -383,8 +418,8 @@ fn security(l: Lang) -> Doc {
                 "network",
                 t("Le réseau", "The network"),
                 vec![Block::P(t(
-                    "L'application ne contient aucun code réseau\u{a0}: aucune requête, aucune analyse d'audience, aucun rapport de plantage envoyé par l'app. Son manifeste de confidentialité déclare qu'aucune donnée n'est collectée.",
-                    "The app contains no networking code: no request, no analytics, no crash report sent by the app. Its privacy manifest declares that no data is collected.",
+                    "L'application ne contient aucun code réseau\u{a0}: aucune requête, aucune analyse d'audience, aucun rapport de plantage envoyé par l'app. Son manifeste de confidentialité déclare qu'aucune donnée n'est collectée. La synchronisation iCloud, si vous l'activez, est assurée par iOS.",
+                    "The app contains no networking code: no request, no analytics, no crash report sent by the app. Its privacy manifest declares that no data is collected. iCloud sync, if you turn it on, is handled by iOS.",
                 ))],
             ),
             sec(
@@ -415,8 +450,8 @@ fn security(l: Lang) -> Doc {
                 "limits",
                 t("Les limites", "Limits"),
                 vec![Block::P(t(
-                    "Aucune app ne protège d'un appareil déjà compromis (jailbreak, logiciel espion) ni de quelqu'un qui connaît votre code. Et comme le coffre n'est pas synchronisé, perdre l'iPhone, c'est perdre le coffre\u{a0}: gardez une copie de secours de vos accès essentiels.",
-                    "No app protects against an already compromised device (jailbreak, spyware) or someone who knows your passcode. And since the vault is not synced, losing the iPhone means losing the vault: keep a backup of your essential logins.",
+                    "Aucune app ne protège d'un appareil déjà compromis (jailbreak, logiciel espion) ni de quelqu'un qui connaît votre code. Sans synchronisation iCloud ni sauvegarde chiffrée, perdre l'iPhone, c'est perdre le coffre\u{a0}: gardez une copie de secours de vos accès essentiels.",
+                    "No app protects against an already compromised device (jailbreak, spyware) or someone who knows your passcode. Without iCloud sync or an encrypted backup, losing the iPhone means losing the vault: keep a backup of your essential logins.",
                 ))],
             ),
             sec(
@@ -687,8 +722,8 @@ fn help(l: Lang) -> Doc {
                     Block::Note(
                         "vault",
                         t(
-                            "Le coffre est vide sur un nouvel iPhone\u{a0}: il est lié à l'appareil et n'est ni synchronisé ni restauré ailleurs, par conception. Restaurez-le depuis une sauvegarde chiffrée Brocolis 🥦 (Réglages → Sauvegarde chiffrée).",
-                            "The vault is empty on a new iPhone: it is tied to the device and neither synced nor restored elsewhere, by design. Restore it from a Brocolis 🥦 encrypted backup (Settings → Encrypted backup).",
+                            "Le coffre est vide sur un nouvel iPhone\u{a0}: sans la synchronisation iCloud, coupée par défaut, il reste lié à l'ancien appareil. Activez-la dans KeyForge sur l'ancien iPhone (Réglages → Synchroniser avec iCloud), avec le même compte Apple et le trousseau iCloud activé sur les deux, ou restaurez une sauvegarde chiffrée Brocolis 🥦 (Réglages → Sauvegarde chiffrée).",
+                            "The vault is empty on a new iPhone: without iCloud sync, off by default, it stays tied to the old device. Turn it on in KeyForge on the old iPhone (Settings → Synchroniser avec iCloud), with the same Apple Account and iCloud Keychain on for both, or restore a Brocolis 🥦 encrypted backup (Settings → Encrypted backup).",
                         ),
                     ),
                 ],
@@ -784,6 +819,10 @@ fn changelog(l: Lang) -> Doc {
                         t(
                             "Sauvegarde chiffrée du coffre au format Brocolis 🥦 (Argon2id + message v4).",
                             "Encrypted vault backup in the Brocolis 🥦 format (Argon2id + v4 message).",
+                        ),
+                        t(
+                            "Synchronisation du coffre par votre trousseau iCloud, en option et coupée par défaut\u{a0}: chiffrée de bout en bout par Apple, le coffre restant scellé par Brocolis 🥦.",
+                            "Vault sync through your iCloud Keychain, optional and off by default: end-to-end encrypted by Apple, with the vault still sealed by Brocolis 🥦.",
                         ),
                         t(
                             "Découverte animée en trois écrans, thème sombre «\u{a0}forge\u{a0}».",
@@ -918,8 +957,8 @@ fn press(l: Lang) -> Doc {
                     )),
                     Block::View(copy_block(
                         t(
-                            "KeyForge est une app iPhone qui génère des mots de passe, des phrases de passe et des codes PIN impossibles à deviner, les range dans le Trousseau iOS derrière Face ID et analyse la robustesse des anciens. Sans compte, sans réseau, sans publicité.",
-                            "KeyForge is an iPhone app that generates passwords, passphrases and PIN codes nobody can guess, keeps them in the iOS Keychain behind Face ID and checks the strength of old ones. No account, no network, no ads.",
+                            "KeyForge est une app iPhone qui génère des mots de passe, des phrases de passe et des codes PIN impossibles à deviner, les range dans le Trousseau iOS derrière Face ID et analyse la robustesse des anciens. Sans compte, sans serveur, sans publicité. Synchronisation iCloud en option.",
+                            "KeyForge is an iPhone app that generates passwords, passphrases and PIN codes nobody can guess, keeps them in the iOS Keychain behind Face ID and checks the strength of old ones. No account, no server, no ads. Optional iCloud sync.",
                         ),
                         l,
                     )),
@@ -1008,8 +1047,8 @@ fn privacy(l: Lang) -> Doc {
             "The privacy policy of the KeyForge app and of this website, in plain words.",
         ),
         description: t(
-            "Politique de confidentialité de KeyForge\u{a0}: aucune donnée collectée par l'app, aucun cookie ni traqueur sur le site.",
-            "KeyForge privacy policy: no data collected by the app, no cookies or trackers on the website.",
+            "Politique de confidentialité de KeyForge\u{a0}: aucune donnée collectée par l'app, synchronisation iCloud en option, aucun cookie ni traqueur sur le site.",
+            "KeyForge privacy policy: no data collected by the app, optional iCloud sync, no cookies or trackers on the website.",
         ),
         sections: vec![
             sec(
@@ -1019,6 +1058,10 @@ fn privacy(l: Lang) -> Doc {
                     t(
                         "L'application ne collecte aucune donnée et ne communique avec aucun serveur.",
                         "The app collects no data and talks to no server.",
+                    ),
+                    t(
+                        "La synchronisation iCloud est une option, coupée par défaut\u{a0}: elle passe par votre compte Apple, jamais par l'éditeur.",
+                        "iCloud sync is optional and off by default: it goes through your Apple Account, never through the publisher.",
                     ),
                     t(
                         "Le site n'utilise ni cookie, ni traqueur, ni outil de mesure d'audience.",
@@ -1039,12 +1082,44 @@ fn privacy(l: Lang) -> Doc {
                         "An encrypted backup is only created when you ask for it: a text encrypted by Brocolis 🥦 under your passphrase, kept wherever you choose. Nobody can open it without that passphrase, not even the publisher.",
                     )),
                     Block::P(t(
-                        "Vos secrets, identifiants et notes sont enregistrés uniquement sur votre iPhone, dans le Trousseau iOS. Vos réglages sont gardés dans les préférences locales de l'app. Rien n'est transmis à l'éditeur ni à des tiers.",
-                        "Your secrets, usernames and notes are stored only on your iPhone, in the iOS Keychain. Your settings are kept in the app's local preferences. Nothing is sent to the publisher or to third parties.",
+                        "Par défaut, vos secrets, identifiants et notes sont enregistrés uniquement sur votre iPhone, dans le Trousseau iOS, et vos réglages dans les préférences locales de l'app. L'app ne transmet rien à l'éditeur ni à des tiers. Vos secrets ne sortent de KeyForge qu'à votre demande\u{a0}: quand vous copiez, remplissez, partagez ou sauvegardez un secret, si vous activez la synchronisation iCloud, ou, sur iOS 26, si vous transférez votre coffre vers l'app Mots de passe d'Apple ou un autre gestionnaire, dont les règles s'appliquent ensuite.",
+                        "By default, your secrets, usernames and notes are stored only on your iPhone, in the iOS Keychain, and your settings in the app's local preferences. The app sends nothing to the publisher or to third parties. Your secrets leave KeyForge only at your request: when you copy, fill in, share or back up a secret, if you turn iCloud sync on, or, on iOS 26, if you transfer your vault to Apple's Passwords app or another manager, whose own rules then apply.",
                     )),
                     Block::P(t(
                         "Face ID et Touch ID sont gérés par iOS\u{a0}: l'app reçoit seulement la réponse «\u{a0}autorisé\u{a0}» ou «\u{a0}refusé\u{a0}».",
                         "Face ID and Touch ID are handled by iOS: the app only receives “allowed” or “denied”.",
+                    )),
+                ],
+            ),
+            sec(
+                "icloud",
+                t("La synchronisation iCloud", "iCloud sync"),
+                vec![
+                    Block::P(t(
+                        "Cette option est coupée par défaut. Si vous l'activez dans les réglages de KeyForge («\u{a0}Synchroniser avec iCloud\u{a0}»), elle vaut pour tous les appareils de votre compte où KeyForge est installé. KeyForge range alors dans votre trousseau iCloud, celui de votre compte Apple\u{a0}:",
+                        "This option is off by default. If you turn it on in KeyForge's settings (“Synchroniser avec iCloud”, sync with iCloud), it applies to every device of your account that has KeyForge. KeyForge then places in your iCloud Keychain, the one of your own Apple Account:",
+                    )),
+                    Block::List(vec![
+                        t(
+                            "Votre coffre, scellé par Brocolis 🥦\u{a0}: titres, sites, identifiants, mots de passe, codes de validation, notes, favoris et, pendant un an, la trace des suppressions (un numéro d'entrée et une date).",
+                            "Your vault, sealed by Brocolis 🥦: titles, sites, usernames, passwords, verification codes, notes, favourites and, for a year, a record of deletions (an entry number and a date).",
+                        ),
+                        t(
+                            "La clé qui ouvre ce coffre, commune à vos appareils. Elle n'est alors plus dans la Secure Enclave.",
+                            "The key that opens this vault, shared by your devices. It is then no longer in the Secure Enclave.",
+                        ),
+                        t(
+                            "Vos réglages de générateur, de presse-papiers et de retours haptiques, qui ne contiennent aucun secret.",
+                            "Your generator, clipboard and haptics settings, which contain no secret.",
+                        ),
+                    ]),
+                    Block::P(t(
+                        "Apple chiffre le trousseau iCloud de bout en bout et iOS le transporte entre vos appareils. L'éditeur n'y a jamais accès\u{a0}: il n'existe ni compte ni serveur KeyForge. Le verrouillage biométrique et votre identité post-quantique restent propres à chaque appareil.",
+                        "Apple encrypts the iCloud Keychain end to end and iOS carries it between your devices. The publisher never has access to it: there is no KeyForge account or server. The biometric lock and your post-quantum identity stay on each device.",
+                    )),
+                    Block::P(t(
+                        "Pour l'arrêter, coupez le même réglage sur l'un de vos appareils\u{a0}: le coffre et sa clé sont effacés d'iCloud pour tout le compte, et chaque appareil garde sa propre copie du coffre. Les réglages cités plus haut, eux, restent dans votre trousseau iCloud. Effacer le coffre dans l'app l'efface aussi d'iCloud et coupe la synchronisation\u{202f}; vos autres appareils gardent le leur.",
+                        "To stop it, turn the same setting off on any of your devices: the vault and its key are erased from iCloud for the whole account, and every device keeps its own copy of the vault. The settings listed above stay in your iCloud Keychain. Erasing the vault in the app also erases it from iCloud and turns sync off; your other devices keep theirs.",
                     )),
                 ],
             ),
@@ -1060,8 +1135,8 @@ fn privacy(l: Lang) -> Doc {
                 "hosting",
                 t("Hébergement et journaux", "Hosting and logs"),
                 vec![Block::P(t(
-                    "Le site est hébergé par Heroku (Salesforce). Comme tout hébergeur, celui-ci traite des journaux techniques (adresse IP, page demandée, date) nécessaires au fonctionnement et à la sécurité du service. L'éditeur ne les utilise pas pour mesurer l'audience ni pour vous profiler.",
-                    "The website is hosted by Heroku (Salesforce). Like any host, it processes technical logs (IP address, requested page, date) needed to run and secure the service. The publisher doesn't use them to measure audience or profile you.",
+                    "Le site est hébergé par Render (Render Services, Inc.). Comme tout hébergeur, celui-ci traite des journaux techniques (adresse IP, page demandée, date) nécessaires au fonctionnement et à la sécurité du service. L'éditeur ne les utilise pas pour mesurer l'audience ni pour vous profiler.",
+                    "The website is hosted by Render (Render Services, Inc.). Like any host, it processes technical logs (IP address, requested page, date) needed to run and secure the service. The publisher doesn't use them to measure audience or profile you.",
                 ))],
             ),
             sec(
@@ -1113,8 +1188,8 @@ fn terms(l: Lang) -> Doc {
                 vec![Block::Note(
                     "lock",
                     t(
-                        "Vos secrets ne sont stockés que sur votre appareil\u{a0}: l'éditeur n'y a pas accès et ne peut pas les récupérer en cas de perte, de vol ou d'effacement de l'iPhone.",
-                        "Your secrets are stored only on your device: the publisher has no access to them and cannot recover them if the iPhone is lost, stolen or erased.",
+                        "Vos secrets sont stockés sur votre appareil et, si vous activez la synchronisation, dans votre trousseau iCloud\u{a0}: l'éditeur n'y a jamais accès et ne peut pas les récupérer en cas de perte, de vol ou d'effacement de l'iPhone.",
+                        "Your secrets are stored on your device and, if you turn sync on, in your iCloud Keychain: the publisher never has access to them and cannot recover them if the iPhone is lost, stolen or erased.",
                     ),
                 )],
             ),
@@ -1179,8 +1254,8 @@ fn legal(l: Lang) -> Doc {
                 "host",
                 t("Hébergeur", "Host"),
                 vec![Block::P(t(
-                    "Heroku, service de Salesforce, Inc., 415 Mission Street, Suite 300, San Francisco, CA 94105, États-Unis.",
-                    "Heroku, a service of Salesforce, Inc., 415 Mission Street, Suite 300, San Francisco, CA 94105, United States.",
+                    "Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, États-Unis.",
+                    "Render Services, Inc., 525 Brannan Street, Suite 300, San Francisco, CA 94107, United States.",
                 ))],
             ),
             sec(

@@ -2824,6 +2824,8 @@ input[type="range"]:active::-webkit-slider-thumb {
 
 .an__field input {
   flex: 1;
+  /* Sans largeur, ses 20 caractères par défaut élargissent la section au-delà de l'écran. */
+  width: 100%;
   min-width: 0;
   padding: 10px 0;
   border: 0;

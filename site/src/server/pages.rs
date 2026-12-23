@@ -461,8 +461,8 @@ fn site_footer(ctx: &Ctx) -> Element {
                                 .child(span().text("KeyForge")),
                         )
                         .child(p().class("muted").text(t(
-                            "Le générateur et coffre de mots de passe pour iPhone\u{a0}: des secrets impossibles à deviner, rangés derrière Face ID, sans compte ni réseau.",
-                            "The password generator and vault for iPhone: secrets nobody can guess, kept behind Face ID, with no account and no network.",
+                            "Le générateur et coffre de mots de passe pour iPhone\u{a0}: des secrets impossibles à deviner, rangés derrière Face ID, sans compte ni serveur.",
+                            "The password generator and vault for iPhone: secrets nobody can guess, kept behind Face ID, with no account and no server.",
                         )))
                         .child(
                             a().class("store")
@@ -1070,8 +1070,8 @@ fn features(ctx: &Ctx) -> Element {
             "vault",
             t("Un coffre dans le Trousseau", "A vault in the Keychain"),
             t(
-                "Vos clés sont rangées dans le Trousseau iOS, chiffré par l'iPhone, accessibles seulement quand il est déverrouillé, et jamais synchronisées ailleurs.",
-                "Your keys live in the iOS Keychain, encrypted by the iPhone, readable only while it is unlocked, and never synced anywhere else.",
+                "Vos clés sont rangées dans le Trousseau iOS, chiffré par l'iPhone, accessibles seulement quand il est déverrouillé, et synchronisées par iCloud seulement si vous l'activez.",
+                "Your keys live in the iOS Keychain, encrypted by the iPhone, readable only while it is unlocked, and synced through iCloud only if you turn it on.",
             ),
             "gold",
         ),
@@ -1439,16 +1439,16 @@ fn security(ctx: &Ctx) -> Element {
             "offline",
             t("Aucune connexion réseau", "No network connection"),
             t(
-                "L'app ne contient aucun code réseau\u{a0}: vos secrets ne peuvent pas partir.",
-                "The app contains no networking code: your secrets cannot leave.",
+                "L'app ne contient aucun code réseau\u{a0}: elle n'envoie rien. La synchronisation iCloud, en option, est assurée par iOS.",
+                "The app contains no networking code: it sends nothing. iCloud sync, which is optional, is handled by iOS.",
             ),
         ),
         (
             "lock",
             t("Chiffré par l'iPhone", "Encrypted by the iPhone"),
             t(
-                "Le coffre vit dans le Trousseau, protégé par la Secure Enclave et votre code.",
-                "The vault lives in the Keychain, protected by the Secure Enclave and your passcode.",
+                "Le coffre vit dans le Trousseau. Sa clé est confiée à la Secure Enclave, ou à votre trousseau iCloud si vous activez la synchronisation.",
+                "The vault lives in the Keychain. Its key is entrusted to the Secure Enclave, or to your iCloud Keychain if you turn sync on.",
             ),
         ),
         (
@@ -1500,8 +1500,8 @@ fn security(ctx: &Ctx) -> Element {
                     .child(split(
                         h2,
                         t(
-                            "Vos secrets ne quittent jamais votre iPhone.",
-                            "Your secrets never leave your iPhone.",
+                            "Vos secrets ne quittent pas votre iPhone sans votre accord.",
+                            "Your secrets don't leave your iPhone without your consent.",
                         ),
                     ))
                     .child(
@@ -1750,8 +1750,8 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
                 "Are my passwords sent anywhere?",
             ),
             t(
-                "Non. L'app ne fait aucune requête réseau. Le coffre est stocké dans le Trousseau de votre iPhone, avec l'option «\u{a0}cet appareil uniquement\u{a0}»\u{a0}: il n'est pas non plus synchronisé par iCloud.",
-                "No. The app makes no network request. The vault is stored in your iPhone's Keychain with the “this device only” option: it is not synced through iCloud either.",
+                "Pas sans votre accord. L'app ne fait aucune requête réseau, et le coffre reste par défaut dans le Trousseau de votre iPhone. Si vous activez la synchronisation dans les réglages, iOS le transporte vers vos autres appareils par votre trousseau iCloud, chiffré de bout en bout par Apple\u{202f}; le coffre y reste scellé par Brocolis 🥦, et sa clé y passe aussi. Il n'existe ni compte ni serveur KeyForge.",
+                "Not without your consent. The app makes no network request, and by default the vault stays in your iPhone's Keychain. If you turn sync on in the settings, iOS carries it to your other devices through your iCloud Keychain, end-to-end encrypted by Apple; the vault stays sealed by Brocolis 🥦 there, and its key goes through it too. There is no KeyForge account or server.",
             ),
         ),
         (
@@ -1760,8 +1760,8 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
                 "What happens if I lose my iPhone?",
             ),
             t(
-                "Le coffre reste chiffré et inaccessible sans votre visage, votre doigt ou votre code. Comme il n'est pas synchronisé, pensez à garder une copie de vos accès les plus importants ailleurs, en lieu sûr.",
-                "The vault stays encrypted and out of reach without your face, finger or passcode. Since it is not synced, keep a copy of your most important logins somewhere safe.",
+                "Le coffre reste chiffré et inaccessible sans votre visage, votre doigt ou votre code. Avec la synchronisation iCloud, vous le retrouvez sur vos autres appareils. Sans elle (elle est coupée par défaut), il est perdu avec l'iPhone\u{a0}: gardez ailleurs, en lieu sûr, une sauvegarde chiffrée ou une copie de vos accès les plus importants.",
+                "The vault stays encrypted and out of reach without your face, finger or passcode. With iCloud sync, you find it again on your other devices. Without it (it is off by default), the vault is lost with the iPhone: keep an encrypted backup, or a copy of your most important logins, somewhere safe.",
             ),
         ),
         (

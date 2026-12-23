@@ -1,0 +1,2 @@
+# Le site garde le style par défaut de rustfmt : sans ce fichier, celui de la racine du dépôt
+# (le cœur Rust) s'appliquerait ici aussi.
