@@ -288,6 +288,11 @@ rien refaire.
   **pas** la clé maîtresse : le coffre de l'appareil reste protégé par la Secure Enclave, même
   synchronisé (KeyForge 1 devait y renoncer). Les réglages disent ce que cela implique : la copie
   iCloud a la protection du trousseau iCloud, comme l'app Mots de passe.
+  Un compte qui synchronisait déjà avec KeyForge 1 la **dérive** de son ancienne clé iCloud : deux
+  appareils mis à jour hors ligne obtiennent la même. Des éléments présents sans leur clé (`keyPending`)
+  veulent dire « attendre », jamais « en créer une autre ».
+- **Rangement** : services `com.maxlestage.KeyForge.sync` (éléments) et
+  `com.maxlestage.KeyForge.sync-key` (compte `icloud`), dans le groupe propre à l'app.
 - **Voyagent** : coffres, entrées (codes, passkeys et corbeille compris), projets, réglages partagés,
   suppressions. **Restent sur l'appareil** : fichiers joints et entrées Document, identités et clés
   privées, contacts, sessions, historique, journal, sauvegardes, verrouillage biométrique.
@@ -320,6 +325,11 @@ rien refaire.
   quelle (coupé, appareil sans code, simulateur). Une seule authentification ouvre les trois.
 - Renouvellement : les clés neuves sont rangées à part et relues **avant** l'appel au cœur, promues
   après son `Ok`. Au lancement, s'il reste des clés neuves, essayer les actuelles puis les neuves.
+- Premier octet d'une clé rangée : `1` telle quelle, `2` enveloppe de l'enclave. Comptes temporaires :
+  `<clé>.new` (renouvellement), `<clé>.copy` (changement de forme).
+- Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
+  cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
+  l'instantané **avant** de promouvoir les clés neuves.
 - Les clés survivent à une désinstallation, la base non : un repère dans le conteneur distingue une
   installation neuve d'une base disparue. Une base disparue n'est jamais recréée en silence.
 
