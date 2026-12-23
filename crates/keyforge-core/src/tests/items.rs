@@ -265,6 +265,21 @@ fn corbeille() {
     assert_eq!(code(test.session.item(ids[0])), ErrorCode::NotFound);
 }
 
+/// Une horloge fausse le temps d'une ouverture ne vide pas la corbeille.
+#[test]
+fn horloge_avancee_un_instant() {
+    let mut test = session();
+    let id = test.save(note(test.home(), "Jetée hier", "x"));
+    test.session.trash(&[id], NOW).unwrap();
+    let test = test.reopen(NOW.plus_days(400)).reopen(NOW.plus_days(1));
+    assert!(test.session.item(id).is_ok());
+    // Une longue absence : à la première ouverture on la voit encore, à la suivante elle part.
+    let test = test.reopen(NOW.plus_days(70));
+    assert!(test.session.item(id).is_ok());
+    let test = test.reopen(NOW.plus_days(71));
+    assert_eq!(code(test.session.item(id)), ErrorCode::NotFound);
+}
+
 #[test]
 fn actions_en_lot() {
     let mut test = session();

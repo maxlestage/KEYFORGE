@@ -226,7 +226,8 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
 - **Ouverture** : `create` seulement si l'appelant n'a jamais eu de coffre ; `open` rend une erreur
   distincte pour : fichier disparu, mauvaise clé, base altérée, base plus ancienne que la
   génération connue (`Rollback`), schéma plus récent. Aucune n'efface ni ne recrée quoi que ce soit.
-  `open` balaie les blobs orphelins et purge la corbeille échue. Un état de synchronisation illisible
+  `open` balaie les blobs orphelins et purge la corbeille échue. Après plus de trente jours
+  sans ouverture au journal, la purge attend l'ouverture suivante : l'horloge a pu sauter. Un état de synchronisation illisible
   ou plus récent n'empêche pas d'ouvrir ni de lire : la corbeille attend, et effacer, restaurer,
   importer ou synchroniser est refusé, puisque la trace n'en serait pas gardée.
   `open` renouvelle aussi les clés pré-signées des identités Brocolis en service qui ont sept jours, et
@@ -450,12 +451,50 @@ rien refaire.
 - Les clés survivent à une désinstallation, la base non : un repère dans le conteneur distingue une
   installation neuve d'une base disparue. Une base disparue n'est jamais recréée en silence.
 
+### Session (`Session/`)
+- **Les vues ne parlent qu'à `VaultStore`** et à `AppSettings`. `VaultStore` appelle `VaultKeeper` dans
+  une file à part, jamais sur le fil principal ; `VaultKeeper` seul touche au cœur, aux clés, au dossier,
+  à l'échange avec l'extension et à iCloud.
+- **Démarrage** (`Startup`, règles pures) : installation neuve, mise à jour depuis KeyForge 1, coffre
+  fermé, ou coffre qui ne s'ouvre pas ; chaque état dit ce qu'il faut proposer. Déverrouiller ne crée
+  jamais de coffre dans une installation neuve : c'est un choix. Un coffre illisible n'est remplacé qu'à
+  la demande, et sa base est **mise de côté** (`KeyForge.aside-<uuid>`), jamais effacée.
+- **Reprise de KeyForge 1** : `KeyForge.upgrade`, à côté de la base, dit où elle en est. L'ancien coffre
+  local et l'ancienne identité ne sont effacés que lors d'un autre lancement, après une nouvelle
+  vérification par le cœur (`migrate_v1` rejouée, `verified`). Ce que l'utilisateur a accepté de ne pas
+  reprendre n'est jamais effacé.
+- Après une ouverture ou un changement, regroupés : fusion avec iCloud, dépôts versés, instantané, dépôts
+  effacés, fin d'un renouvellement, suggestions d'iOS. Fermer le fait d'abord. Chaque suite se rejoue.
+- **Arrière-plan** : le cœur se ferme toujours. Dans le délai de la politique (`background_lock`), revenir
+  rouvre avec l'authentification déjà faite ; au-delà, il faut s'authentifier.
+- Les réglages partagés sont copiés dans `UserDefaults`, pour servir coffre fermé. Une préférence changée
+  coffre fermé y est notée, et versée à l'ouverture suivante, après la fusion.
+- Les mêmes tests tournent dans Xcode et sous Linux (`scripts/tester-session-swift.sh`), app coupée après
+  chaque geste sur le trousseau, le disque ou le cœur.
+
 ### Extension
 Elle lit `autofill`, l'instantané et les dépôts (service `com.maxlestage.KeyForge.autofill`, groupe
 partagé), et n'écrit que des dépôts, un par élément.
 
 Elle ne transmet au cœur que les identifiants de service qui sont un domaine ou une adresse, jamais
-celui d'une app. Quand le secret est chiffré pour une app et non un site, elle le dit et ne propose rien.
+celui d'une app. Quand le secret est destiné à une app et non à un site, elle le dit et ne propose rien :
+l'utilisateur cherche lui-même, et confirme.
+
+- `KeyForgeAutoFill/` ne contient que le contrôleur, qui traduit les demandes d'iOS, et les vues. Ce
+  qu'elle fait est dans `KeyForge/AutoFill/` (`AutofillDesk`, `AutoFillModel`), que l'app compile aussi
+  pour ses tests ; mêmes tests dans Xcode et sous Linux.
+- **Toujours une authentification** avant de donner un secret ou d'utiliser une passkey, même si le
+  verrouillage de l'app est coupé. Sur un appareil sans code, une passkey n'annonce pas de vérification
+  (drapeau UV), et se refuse au site qui l'exige.
+- Lire les dépôts **avant** l'instantané : l'app n'efface un dépôt qu'après avoir écrit l'instantané qui
+  le contient.
+- Une passkey n'est rendue au site, un code à compteur n'est montré, qu'une fois le dépôt rangé et relu.
+- Un mot de passe est enregistré sans écran seulement si la clé se lit sans authentification et si aucun
+  mot de passe n'est remplacé sans accord.
+- **Pas d'instantané** (app jamais ouverte depuis la mise à jour) : l'ancien coffre de KeyForge 1 est lu
+  par le cœur, dans une base jetable sous des clés tirées au hasard, aussitôt effacée. Lecture seule :
+  aucune clé de remplissage n'existe encore pour sceller un dépôt. Clé absente ou instantané illisible :
+  dire d'ouvrir l'app, qui les refait ; ne rien effacer.
 
 ### Base et fichiers
 Dans `Application Support/KeyForge`, exclus des sauvegardes d'iOS, protection `complete`. La session

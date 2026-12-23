@@ -2,7 +2,7 @@ use super::*;
 use crate::testing::*;
 use crate::{ItemQuery, SessionKeys};
 use keyforge_auth::Otp;
-use keyforge_domain::{Limits, Login, Payload};
+use keyforge_domain::{EventKind, Limits, Login, Payload};
 use keyforge_formats::NoticeKind;
 use keyforge_testkit::{NOW, login};
 use proptest::prelude::*;
@@ -480,6 +480,33 @@ fn la_relecture_voit_une_difference() {
         change(&mut altered, &mut login);
         altered.payload = Payload::Login(login);
         assert!(!check::carries(&altered, &original), "cas {index}");
+    }
+}
+
+/// La synchronisation a retenu, à la même date, la version d'un autre appareil. Rejouée, la reprise
+/// retrouve la sienne dans l'historique ; si elle n'y est pas non plus, elle est perdue et cela se voit.
+#[test]
+fn version_perdante_retrouvee_dans_l_historique() {
+    for in_history in [true, false] {
+        let mut test = session();
+        let sources =
+            V1Sources { vault: plain(&vault(vec![entry(1, "ici", 10)], json!({}))), ..V1Sources::default() };
+        assert!(test.session.migrate_v1(&sources, NOW).unwrap().verified);
+        let ours = test.session.item(uuid(1)).unwrap();
+        let mut login = as_login(&ours).clone();
+        login.password = "ailleurs".into();
+        let theirs = Item { payload: Payload::Login(login), ..ours.clone() };
+        test.session
+            .change(later(1), |change| {
+                change.tx.put(&theirs)?;
+                if in_history {
+                    change.tx.put(&Revision { id: Id::random(), item: ours, replaced_at: later(1) })?;
+                }
+                change.log(EventKind::ItemUpdated, Some(uuid(1)), None)
+            })
+            .unwrap();
+        assert_eq!(test.session.migrate_v1(&sources, later(2)).unwrap().verified, in_history);
+        assert_eq!(as_login(&test.session.item(uuid(1)).unwrap()).password.expose(), "ailleurs");
     }
 }
 

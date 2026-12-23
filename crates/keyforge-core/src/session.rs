@@ -27,7 +27,7 @@ use keyforge_crypto::SymmetricKey;
 use keyforge_domain::{Event, EventKind, FileRecord, Id, Millis, Settings, Vault};
 use keyforge_files::{BlobStore, Sweep};
 use keyforge_storage::{StorageError, Store};
-use keyforge_vault::{KeyDates, MasterKeys, VaultEngine, VaultError, VerifyReport};
+use keyforge_vault::{KeyDates, MasterKeys, TRASH_DAYS, VaultEngine, VaultError, VerifyReport};
 use std::fs::{self, DirBuilder, File};
 use std::path::{Path, PathBuf};
 
@@ -224,7 +224,7 @@ impl Session {
             engine: Some(engine),
             blobs: BlobStore::new(dir.join(BLOBS))?,
         };
-        let opened = match session.tidy(now, anomaly, true) {
+        let opened = match session.tidy(now, anomaly, session.clock_is_plausible(now)) {
             // La base vient d'être authentifiée : c'est l'état de la synchronisation qui ne se lit
             // pas. La corbeille attendra, puisque ses traces ne pourraient pas être gardées.
             Err(error) if matches!(error.code, ErrorCode::Corrupted | ErrorCode::NewerVersion) => {
@@ -238,6 +238,17 @@ impl Session {
         // Au mieux : un orphelin restant est illisible, et partira la prochaine fois.
         let _ = session.sweep();
         Ok(session)
+    }
+
+    /// Vrai si l'heure est crédible au vu du journal. Après plus de [`TRASH_DAYS`] jours sans
+    /// ouverture, soit l'app n'a pas servi, soit l'horloge a sauté : la corbeille attend l'ouverture
+    /// suivante, pour qu'une date fausse un instant n'efface pas ce qui a été jeté la veille.
+    fn clock_is_plausible(&self, now: Millis) -> bool {
+        // Seules les ouvertures comptent : si l'horloge saute en cours de session, la fermeture porte
+        // déjà la date fausse. Une ouverture datée du futur ne prouve rien.
+        let opened =
+            self.journal().iter().filter(|event| event.kind == EventKind::Unlocked && event.at <= now);
+        opened.map(|event| event.at).max().is_some_and(|at| now.since(at) <= TRASH_DAYS * Millis::DAY)
     }
 
     /// Le changement de l'ouverture : le ménage, et sa ligne de journal.

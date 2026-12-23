@@ -194,9 +194,16 @@ impl Session {
             let Some(item) = fate.id.map(|id| engine.get::<Item>(id)).transpose()?.flatten() else {
                 continue;
             };
-            let mut same_date =
-                fate.versions.iter().filter(|version| version.updated_at == Some(item.updated_at)).peekable();
-            if same_date.peek().is_some() && !same_date.any(|version| check::carries(&item, version)) {
+            let same_date: Vec<_> =
+                fate.versions.iter().filter(|version| version.updated_at == Some(item.updated_at)).collect();
+            let kept = |item: &Item| same_date.iter().any(|version| check::carries(item, version));
+            if same_date.is_empty() || kept(&item) {
+                continue;
+            }
+            // À la même date, la synchronisation a pu retenir la version d'un autre appareil : la
+            // nôtre est alors dans l'historique.
+            let revisions = engine.revisions(item.id)?;
+            if revisions.len() < HISTORY_MAX && !revisions.iter().any(|revision| kept(&revision.item)) {
                 return Ok(false);
             }
         }

@@ -368,7 +368,8 @@ fn corbeille_echue_contre_restauration() {
     phone.session.trash(&[id], later(0)).unwrap();
     account.settle(&mut [&mut phone, &mut pad], later(1));
     pad.session.restore(&[id], later(29 * DAY)).unwrap();
-    let mut phone = phone.reopen(later(31 * DAY));
+    // Ouvert entre-temps : après une si longue absence, la corbeille aurait attendu.
+    let mut phone = phone.reopen(later(15 * DAY)).reopen(later(31 * DAY));
     assert!(!phone.has(id));
     account.settle(&mut [&mut phone, &mut pad], later(32 * DAY));
     assert!(phone.has(id) && pad.session.item(id).unwrap().trashed_at.is_none());

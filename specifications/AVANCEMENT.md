@@ -36,7 +36,6 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
 
 ## À décider
-- Une horloge avancée d'un mois vide la corbeille à l'ouverture, même pour une entrée jetée la veille.
 - Une identité peut être effacée si la seule entrée qui y renvoie est à la corbeille.
 
 ## Limites connues
