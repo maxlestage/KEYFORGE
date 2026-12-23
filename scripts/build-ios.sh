@@ -7,7 +7,7 @@
 #   scripts/build-ios.sh            appareil et simulateur
 #   scripts/build-ios.sh device     appareil seulement (archive TestFlight)
 #   scripts/build-ios.sh simulator  simulateur seulement
-#   scripts/build-ios.sh simulator-arm64   simulateur d'un Mac Apple Silicon (CI)
+#   scripts/build-ios.sh simulator-native  simulateur, pour le processeur de ce Mac (CI)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,8 +21,9 @@ case "$what" in
   all) targets=(aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios) ;;
   device) targets=(aarch64-apple-ios) ;;
   simulator) targets=(aarch64-apple-ios-sim x86_64-apple-ios) ;;
-  simulator-arm64) targets=(aarch64-apple-ios-sim) ;;
-  *) echo "usage : $0 [all|device|simulator|simulator-arm64]" >&2; exit 2 ;;
+  simulator-native)
+    targets=(aarch64-apple-ios-sim); [ "$(uname -m)" = arm64 ] || targets=(x86_64-apple-ios) ;;
+  *) echo "usage : $0 [all|device|simulator|simulator-native]" >&2; exit 2 ;;
 esac
 
 rustup target add "${targets[@]}"

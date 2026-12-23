@@ -1,6 +1,6 @@
 # Builds the KeyForge iOS app and runs its unit tests on an iOS simulator.
 # No signing: CODE_SIGNING_ALLOWED=NO builds for the simulator only. The runner and its
-# simulator are Apple Silicon: one architecture (arm64) is enough.
+# simulator share one processor: its architecture alone is enough.
 
 name: iOS
 
@@ -60,7 +60,7 @@ jobs:
       - name: Build the Rust core
         uses: ./.github/actions/coeur-ios
         with:
-          cible: simulator-arm64
+          cible: simulator-native
           repos-token: ${{ secrets.REPOS_TOKEN }}
 
       - name: Build
@@ -69,7 +69,7 @@ jobs:
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
           grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
@@ -105,7 +105,7 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/KeyForge.xcresult" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
           status=$?
           grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|TEST (SUCCEEDED|FAILED)" "$RUNNER_TEMP/test.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
@@ -162,7 +162,7 @@ jobs:
       - name: Build the Rust core
         uses: ./.github/actions/coeur-ios
         with:
-          cible: simulator-arm64
+          cible: simulator-native
           repos-token: ${{ secrets.REPOS_TOKEN }}
 
       - name: Build
@@ -171,7 +171,7 @@ jobs:
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
           grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"

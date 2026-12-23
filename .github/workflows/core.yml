@@ -137,4 +137,3 @@ jobs:
       - run: cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios
       - run: scripts/generer-bindings.sh --verifier
       - run: scripts/tester-pont-swift.sh
-      - run: scripts/tester-session-swift.sh

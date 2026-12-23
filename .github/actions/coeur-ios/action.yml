@@ -4,7 +4,7 @@ name: Cœur Rust pour iOS
 description: Compile keyforge-ffi et crée KeyForgeCore.xcframework
 inputs:
   cible:
-    description: "device, simulator, simulator-arm64 ou all (voir scripts/build-ios.sh)"
+    description: "device, simulator, simulator-native ou all (voir scripts/build-ios.sh)"
     required: true
   repos-token:
     description: "Jeton de lecture du dépôt brocolis, s'il est privé"
@@ -18,7 +18,7 @@ runs:
         targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
     - uses: Swatinem/rust-cache@v2
       with:
-        key: ios-${{ inputs.cible }}
+        key: ios-${{ inputs.cible }}-${{ runner.arch }}
     - shell: bash
       working-directory: ${{ github.workspace }}
       env:
