@@ -18,6 +18,7 @@ mod error;
 mod hash;
 mod key;
 mod random;
+pub mod replay;
 mod seal;
 pub mod stream;
 

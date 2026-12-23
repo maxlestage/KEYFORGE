@@ -456,6 +456,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29fcf32e6c73d1079f83ab4d782de2d81620346a5f38c6237a86a22f8368980a"
 dependencies = [
+ "pkcs8",
  "signature",
 ]
 
@@ -467,7 +468,9 @@ checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
  "curve25519-dalek",
  "ed25519",
+ "serde",
  "sha2",
+ "signature",
  "subtle",
  "zeroize",
 ]
@@ -714,12 +717,10 @@ version = "2.0.0"
 dependencies = [
  "data-encoding",
  "hmac",
- "keyforge-crypto",
  "keyforge-domain",
  "keyforge-testkit",
  "percent-encoding",
  "proptest",
- "serde",
  "serde_json",
  "sha1",
  "sha2",
@@ -767,6 +768,7 @@ dependencies = [
  "keyforge-domain",
  "proptest",
  "rand_core",
+ "serde",
  "serde_json",
  "sha2",
  "subtle",
@@ -786,9 +788,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
- "zeroize",
 ]
 
 [[package]]
@@ -824,14 +824,16 @@ name = "keyforge-formats"
 version = "2.0.0"
 dependencies = [
  "base64",
+ "brocolis-proto",
  "csv",
+ "csv-core",
+ "keyforge-auth",
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-testkit",
  "proptest",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "zeroize",
 ]
@@ -840,15 +842,15 @@ dependencies = [
 name = "keyforge-generator"
 version = "2.0.0"
 dependencies = [
+ "data-encoding",
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-testkit",
  "proptest",
- "rand_core",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
+ "unicode-segmentation",
  "uuid",
  "zeroize",
 ]
@@ -857,12 +859,12 @@ dependencies = [
 name = "keyforge-guard"
 version = "2.0.0"
 dependencies = [
- "keyforge-crypto",
  "keyforge-domain",
  "keyforge-testkit",
  "proptest",
  "serde",
  "serde_json",
+ "sha1",
  "tempfile",
  "thiserror",
  "zeroize",
@@ -873,16 +875,17 @@ name = "keyforge-identity"
 version = "2.0.0"
 dependencies = [
  "base64",
+ "brocolis-proto",
  "der",
+ "ed25519-dalek",
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-testkit",
  "p256",
  "proptest",
- "rand_core",
  "serde",
  "serde_json",
- "sha2",
+ "sha1",
  "spki",
  "ssh-key",
  "tempfile",
@@ -911,12 +914,12 @@ dependencies = [
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-files",
- "keyforge-formats",
+ "keyforge-storage",
  "keyforge-testkit",
+ "keyforge-vault",
  "proptest",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "zeroize",
@@ -943,11 +946,8 @@ dependencies = [
 name = "keyforge-storage"
 version = "2.0.0"
 dependencies = [
- "keyforge-domain",
- "keyforge-testkit",
  "proptest",
  "redb",
- "serde_json",
  "tempfile",
  "thiserror",
 ]
@@ -976,7 +976,6 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "zeroize",
@@ -1684,6 +1683,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "universal-hash"

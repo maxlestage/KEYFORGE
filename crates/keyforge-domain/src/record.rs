@@ -310,6 +310,9 @@ pub struct Contact {
     pub bundle: Vec<u8>,
     /// L'empreinte de son identité.
     pub fingerprint: String,
+    /// Quand ce paquet a été reçu. Absent : inconnu.
+    #[serde(default)]
+    pub bundle_at: Option<Millis>,
     /// Son état.
     #[serde(default)]
     pub status: ContactStatus,
@@ -323,6 +326,11 @@ pub struct Contact {
 }
 
 impl Contact {
+    /// La date de son paquet ; à défaut, celle de sa dernière modification.
+    pub fn bundle_date(&self) -> Millis {
+        self.bundle_at.unwrap_or(self.updated_at)
+    }
+
     /// Vérifie les règles métier.
     pub fn validate(&self) -> Result<()> {
         required(&self.name, Limits::NAME, "nom du contact")?;

@@ -1,0 +1,33 @@
+# KeyForge Next-Gen : avancement
+
+Les étapes, dans l'ordre. Une étape est cochée quand elle est terminée, testée et poussée. Le
+contrat technique est dans `architecture/CONTRAT.md`.
+
+## Fait
+- [x] 1. Contrat, modèle de menaces (`SECURITY.md`), espace de travail Cargo, politique hors ligne.
+- [x] 2. `keyforge-domain`, `keyforge-crypto`, compatibilité Brocolis (`brocolis/CONTRAT.md`).
+- [x] 3. Modules : storage, vault, generator, auth, identity, formats, guard, audit, privacy, files,
+      recovery, developer, share. Vérifiés par tests, par vecteurs du vrai code Swift de KeyForge 1
+      et par relecture contradictoire.
+
+## À faire
+- [ ] 4. `keyforge-core` : session ouverte, reprise de KeyForge 1, restauration, remplissage
+      automatique (instantané, boîte de dépôt), tableau de bord, journal.
+- [ ] 5. `keyforge-ffi` : pont UniFFI, bindings Swift, `scripts/tester-pont-swift.sh`, essai du pont
+      sous Linux, tâche CI « Compilation iOS et pont Swift ».
+- [ ] 6. `fuzz/` : cibles des entrées hostiles, tâche CI de fuzzing court.
+- [ ] 7. App iOS sur le cœur Rust : xcframework dans Xcode, migration sans perte, extension sur
+      l'instantané, passkeys, retrait d'iCloud (dernière lecture, puis bouton d'effacement).
+- [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre,
+      accessibilité, tests d'interface.
+- [ ] 9. Retrait de la cryptographie Swift en double.
+- [ ] 10. Documentation, `APP_STORE.md`, textes du site ; CI entièrement verte ; build TestFlight.
+
+## Revient au propriétaire
+- Essais sur un vrai iPhone et un vrai iPad (Secure Enclave, Face ID, remplissage automatique).
+- Audit de sécurité externe.
+- Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
+
+## Limites connues
+- Une sauvegarde hostile dont on connaît la phrase peut consommer beaucoup de mémoire à la lecture.
+- L'analyse d'un mot de passe ne rapproche pas é composé et é décomposé.

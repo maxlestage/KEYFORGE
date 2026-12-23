@@ -1,0 +1,164 @@
+[
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : true,
+    "id" : "4B460000-0000-4000-8000-000000000001",
+    "notes" : "Ligne 1\nLigne 2\r\n\tLigne 3 « à garder »",
+    "password" : "Mot2Passe\"FACTICE\\/é",
+    "title" : "Banque Élégante",
+    "updatedAt" : 1778393600000,
+    "username" : "élodie@exemple.fr",
+    "website" : "https://www.banque.example/espace/login?x=1&y=2"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000002",
+    "notes" : "",
+    "password" : "🔐🔑 FACTICE ñ ß 漢字 العربية",
+    "title" : "🥦 Brocolis 👩‍👩‍👧",
+    "updatedAt" : 1778307200000,
+    "username" : "agent🕵️",
+    "website" : "brocolis.example"
+  },
+  {
+    "code" : "386398",
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000003",
+    "notes" : "",
+    "password" : "p-FACTICE-3",
+    "title" : "Avec code",
+    "totp" : "otpauth://totp/Banque:moi?secret=JBSWY3DPEHPK3PXP&issuer=Banque&algorithm=SHA1&digits=6&period=30",
+    "updatedAt" : 1778307200000,
+    "username" : "moi",
+    "website" : "https://code.example"
+  },
+  {
+    "code" : "63030722",
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000004",
+    "notes" : "",
+    "password" : "",
+    "title" : "Code seul",
+    "totp" : "otpauth://totp/ACME%20Co:john.doe@email.com?secret=HXDMVJECJJWSRB3HWIZR4IFUGFTMXBOZ&issuer=ACME%20Co&algorithm=SHA256&digits=8&period=60",
+    "updatedAt" : 1778307200000,
+    "username" : "",
+    "website" : "forum.example"
+  },
+  {
+    "code" : "386398",
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000005",
+    "notes" : "",
+    "password" : "p5",
+    "title" : "Secret nu",
+    "totp" : "jbsw y3dp ehpk 3pxp",
+    "updatedAt" : 1778307200000,
+    "username" : "moi@exemple.fr",
+    "website" : "nu.example"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000006",
+    "notes" : "",
+    "password" : "p6",
+    "title" : "Code illisible",
+    "totp" : "n'importe quoi, mais à garder",
+    "updatedAt" : 1778307200000,
+    "username" : "moi",
+    "website" : "abime.example"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000007",
+    "notes" : "",
+    "password" : "p7",
+    "title" : "Code vide",
+    "totp" : "",
+    "updatedAt" : 1778307200000,
+    "username" : "moi",
+    "website" : ""
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000008",
+    "notes" : "",
+    "password" : "p8",
+    "title" : "",
+    "updatedAt" : 1778307200000,
+    "username" : "sans-titre",
+    "website" : "https://www.titre-vide.example/a"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000009",
+    "notes" : "",
+    "password" : "=1+1;FACTICE,\"csv\"",
+    "title" : "Sans site ni identifiant",
+    "updatedAt" : 1778307200000,
+    "username" : "",
+    "website" : ""
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-00000000000A",
+    "notes" : "",
+    "password" : "",
+    "title" : "",
+    "updatedAt" : 1778307200000,
+    "username" : "",
+    "website" : ""
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-00000000000B",
+    "notes" : "\n\n",
+    "password" : " mot de passe avec espaces ",
+    "title" : " Espaces ",
+    "updatedAt" : 1778307200000,
+    "username" : " espaces ",
+    "website" : " espaces.example "
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-00000000000C",
+    "notes" : " ﻿fin",
+    "password" : "tab\tnul\u0000fin",
+    "title" : "Contrôles",
+    "updatedAt" : 1778307200000,
+    "username" : "a\u0000b\u001f",
+    "website" : ""
+  },
+  {
+    "createdAt" : 1000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-00000000000D",
+    "notes" : "",
+    "password" : "p13",
+    "title" : "Dates",
+    "updatedAt" : 978307199000,
+    "username" : "",
+    "website" : ""
+  },
+  {
+    "createdAt" : -62135769600000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-00000000000E",
+    "notes" : "",
+    "password" : "p14",
+    "title" : "Dates absurdes",
+    "updatedAt" : 64092211200000,
+    "username" : "",
+    "website" : ""
+  }
+]

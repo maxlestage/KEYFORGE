@@ -13,20 +13,23 @@ workspace = true
 [dependencies]
 keyforge-domain.workspace = true
 keyforge-crypto.workspace = true
+brocolis-proto.workspace = true
 ssh-key.workspace = true
 x509-cert.workspace = true
-der.workspace = true
+der = { workspace = true, features = ["derive"] }
 spki.workspace = true
 p256.workspace = true
-sha2.workspace = true
+# Déjà dans l'arbre par brocolis-proto et ssh-key : la même Ed25519 partout.
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc", "pkcs8", "zeroize"] }
+# L'empreinte SHA-1 d'un certificat, affichée pour comparaison avec d'anciens outils.
+sha1.workspace = true
 base64.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-rand_core.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
 keyforge-testkit.workspace = true
 tempfile.workspace = true
-serde_json.workspace = true

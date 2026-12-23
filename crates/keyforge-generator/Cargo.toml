@@ -17,10 +17,11 @@ uuid.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
 serde.workspace = true
-rand_core.workspace = true
+data-encoding.workspace = true
+# Découpe en caractères visibles (graphèmes), comme le `Character` de Swift.
+unicode-segmentation = "1"
 
 [dev-dependencies]
 proptest.workspace = true
 keyforge-testkit.workspace = true
-tempfile.workspace = true
 serde_json.workspace = true

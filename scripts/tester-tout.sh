@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Tout ce qui se vérifie sans Mac : format, lints, tests du cœur, politique hors ligne,
+# compilation pour iOS, bindings à jour et pont Swift (si swiftc est présent).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+scripts/verifier-hors-ligne.sh
+rustup target add aarch64-apple-ios-sim >/dev/null 2>&1 || true
+cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios-sim
+scripts/generer-bindings.sh --verifier
+if command -v swiftc >/dev/null; then scripts/tester-pont-swift.sh; fi

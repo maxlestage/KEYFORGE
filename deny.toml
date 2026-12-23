@@ -1,0 +1,22 @@
+# cargo-deny : failles connues, sources autorisées, bibliothèques interdites.
+[graph]
+targets = ["aarch64-apple-ios"]
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+  { crate = "openssl-sys" }, { crate = "native-tls" }, { crate = "rustls" }, { crate = "reqwest" },
+  { crate = "hyper" }, { crate = "ureq" }, { crate = "curl-sys" }, { crate = "tokio" }, { crate = "mio" },
+  { crate = "sentry" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/maxlestage/brocolis"]

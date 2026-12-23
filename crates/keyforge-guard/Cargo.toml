@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 keyforge-domain.workspace = true
-keyforge-crypto.workspace = true
+sha1 = { workspace = true, features = ["zeroize"] }
 serde.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true

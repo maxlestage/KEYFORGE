@@ -85,7 +85,11 @@ impl Sealer {
 }
 
 /// Déchiffre un flux.
-pub struct Opener(Blocks);
+pub struct Opener {
+    blocks: Blocks,
+    /// Le dernier bloc a été ouvert et authentifié.
+    complete: bool,
+}
 
 impl Opener {
     /// Reprend un flux à partir de son en-tête.
@@ -95,7 +99,7 @@ impl Opener {
             return Err(CryptoError::UnsupportedVersion);
         }
         let prefix = prefix.try_into().map_err(|_| CryptoError::Format)?;
-        Ok(Opener(Blocks::new(key, context, prefix)))
+        Ok(Opener { blocks: Blocks::new(key, context, prefix), complete: false })
     }
 
     /// Déchiffre le bloc suivant. `last` : c'est la fin du fichier ; un flux tronqué
@@ -104,17 +108,20 @@ impl Opener {
         if sealed.len() > SEALED_CHUNK || (!last && sealed.len() != SEALED_CHUNK) {
             return Err(CryptoError::Format);
         }
-        let nonce = self.0.next_nonce(last)?;
-        self.0
+        let nonce = self.blocks.next_nonce(last)?;
+        let opened = self
+            .blocks
             .cipher
-            .decrypt(&nonce, Payload { msg: sealed, aad: &self.0.aad })
+            .decrypt(&nonce, Payload { msg: sealed, aad: &self.blocks.aad })
             .map(Zeroizing::new)
-            .map_err(|_| CryptoError::Decryption)
+            .map_err(|_| CryptoError::Decryption)?;
+        self.complete = last;
+        Ok(opened)
     }
 
-    /// Vrai une fois le dernier bloc ouvert.
+    /// Vrai une fois le dernier bloc ouvert et authentifié.
     pub fn is_finished(&self) -> bool {
-        self.0.finished
+        self.complete
     }
 }
 
@@ -163,6 +170,21 @@ mod tests {
             let sealed = seal_all(&key, &context(), &data).unwrap();
             assert_eq!(open_all(&key, &context(), &sealed).unwrap().as_slice(), data, "{size}");
         }
+    }
+
+    #[test]
+    fn un_dernier_bloc_refuse_ne_finit_pas_le_flux() {
+        let key = SymmetricKey::random();
+        let sealed = seal_all(&key, &context(), b"fin").unwrap();
+        let (header, block) = sealed.split_at(HEADER);
+        let mut altered = block.to_vec();
+        altered[0] ^= 1;
+        let mut opener = Opener::new(&key, &context(), header).unwrap();
+        assert!(opener.chunk(&altered, true).is_err());
+        assert!(!opener.is_finished());
+        let mut opener = Opener::new(&key, &context(), header).unwrap();
+        opener.chunk(block, true).unwrap();
+        assert!(opener.is_finished());
     }
 
     #[test]

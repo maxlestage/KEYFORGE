@@ -14,10 +14,8 @@ workspace = true
 keyforge-domain.workspace = true
 keyforge-crypto.workspace = true
 keyforge-files.workspace = true
-keyforge-formats.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
 
@@ -25,3 +23,6 @@ thiserror.workspace = true
 proptest.workspace = true
 keyforge-testkit.workspace = true
 tempfile.workspace = true
+# Exécuter les plans de restauration sur un vrai coffre : tests seulement.
+keyforge-storage.workspace = true
+keyforge-vault.workspace = true

@@ -1,0 +1,8 @@
+Clés et certificats de test, fabriqués pour ce dossier : ils ne protègent rien.
+
+ssh/       OpenSSH 9.6 (`ssh-keygen -t … -Z …`). Phrase des clés chiffrées : « phrase de test ».
+           empreintes.txt : `ssh-keygen -l` de chaque clé publique.
+x509/      openssl 3.0 (`openssl ca -startdate … -enddate …`). racine : Ed25519, 1950 à 2099 ;
+           feuille : P-256, signée par racine ; p256, rsa, p384 : auto-signés.
+brocolis/  L'appareil « bob » des vecteurs v4 de brocolis-proto (vectors.json), écrit comme le
+           faisait JSONEncoder dans KeyForge 1, et le premier message que « alice » lui envoie.

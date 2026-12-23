@@ -11,12 +11,9 @@ authors.workspace = true
 workspace = true
 
 [dependencies]
-keyforge-domain.workspace = true
 redb.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-keyforge-testkit.workspace = true
 tempfile.workspace = true
-serde_json.workspace = true

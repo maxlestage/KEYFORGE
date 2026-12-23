@@ -12,14 +12,12 @@ workspace = true
 
 [dependencies]
 keyforge-domain.workspace = true
-keyforge-crypto.workspace = true
-hmac.workspace = true
-sha1.workspace = true
-sha2.workspace = true
+hmac = { workspace = true, features = ["zeroize"] }
+sha1 = { workspace = true, features = ["zeroize"] }
+sha2 = { workspace = true, features = ["zeroize"] }
 subtle.workspace = true
 zeroize.workspace = true
 thiserror.workspace = true
-serde.workspace = true
 data-encoding.workspace = true
 percent-encoding.workspace = true
 

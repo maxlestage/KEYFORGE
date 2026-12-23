@@ -422,7 +422,10 @@ impl Item {
             Payload::Certificate(c) => c.not_after,
             Payload::Payment(p) => p.expiry(),
             Payload::ApiSecret(a) => {
-                a.rotate_every_days.map(|days| a.rotated_at.unwrap_or(self.created_at).plus_days(days.into()))
+                // Une période nulle, venue d'un import, n'est pas une échéance.
+                a.rotate_every_days
+                    .filter(|days| *days > 0)
+                    .map(|days| a.rotated_at.unwrap_or(self.created_at).plus_days(days.into()))
             }
             _ => None,
         };
@@ -515,6 +518,9 @@ mod tests {
         assert_eq!(carte(12, 2026), Some(Millis(1_798_761_600_000))); // 1er janvier 2027
         assert_eq!(carte(0, 2026), None);
         assert_eq!(carte(13, 2026), None);
+        let zero = ApiSecret { rotate_every_days: Some(0), ..ApiSecret::default() };
+        let zero = Item::new(Id::random(), "clé", Payload::ApiSecret(zero), Millis(1_000));
+        assert_eq!(zero.effective_expiry(), None);
         let api = ApiSecret { rotate_every_days: Some(90), ..ApiSecret::default() };
         let mut item = Item::new(Id::random(), "API", Payload::ApiSecret(api), Millis(0));
         assert_eq!(item.effective_expiry(), Some(Millis(90 * Millis::DAY)));

@@ -1,0 +1,35 @@
+[
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : true,
+    "id" : "4B460000-0000-4000-8000-000000000001",
+    "notes" : "Ligne 1\nLigne 2\r\n\tLigne 3 « à garder »",
+    "password" : "Mot2Passe\"FACTICE\\/é",
+    "title" : "Banque Élégante",
+    "updatedAt" : 1778393600000,
+    "username" : "élodie@exemple.fr",
+    "website" : "https://www.banque.example/espace/login?x=1&y=2"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000002",
+    "notes" : "",
+    "password" : "🔐🔑 FACTICE ñ ß 漢字 العربية",
+    "title" : "🥦 Brocolis 👩‍👩‍👧",
+    "updatedAt" : 1778307200000,
+    "username" : "agent🕵️",
+    "website" : "brocolis.example"
+  },
+  {
+    "createdAt" : 1778307200000,
+    "favorite" : false,
+    "id" : "4B460000-0000-4000-8000-000000000014",
+    "notes" : "",
+    "password" : "FACTICE-vieux",
+    "title" : "Ancienne entrée",
+    "updatedAt" : 1778307200000,
+    "username" : "vieux",
+    "website" : "vieux.example"
+  }
+]

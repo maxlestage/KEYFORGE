@@ -9,8 +9,9 @@ divergence entre le code et ce contrat est un défaut de l'un ou de l'autre : co
    d'un client réseau (`scripts/verifier-hors-ligne.sh` le vérifie en CI).
 2. **Une seule cryptographie** : `keyforge-crypto`. Les autres crates n'appellent aucun
    algorithme de chiffrement elles-mêmes. Exceptions nommées : HMAC des codes OTP
-   (`keyforge-auth`), clés SSH, certificats et P-256 (`keyforge-identity`), sessions Brocolis
-   (`keyforge-share`).
+   (`keyforge-auth`) ; clés SSH, certificats, P-256, Ed25519, empreintes SHA-1 d'affichage et
+   appareils Brocolis (`keyforge-identity`) ; sessions Brocolis (`keyforge-share`) ; SHA-1 pour lire
+   les listes locales de mots de passe divulgués (`keyforge-guard`).
 3. **Brocolis garde ses formats** : `brocolis-proto` est appelée, jamais copiée ni modifiée.
 4. **Rien d'hostile ne fait paniquer** : `unwrap`, `expect`, `panic!` sont interdits hors tests ;
    toute entrée a une taille bornée ; une version inconnue est refusée.
@@ -34,7 +35,8 @@ audit, privacy (domain seulement)                          │
 
 Une crate ne dépend que de celles de son `Cargo.toml`. En particulier, `recovery`, `guard`,
 `share`, `developer` et `formats` reçoivent des enregistrements de `keyforge-domain` et en
-rendent : elles ne connaissent ni la base ni le coffre. `core` assemble.
+rendent : elles ne connaissent ni la base ni le coffre. `core` assemble. `formats` dépend aussi
+d'`auth` : une seule définition d'un code de validation lisible.
 
 ## 3. Hiérarchie de clés
 
@@ -73,6 +75,8 @@ ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
   chaque changement. À l'ouverture, un écart (enregistrement retiré, ajouté, remplacé par une
   ancienne version) est une erreur `Integrity`. `generation` est rendue à l'appelant, qui la garde
   dans le trousseau : une base plus ancienne remise en place se voit (`Rollback`).
+- Le manifeste porte aussi `keys` (empreinte des clés de données enveloppées : une ancienne clé
+  remise en place se voit) et `dates` (derniers renouvellements).
 - Un enregistrement d'un type ou d'un `schema` inconnu est refusé, jamais effacé.
 - Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
   mémoire, coffre ouvert.
@@ -105,6 +109,10 @@ d'éléments et son SHA-256. Aucun nom, aucun compte, aucune date n'est lisible 
 
 Restaurer : lire **tout** le flux jusqu'au dernier bloc, vérifier chaque empreinte, valider chaque
 enregistrement, montrer un aperçu, demander confirmation, écrire en une transaction, relire.
+L'ordre est imposé : balayer les blobs inconnus, **recalculer** le plan, `install_files`,
+`transaction(write_records)`, relire, balayer. `rollback_files` ne sert que si la transaction a été
+annulée avant sa validation ; après une erreur de stockage, rouvrir la base puis balayer. Les
+réglages restaurés repassent par `keyforge-privacy`. L'historique n'est écrit qu'en mode Archive.
 
 ## 7. Remplissage automatique
 
@@ -120,7 +128,8 @@ Les signatures sont le minimum attendu ; en ajouter est permis, en changer le se
 Chaque crate a son `enum …Error` (`thiserror`, messages en français, sans secret).
 
 ### `keyforge-storage`
-`Store::open(path)`, `Store::in_memory()`, `read(|tx| …)`, `write(|tx| …)` atomique (une erreur
+`Store::create(path)` (premier lancement seulement), `Store::open(path)` (un fichier absent est
+`NotFound`, jamais une base neuve), `Store::in_memory()`, `read(|tx| …)`, `write(|tx| …)` atomique (une erreur
 dans la fermeture annule tout), `get/put/delete/iter` sur `meta`, `keys`, `records`,
 `check_integrity()`, `compact()`, `StorageError::{Corrupted, NewerSchema, Io, …}`. Durabilité
 immédiate. Ne voit que des octets.
@@ -155,7 +164,8 @@ Clés SSH Ed25519 et P-256 (génération, import OpenSSH avec phrase, export pub
 certificats X.509 (lecture PEM/DER : sujet, émetteur, validité, empreintes, noms ; jamais de
 validation de chaîne prétendue), identités de signature Ed25519 (signer, vérifier, contexte
 séparé), identités Brocolis (créer, paquet public, rotation des clés pré-signées), rotation et
-révocation, passkeys WebAuthn (création ES256 avec attestation `none`, assertion).
+révocation, passkeys WebAuthn (création ES256 avec attestation `none`, assertion ; drapeau BE
+toujours à 1, car une passkey entre dans les sauvegardes et se restaure ailleurs).
 
 ### `keyforge-files`
 `BlobStore::new(dossier)` : `import(lecteur, …) -> FileRecord`, `export(record, écrivain)`,
@@ -173,7 +183,8 @@ non chiffré, coffre et sauvegarde de KeyForge 1. Exports CSV et JSON KeyForge, 
 clair. Un import rend des `Item` et un rapport (importées, ignorées, raison), jamais de panique.
 
 ### `keyforge-guard`
-`audit(items, identities, contacts, backups, now) -> Report` : constats typés (faible, réutilisé,
+`audit(items, identities, contacts, backups, now, strength) -> Report` (`strength` : la mesure de
+robustesse, fournie par l'appelant) : constats typés (faible, réutilisé,
 presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en `http`, sauvegarde
 absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler), chacun
 avec sa gravité et les entrées concernées, et un score dont **chaque point perdu est expliqué**.
@@ -192,4 +203,6 @@ commentaires, `export`), génération de secrets de test, secrets à renouveler,
 Contacts (ajout depuis un paquet, empreinte, vérifier, révoquer), envoyer (session v4 vers un
 contact, reprise de session), recevoir (premier message, suite, rejeu, contact révoqué ou
 inconnu), partage d'une entrée et d'un fichier (clé de fichier dans le message, fichier chiffré
-à part), rotation. Une réception refusée ne change aucun état.
+à part), rotation. Une réception refusée ne change aucun état. L'appelant écrit la clé et la session
+rendues par `receive` dans la même transaction, **avant** d'afficher le message. La mémoire des
+messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que les clés visées.
