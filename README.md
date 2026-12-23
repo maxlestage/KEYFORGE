@@ -19,15 +19,28 @@ Sans compte, sans serveur, sans publicité.
 
 ---
 
-Ce dépôt contient deux choses :
+Ce dépôt contient trois choses :
 
 | Dossier | Contenu |
 |---|---|
+| [`ios/`](ios) | l'application **iOS** en Swift et SwiftUI (iPhone et iPad, iOS 17+), et son extension de remplissage automatique |
+| [`crates/`](crates) | le **cœur Rust** de l'application : coffre, chiffrement, générateur, codes, sauvegarde, partage, synchronisation. Relié à Swift par UniFFI |
 | [`site/`](site) | le site de présentation, en **Rust et WebAssembly uniquement**, écrit avec [Paquets 📦](https://github.com/maxlestage/Paquets) : pages rendues par le serveur, îlots WebAssembly, PWA installable et hors ligne |
-| [`ios/`](ios) | l'application **iOS** en Swift et SwiftUI (iOS 17+) |
+
+Et ce qui les entoure :
+
+| Dossier | Contenu |
+|---|---|
+| [`specifications/`](specifications) | le contrat technique, le plan des écrans, l'avancement |
+| [`SECURITY.md`](SECURITY.md) | le modèle de menaces et ses limites |
+| [`vectors/`](vectors), [`fuzz/`](fuzz) | les fichiers de référence qui figent chaque format, et les cibles de fuzzing |
 | [`shared/`](shared) | la liste de 1 024 mots des phrases de passe, commune au site et à l'app |
-| [brocolis 🥦](https://github.com/maxlestage/brocolis) | **le chiffrement post-quantique** (protocole v4 : X25519 + ML-KEM-768) : le site utilise sa crate `brocolis-proto` (dépendance git), l'app iOS reproduit ses formats octet pour octet |
-| [`.github/workflows/`](.github/workflows) | la CI du site, la CI iOS et le déploiement du site |
+| [`scripts/`](scripts) | construction du cœur pour iOS, vérifications sans Mac |
+| [`.github/workflows/`](.github/workflows) | la CI du cœur, de l'app et du site, l'envoi sur TestFlight, le déploiement du site |
+
+Le chiffrement post-quantique vient de [Brocolis 🥦](https://github.com/maxlestage/brocolis) (protocole v4 :
+X25519 + ML-KEM-768). Le site utilise sa crate `brocolis-proto` ; le cœur de l'app écrit les mêmes formats,
+vérifiés octet pour octet contre ses vecteurs.
 
 ## Le site
 
@@ -46,8 +59,8 @@ WebAssembly. Aucune ligne de JavaScript n'est écrite à la main.
     en-têtes chiffrés, triple cliquet) : `[[BROCOLIS:v4:…]]`. Il faudrait casser X25519
     **et** ML-KEM-768. Un paquet sans ML-KEM est refusé, un rejeu aussi.
   - *Scelleur à phrase* : une clé de 256 bits protégée par Argon2id (`[[BROCOLIS-CLE:v2:…]]`)
-    et le texte en message v4 (mode clé partagée). C'est le format de la sauvegarde chiffrée
-    de l'app iOS ; les anciens scellés v1 s'ouvrent toujours.
+    et le texte en message v4 (mode clé partagée). C'était le format de la sauvegarde
+    de KeyForge 1, que l'app restaure toujours ; les anciens scellés v1 s'ouvrent aussi.
 - **Îlots** : le générateur (le même moteur que l'app, avec `crypto.getRandomValues`), le testeur
   de robustesse, la bascule de thème (en cercle, View Transitions) et le statut PWA (en ligne /
   hors ligne, bouton « Installer »).
@@ -104,24 +117,45 @@ Actions*), un jeton GitHub qui peut les lire, sert aux workflows du site.
 
 ## L'application iOS
 
-SwiftUI, iOS 17+, aucune dépendance : générateur (mot de passe, phrase de passe, PIN), coffre dans
-le Trousseau derrière Face ID / Touch ID, analyse de robustesse, presse-papiers qui s'efface
-seul, découverte animée, **partage post-quantique** (protocole v4 de Brocolis 🥦 : ML-KEM-768
-écrit en Swift, X25519 par CryptoKit) et **sauvegarde chiffrée** au même format, vérifiés contre
-les vecteurs de brocolis. Détails, architecture et modèle de sécurité :
-[`ios/README.md`](ios/README.md).
+SwiftUI pour iPhone et iPad, iOS 17+. Un coffre pour les identifiants, passkeys, codes de validation, cartes,
+notes, clés, certificats, secrets de développeur et documents ; un générateur ; le remplissage automatique ;
+le partage chiffré pour un seul destinataire ; des sauvegardes chiffrées et vérifiables ; un tableau de bord
+qui dit quoi corriger. Détails et architecture : [`ios/README.md`](ios/README.md).
 
-Par défaut, le coffre reste sur l'appareil. La **synchronisation iCloud** est une option, coupée par
-défaut : le coffre, toujours scellé par Brocolis 🥦, passe alors avec sa clé par le trousseau iCloud
-de l'utilisateur, chiffré de bout en bout par Apple. L'app ne contient aucun client réseau : c'est
-iOS qui transporte.
+Par défaut, le coffre reste sur l'appareil. La **synchronisation iCloud** est une option, coupée par défaut :
+chaque élément, scellé par KeyForge sous une clé réservée à cet usage, passe alors par le trousseau iCloud de
+l'utilisateur, chiffré de bout en bout par Apple. Les clés du coffre ne quittent pas l'appareil. L'app ne
+contient aucun client réseau : c'est iOS qui transporte.
 
 ```sh
+scripts/build-ios.sh          # le cœur Rust, à refaire après chaque changement de crates/
 open ios/KeyForge.xcodeproj   # Xcode 16 ou plus récent
 ```
 
-La CI [`ios.yml`](.github/workflows/ios.yml) compile l'app et lance ses tests sur un simulateur
-iPhone à chaque changement de `ios/`.
+La CI [`ios.yml`](.github/workflows/ios.yml) compile le cœur et l'app, lance les tests sur un simulateur
+iPhone et publie une capture de chaque écran.
+
+## Le cœur Rust
+
+Un espace de travail Cargo ; une crate par responsabilité, et
+[`CONTRAT.md`](specifications/architecture/CONTRAT.md) pour règle commune.
+
+- **Stockage** : une base `redb` où chaque enregistrement est scellé à part en XChaCha20-Poly1305, avec un
+  manifeste qui détecte une base altérée ou incomplète.
+- **Clés** : 256 bits, tirées sur l'appareil, enveloppées par la Secure Enclave quand le verrouillage
+  biométrique est actif.
+- **Sauvegardes** : fichiers `.keyforge` protégés par une phrase (Argon2id), vérifiables sans restaurer.
+- **Hors ligne** : [`scripts/verifier-hors-ligne.sh`](scripts/verifier-hors-ligne.sh) refuse toute dépendance
+  ou API réseau, dans le cœur comme dans l'app.
+
+```sh
+cargo test --workspace              # tous les tests du cœur
+cargo clippy --workspace --all-targets -- -D warnings
+scripts/tester-session-swift.sh     # la logique de l'app contre le vrai cœur, sans Mac
+```
+
+Aucun audit de sécurité externe n'a encore eu lieu. [`SECURITY.md`](SECURITY.md) dit ce que KeyForge protège,
+et ce qu'il ne protège pas.
 
 ## Licence
 

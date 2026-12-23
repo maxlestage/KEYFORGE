@@ -124,11 +124,11 @@ jobs:
     container: swift:6.3-noble
     timeout-minutes: 30
     steps:
-      # L'image n'a que Swift : curl pour rustup, git avant checkout, cc pour les outils de Cargo.
+      # L'image n'a que Swift : curl pour rustup, git avant checkout, cc pour Cargo, python3 pour les licences.
       - run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            build-essential ca-certificates curl git >/dev/null
+            build-essential ca-certificates curl git python3 >/dev/null
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
