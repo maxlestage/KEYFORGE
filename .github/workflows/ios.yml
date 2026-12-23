@@ -10,6 +10,8 @@ on:
       - "ios/**"
       - "!ios/**/*.md"
       - "crates/**"
+      - "bindings/generated/**"
+      - "vectors/legacy/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-ios.sh"
@@ -20,6 +22,8 @@ on:
       - "ios/**"
       - "!ios/**/*.md"
       - "crates/**"
+      - "bindings/generated/**"
+      - "vectors/legacy/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "scripts/build-ios.sh"
@@ -42,7 +46,8 @@ jobs:
     # Xcode 27 et le SDK iOS 27, exigés par App Store Connect à partir d'avril 2027
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 45
+    # Le cœur Rust, puis environ quatre-vingts captures : une demi-heure sur un Mac Intel.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: ios
@@ -98,18 +103,27 @@ jobs:
           ')
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
+      # Bornée, comme chaque test : figée, elle laisse encore le temps de montrer son journal.
       - name: Test
+        timeout-minutes: 42
         run: |
           set +e
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/KeyForge.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 900 \
             ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
           status=$?
           grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|TEST (SUCCEEDED|FAILED)" "$RUNNER_TEMP/test.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
           exit $status
+
+      - name: Show the end of an unfinished test log
+        if: failure() || cancelled()
+        run: |
+          grep -E "Test Case .*(started|failed)" "$RUNNER_TEMP/test.log" | tail -n 5 || true
+          tail -n 60 "$RUNNER_TEMP/test.log" || true
 
       # Les écrans dessinés par ScreenshotTests, en clair et en sombre.
       - name: Extract the screenshots
