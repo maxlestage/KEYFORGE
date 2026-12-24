@@ -20,8 +20,8 @@ path = "src/main.rs"
 
 [dependencies]
 # Le chiffrement de Brocolis 🥦 (https://github.com/maxlestage/brocolis) : clés protégées
-# par une phrase (Argon2id) et jetons AES-256-GCM, les mêmes octets que ses apps et que la
-# sauvegarde chiffrée de KeyForge sur iOS. Compile tel quel en WebAssembly.
+# par une phrase (Argon2id) et jetons AES-256-GCM, les mêmes octets que ses apps et que
+# l'app KeyForge, qui emploie la même crate. Compile tel quel en WebAssembly.
 brocolis-proto = { git = "https://github.com/maxlestage/brocolis" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -180,30 +180,38 @@ async fn the_privacy_page_explains_the_icloud_option() {
     for (lang, needles) in [
         (
             Lang::Fr,
-            [
+            vec![
                 "coupée par défaut",
                 "synchroniser avec icloud",
                 "trousseau icloud, celui de votre compte apple",
-                "la clé qui ouvre ce coffre",
-                "plus dans la secure enclave",
+                "une clé réservée à la synchronisation",
+                "celles du coffre restent sur l'appareil",
+                "les documents et fichiers joints, les identités",
                 "de bout en bout",
-                "sont effacés d'icloud",
+                "sont effacés d'icloud pour tout le compte",
                 "pour tous les appareils de votre compte",
                 "vers l'app mots de passe d'apple",
+                "clés ssh et certificats rangés dans le coffre",
+                "code de validation et passkey",
+                "un service d'apple",
             ],
         ),
         (
             Lang::En,
-            [
+            vec![
                 "off by default",
                 "synchroniser avec icloud",
                 "icloud keychain, the one of your own apple account",
-                "the key that opens this vault",
-                "no longer in the secure enclave",
+                "a key reserved for syncing",
+                "the vault's own keys stay on the device",
+                "documents and attached files, identities",
                 "end to end",
                 "are erased from icloud",
                 "to every device of your account",
                 "to apple's passwords app",
+                "ssh keys and certificates stored in the vault",
+                "verification code and passkey",
+                "an apple service",
             ],
         ),
     ] {
@@ -349,6 +357,12 @@ async fn the_roadmap_is_the_same_in_both_languages() {
             // Une fois dans la légende, puis une fois par ligne au moins.
             let label = plain(state.label(lang));
             let rows = ROADMAP.iter().filter(|e| e.state == state).count();
+            if rows == 0 {
+                // Ni rubrique ni légende pour un état que rien ne porte.
+                let id = format!(r#"id="{}""#, state.code());
+                assert!(!html.contains(&id), "{path} : {id}");
+                continue;
+            }
             assert!(text.matches(&label).count() > rows, "{path} : {label}");
         }
         for (fr, en) in ROADMAP
@@ -463,5 +477,235 @@ async fn the_roadmap_promises_no_date() {
         for content in head.split("content=\"").skip(1) {
             assert_eq!(dated(content.split('"').next().unwrap_or_default()), None);
         }
+    }
+}
+
+/// Ce que disait le site de KeyForge 1, et qui n'est plus vrai : le coffre n'est plus dans le
+/// trousseau, ni scellé par Brocolis, l'analyse et le partage ne sont plus des onglets, la
+/// sauvegarde n'est plus un texte, la clé du coffre n'entre plus dans iCloud. Avec elles, ce
+/// que rien ne prouve : un audit, une sortie, une promesse absolue.
+const OUTDATED: [&str; 40] = [
+    "dans le trousseau de votre",
+    "coffre dans le trousseau",
+    "coffre vit dans le trousseau",
+    "dans le trousseau ios",
+    "trousseau ios chiffré",
+    "coffre, scellé par brocolis",
+    "coffre y reste scellé",
+    "coffre scellé par brocolis",
+    "c'est le format de la sauvegarde",
+    "un texte chiffré par brocolis",
+    "sa clé y passe aussi",
+    "clé qui ouvre ce coffre",
+    "plus dans la secure enclave",
+    "onglet analyse",
+    "onglet « analyse »",
+    "onglet générateur",
+    "onglet partage",
+    "touchez « ranger »",
+    "sauvegarde chiffrée brocolis",
+    "impossibles à deviner",
+    "vault in the ios keychain",
+    "vault lives in the keychain",
+    "in the ios keychain",
+    "iphone's keychain",
+    "encrypted ios keychain",
+    "vault stays sealed",
+    "vault sealed by brocolis",
+    "it is the format of the ios app",
+    "a text encrypted by brocolis",
+    "its key goes through it too",
+    "key that opens this vault",
+    "no longer in the secure enclave",
+    "analysis tab",
+    "“analysis” tab",
+    "generator tab",
+    "nobody can guess",
+    "disponible sur l'app store",
+    "available on the app store",
+    "inviolable",
+    "unhackable",
+];
+
+/// La première formule périmée d'un texte. L'historique des anciennes versions a le droit de
+/// raconter ce qu'elles faisaient.
+fn outdated(html: &str) -> Option<&'static str> {
+    let kept = match (html.find(r#"id="app-1-0""#), html.find("class=\"related")) {
+        (Some(start), Some(end)) => format!("{}\n{}", &html[..start], &html[end..]),
+        _ => html.to_owned(),
+    };
+    let text = plain(&visible_text(&kept));
+    let meta = plain(kept.split("</head>").next().unwrap_or_default());
+    OUTDATED
+        .into_iter()
+        .find(|old| text.contains(old) || meta.contains(old))
+}
+
+#[tokio::test]
+async fn no_page_describes_keyforge_1() {
+    // Les anciennes phrases du site sont bien reconnues.
+    for old in [
+        "<p>KeyForge les range dans le Trousseau de votre iPhone.</p>",
+        "<p>Le coffre, scellé par Brocolis 🥦, est enregistré.</p>",
+        "<p>comme dans l'onglet «\u{a0}Analyse\u{a0}» de l'app</p>",
+        "<p>Your keys live in the iOS Keychain.</p>",
+        r#"<head><meta name="description" content="coffre dans le Trousseau"></head>"#,
+    ] {
+        assert!(outdated(old).is_some(), "{old}");
+    }
+    let client = app().test().await;
+    for route in Route::all() {
+        let html = client.get(&route.path()).await.text();
+        if let Some(old) = outdated(&html) {
+            panic!("{} : « {old} »", route.path());
+        }
+    }
+}
+
+/// « Incassables » est un slogan, sur l'accueil et dans le titre : aucune autre page n'en fait
+/// une affirmation.
+#[tokio::test]
+async fn unbreakable_stays_a_slogan() {
+    let client = app().test().await;
+    for route in Route::all() {
+        let html = client.get(&route.path()).await.text();
+        let text = plain(&main_text(&html));
+        for (word, slogan) in [
+            ("incassable", "incassables."),
+            ("unbreakable", "unbreakable."),
+        ] {
+            let found = text.matches(word).count();
+            let allowed = if route.page == PageKind::Home {
+                text.matches(slogan).count()
+            } else {
+                0
+            };
+            assert_eq!(found, allowed, "{} : {word}", route.path());
+        }
+    }
+}
+
+/// Aucun audit n'a eu lieu : la page de sécurité, la FAQ et le kit presse le disent.
+#[tokio::test]
+async fn the_missing_audit_is_said() {
+    let client = app().test().await;
+    for (path, needle) in [
+        (
+            "/fr/securite/",
+            "aucun audit indépendant n'a encore eu lieu",
+        ),
+        ("/en/security/", "no independent audit has taken place yet"),
+        ("/fr/presse/", "aucun audit indépendant n'a encore eu lieu"),
+        ("/en/press/", "no independent audit has taken place yet"),
+        ("/fr/", "aucun auditeur indépendant ne l'a encore examiné"),
+        ("/en/", "no independent auditor has examined it yet"),
+    ] {
+        let text = plain(&visible_text(&client.get(path).await.text()));
+        assert!(text.contains(needle), "{path} : {needle}");
+    }
+}
+
+/// Le téléphone de l'accueil et la galerie montrent les cinq onglets de l'app, dans l'ordre,
+/// et la galerie ouvre chacun une fois.
+#[tokio::test]
+async fn the_drawn_app_has_its_five_tabs() {
+    let client = app().test().await;
+    for (path, tabs) in [
+        (
+            "/fr/",
+            ["Accueil", "Coffre", "Générer", "Outils", "Réglages"],
+        ),
+        ("/en/", ["Home", "Vault", "Generate", "Tools", "Settings"]),
+    ] {
+        let html = client.get(path).await.text();
+        let bars: Vec<Vec<(bool, String)>> = html
+            .split("class=\"app-tabs\"")
+            .skip(1)
+            .map(|bar| {
+                bar.split("class=\"app-tab")
+                    .skip(1)
+                    .take(5)
+                    .map(|tab| {
+                        let on = tab.split('"').next().unwrap_or_default().contains("is-on");
+                        let name = tab.split("</svg></span><span>").nth(1).unwrap_or_default();
+                        (on, name.split('<').next().unwrap_or_default().to_owned())
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(bars.len(), 6, "{path} : le héros, puis cinq écrans");
+        for bar in &bars {
+            let names: Vec<_> = bar.iter().map(|(_, name)| name.as_str()).collect();
+            assert_eq!(names, tabs, "{path}");
+        }
+        let on = |bar: &Vec<(bool, String)>| bar.iter().position(|(on, _)| *on);
+        assert_eq!(
+            bars.iter().map(on).collect::<Vec<_>>(),
+            [Some(2), Some(0), Some(1), Some(2), Some(3), Some(4)]
+        );
+    }
+}
+
+/// Le code de l'app, les espaces insécables ramenées à des espaces.
+fn app_source() -> Option<String> {
+    fn read(dir: &std::path::Path, out: &mut String) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                read(&path, out);
+            } else if path.extension().is_some_and(|e| e == "swift" || e == "rs") {
+                out.push_str(&std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent()?;
+    let mut source = String::new();
+    read(&root.join("ios/KeyForge"), &mut source);
+    // Le nom des réglages de confidentialité vient du cœur.
+    read(&root.join("crates/keyforge-privacy/src"), &mut source);
+    (!source.is_empty()).then(|| {
+        source
+            .replace("\\u{A0}", " ")
+            .replace("\\u{202F}", " ")
+            .replace('\u{a0}', " ")
+    })
+}
+
+/// Chaque bouton et chaque écran que l'aide cite entre guillemets existe dans l'app, sous ce
+/// nom exact : « Outils → Partage » cite deux noms.
+#[tokio::test]
+async fn the_help_page_quotes_real_buttons() {
+    let Some(source) = app_source() else {
+        return; // Le site seul, sans l'app à côté.
+    };
+    let client = app().test().await;
+    for (path, open, close) in [("/fr/aide/", '«', '»'), ("/en/help/", '“', '”')] {
+        let html = client.get(path).await.text();
+        let start = html.find(r#"<article class="doc""#).expect("l'article");
+        let faq = html.find(r#" id="faq""#).expect("la FAQ");
+        let after = html[faq..].find(r#" id="trouble""#).expect("la suite") + faq;
+        let end = html.find("</article>").expect("la fin");
+        // Les réponses de la FAQ citent autre chose que des boutons.
+        let mut text = visible_text(&format!("{}\n{}", &html[start..faq], &html[after..end]));
+        text = text
+            .replace(['\u{a0}', '\u{202f}'], " ")
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'");
+        let mut count = 0;
+        for quote in text.split(open).skip(1) {
+            let quote = quote.split(close).next().unwrap_or_default();
+            for label in quote.split('→').map(str::trim) {
+                if matches!(label, "+" | "…") {
+                    continue;
+                }
+                count += 1;
+                assert!(
+                    source.contains(&format!("\"{label}\""))
+                        || source.contains(&format!("« {label} »")),
+                    "{path} : « {label} » n'est pas dans l'app"
+                );
+            }
+        }
+        assert!(count > 50, "{path} : {count} noms");
     }
 }

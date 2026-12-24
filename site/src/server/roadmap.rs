@@ -7,7 +7,9 @@
 //! - [`State::Available`] : dans la version que TestFlight distribue aujourd'hui, pas
 //!   seulement dans le dépôt ;
 //! - [`State::InProgress`] : quelqu'un y travaille, ce n'est pas encore dans TestFlight ;
-//! - [`State::Planned`] : décidé, pas encore dans l'app, même si le cœur sait déjà le faire.
+//! - [`State::Planned`] : prévu, pas encore dans TestFlight, même si le code existe déjà.
+//!
+//! Une rubrique sans aucune ligne ne s'affiche pas, et son état quitte la légende.
 //!
 //! Ni année, ni mois, ni échéance dans ces textes : la page dit qu'elle n'en donne pas, et un
 //! test le vérifie. Les textes sont écrits en français puis en anglais.
@@ -66,10 +68,17 @@ impl State {
                 "Work has started, but it is not in the test version yet.",
             ),
             State::Planned => lang.t(
-                "C'est décidé, mais ce n'est pas encore dans l'app.",
-                "It is decided, but it is not in the app yet.",
+                "C'est prévu, mais ce n'est pas encore dans la version de test.",
+                "It is planned, but it is not in the test version yet.",
             ),
         }
+    }
+}
+
+impl State {
+    /// Vrai si une ligne au moins porte cet état.
+    pub fn is_used(self) -> bool {
+        ROADMAP.iter().any(|e| e.state == self)
     }
 }
 
@@ -96,7 +105,7 @@ pub struct Step {
 
 /// Les entrées, dans l'ordre où la page les montre à l'intérieur de chaque rubrique.
 pub const ROADMAP: &[Entry] = &[
-    // ----- Dans la version TestFlight --------------------------------------------------
+    // ----- Forger, garder, remplir, partager --------------------------------------------
     Entry {
         id: "generator",
         state: State::Available,
@@ -111,10 +120,7 @@ pub const ROADMAP: &[Entry] = &[
         id: "vault",
         state: State::Available,
         icon: "vault",
-        title: (
-            "Coffre scellé par Brocolis 🥦",
-            "Vault sealed by Brocolis 🥦",
-        ),
+        title: ("Un coffre chiffré", "An encrypted vault"),
         text: (
             "Vos identifiants et vos notes sont chiffrés sur l'appareil et s'ouvrent avec Face ID, Touch ID ou le code.",
             "Your logins and notes are encrypted on the device and open with Face ID, Touch ID or the passcode.",
@@ -186,33 +192,33 @@ pub const ROADMAP: &[Entry] = &[
     // ----- Le nouveau cœur -------------------------------------------------------------
     Entry {
         id: "rust-core",
-        state: State::InProgress,
+        state: State::Available,
         icon: "anvil",
         title: (
             "Un nouveau cœur, écrit en Rust",
             "A new core, written in Rust",
         ),
         text: (
-            "Le coffre passe dans une base chiffrée où chaque entrée est scellée à part, titre et site compris.",
-            "The vault moves to an encrypted database where each entry is sealed on its own, title and site included.",
+            "Le coffre est une base chiffrée où chaque entrée est scellée à part, titre et site compris.",
+            "The vault is an encrypted database where each entry is sealed on its own, title and site included.",
         ),
     },
     Entry {
         id: "secure-enclave",
-        state: State::InProgress,
+        state: State::Available,
         icon: "lock",
         title: (
             "La Secure Enclave, même avec iCloud",
             "The Secure Enclave, even with iCloud",
         ),
         text: (
-            "Aujourd'hui, activer iCloud retire la clé du coffre de la Secure Enclave. Avec le nouveau cœur et le verrouillage biométrique, la clé du coffre de l'appareil y reste, et la copie iCloud a sa propre clé, dans votre trousseau iCloud.",
-            "Today, turning iCloud on takes the vault's key out of the Secure Enclave. With the new core and the biometric lock, the key of the device's vault stays there, and the iCloud copy has its own key, in your iCloud Keychain.",
+            "Dans KeyForge 1, activer iCloud retirait la clé du coffre de la Secure Enclave. Avec le nouveau cœur et le verrouillage biométrique, la clé du coffre de l'appareil y reste, et la copie iCloud a sa propre clé, dans votre trousseau iCloud.",
+            "In KeyForge 1, turning iCloud on took the vault's key out of the Secure Enclave. With the new core and the biometric lock, the key of the device's vault stays there, and the iCloud copy has its own key, in your iCloud Keychain.",
         ),
     },
     Entry {
         id: "migration",
-        state: State::InProgress,
+        state: State::Available,
         icon: "layers",
         title: (
             "La reprise de votre coffre, sans perte",
@@ -225,7 +231,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "entry-sync",
-        state: State::InProgress,
+        state: State::Available,
         icon: "refresh",
         title: (
             "Une synchronisation entrée par entrée",
@@ -251,18 +257,18 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "ipad",
-        state: State::InProgress,
+        state: State::Available,
         icon: "phone",
         title: ("Une vraie place sur iPad", "A proper home on iPad"),
         text: (
-            "KeyForge a déjà une barre latérale sur iPad\u{202f}; ses écrans vont profiter de toute la largeur, avec la liste et la fiche côte à côte.",
-            "KeyForge already has a sidebar on iPad; its screens will use the full width, with the list and the entry side by side.",
+            "Une barre latérale où chaque outil a sa place, et des écrans qui profitent de toute la largeur, avec la liste et la fiche côte à côte.",
+            "A sidebar where every tool has its place, and screens that use the full width, with the list and the entry side by side.",
         ),
     },
-    // ----- Les modules à venir ---------------------------------------------------------
+    // ----- Les modules ------------------------------------------------------------------
     Entry {
         id: "vaults",
-        state: State::Planned,
+        state: State::Available,
         icon: "vault",
         title: ("Plusieurs coffres", "Several vaults"),
         text: (
@@ -272,7 +278,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "documents",
-        state: State::Planned,
+        state: State::Available,
         icon: "file",
         title: ("Documents chiffrés", "Encrypted documents"),
         text: (
@@ -282,7 +288,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "passkeys",
-        state: State::Planned,
+        state: State::Available,
         icon: "fingerprint",
         title: ("Passkeys", "Passkeys"),
         text: (
@@ -292,7 +298,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "recovery-codes",
-        state: State::Planned,
+        state: State::Available,
         icon: "clipboard",
         title: ("Codes de secours", "Recovery codes"),
         text: (
@@ -302,7 +308,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "identities",
-        state: State::Planned,
+        state: State::Available,
         icon: "key",
         title: ("Identités", "Identities"),
         text: (
@@ -312,7 +318,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "contacts",
-        state: State::Planned,
+        state: State::Available,
         icon: "shield",
         title: (
             "Partage avec des contacts vérifiés",
@@ -325,7 +331,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "checkup",
-        state: State::Planned,
+        state: State::Available,
         icon: "gauge",
         title: ("Bilan de sécurité", "Security checkup"),
         text: (
@@ -335,7 +341,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "developer",
-        state: State::Planned,
+        state: State::Available,
         icon: "hash",
         title: ("Espace développeur", "Developer space"),
         text: (
@@ -345,7 +351,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "chosen-backups",
-        state: State::Planned,
+        state: State::Available,
         icon: "download",
         title: (
             "Sauvegardes choisies et vérifiées",
@@ -357,8 +363,21 @@ pub const ROADMAP: &[Entry] = &[
         ),
     },
     Entry {
+        id: "second-chance",
+        state: State::Available,
+        icon: "refresh",
+        title: (
+            "Retrouver ce qu'on croyait perdu",
+            "Getting back what seemed lost",
+        ),
+        text: (
+            "Un coffre remplacé reste de côté, et vous pouvez y revenir. Après une réinstallation sur le même appareil, KeyForge propose de reprendre les identifiants que le remplissage automatique y gardait.",
+            "A replaced vault is set aside, and you can go back to it. After reinstalling on the same device, KeyForge offers to bring back the logins AutoFill kept there.",
+        ),
+    },
+    Entry {
         id: "imports",
-        state: State::Planned,
+        state: State::Available,
         icon: "layers",
         title: (
             "Import d'autres gestionnaires",
@@ -371,7 +390,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "privacy-levels",
-        state: State::Planned,
+        state: State::Available,
         icon: "eyeoff",
         title: ("Niveaux de confidentialité", "Privacy levels"),
         text: (
@@ -381,7 +400,7 @@ pub const ROADMAP: &[Entry] = &[
     },
     Entry {
         id: "dashboard",
-        state: State::Planned,
+        state: State::Available,
         icon: "sparkles",
         title: ("Tableau de bord", "Dashboard"),
         text: (
@@ -449,9 +468,6 @@ mod tests {
             for s in [title.0, title.1, text.0, text.1] {
                 assert!(!s.trim().is_empty(), "{id}");
             }
-        }
-        for state in State::ALL {
-            assert!(ROADMAP.iter().any(|e| e.state == state), "{state:?}");
         }
     }
 }

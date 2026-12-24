@@ -472,6 +472,7 @@ fn show_cycle_step(el: &web_sys::Element, step: usize, mode: Mode, bits: f64, la
         let _ = meter
             .class_list()
             .toggle_with_force("app-meter--fair", level.rank() <= 3);
+        let _ = meter.set_attribute("data-rank", &level.rank().to_string());
     }
 }
 

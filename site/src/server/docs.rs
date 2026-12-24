@@ -37,8 +37,8 @@ struct Doc {
     sections: Vec<Section>,
 }
 
-const UPDATED_FR: &str = "Mis à jour le 23 décembre 2026";
-const UPDATED_EN: &str = "Updated on December 23, 2026";
+const UPDATED_FR: &str = "Mis à jour le 24 décembre 2026";
+const UPDATED_EN: &str = "Updated on December 24, 2026";
 
 fn block(b: Block) -> Node {
     match b {
@@ -206,12 +206,12 @@ fn security(l: Lang) -> Doc {
         kicker: t("Modèle de sécurité", "Security model"),
         title: t("Ce qui protège vos secrets.", "What protects your secrets."),
         lead: t(
-            "KeyForge repose sur un principe simple\u{a0}: ce qui ne quitte pas votre iPhone ne peut pas fuiter, et rien n'en sort sans votre accord. Voici, sans jargon superflu, comment l'app génère, range et protège vos clés.",
-            "KeyForge rests on a simple principle: what doesn't leave your iPhone cannot leak, and nothing leaves it without your consent. Here is, without needless jargon, how the app generates, stores and protects your keys.",
+            "KeyForge repose sur un principe simple\u{a0}: tout se passe sur votre appareil, et rien n'en sort sans votre accord. Voici comment KeyForge\u{a0}2 génère, range et protège vos secrets, et ce qu'il ne peut pas promettre.",
+            "KeyForge rests on a simple principle: everything happens on your device, and nothing leaves it without your consent. Here is how KeyForge 2 generates, stores and protects your secrets, and what it cannot promise.",
         ),
         description: t(
-            "Le modèle de sécurité de KeyForge\u{a0}: génération cryptographique, Trousseau iOS, Face ID, aucune connexion réseau, synchronisation iCloud en option.",
-            "KeyForge's security model: cryptographic generation, iOS Keychain, Face ID, no network connection, optional iCloud sync.",
+            "Le modèle de sécurité de KeyForge\u{a0}: coffre chiffré entrée par entrée, Secure Enclave, sauvegardes vérifiables, partage post-quantique, iCloud en option, et ses limites.",
+            "KeyForge's security model: a vault encrypted entry by entry, Secure Enclave, verifiable backups, post-quantum sharing, optional iCloud, and its limits.",
         ),
         sections: vec![
             sec(
@@ -227,12 +227,12 @@ fn security(l: Lang) -> Doc {
                         "No account: no e-mail address, no master password to forget or steal.",
                     ),
                     t(
-                        "Les briques de sécurité d'Apple plutôt qu'une cryptographie maison.",
-                        "Apple's security building blocks rather than home-made cryptography.",
+                        "Aucun algorithme maison\u{a0}: Brocolis 🥦, RustCrypto et Apple fournissent la cryptographie, KeyForge les assemble.",
+                        "No home-made algorithm: Brocolis 🥦, RustCrypto and Apple provide the cryptography, KeyForge puts them together.",
                     ),
                     t(
-                        "Le moins de code possible entre vous et vos secrets.",
-                        "As little code as possible between you and your secrets.",
+                        "Aucun client réseau dans l'app\u{a0}: un contrôle automatique le vérifie à chaque changement du code.",
+                        "No network client in the app: an automatic check verifies it at every change to the code.",
                     ),
                 ])],
             ),
@@ -241,12 +241,12 @@ fn security(l: Lang) -> Doc {
                 t("La génération", "Generation"),
                 vec![
                     Block::P(t(
-                        "Chaque caractère, mot ou chiffre est tiré par le générateur aléatoire sécurisé du système (SystemRandomNumberGenerator, adossé au générateur cryptographique d'iOS), avec un tirage uniforme\u{a0}: aucun caractère n'est plus probable qu'un autre.",
-                        "Every character, word or digit is drawn by the system's secure random generator (SystemRandomNumberGenerator, backed by iOS's cryptographic generator), uniformly: no character is more likely than another.",
+                        "Chaque caractère, mot ou chiffre est tiré par le générateur cryptographique d'iOS, par un tirage uniforme\u{a0}: le calcul n'en favorise aucun.",
+                        "Every character, word or digit is drawn by iOS's cryptographic generator, uniformly: the computation favours none.",
                     )),
                     Block::P(t(
-                        "Quand plusieurs classes de caractères sont choisies, l'app en place au moins une de chaque, puis mélange le tout (Fisher-Yates) pour que leur position ne révèle rien.",
-                        "When several character classes are chosen, the app places at least one of each, then shuffles everything (Fisher-Yates) so their position reveals nothing.",
+                        "Quand plusieurs familles de caractères sont choisies, l'app en place au moins une de chaque, puis mélange le tout pour que leur position ne révèle rien.",
+                        "When several character classes are chosen, the app places at least one of each, then shuffles everything so their position reveals nothing.",
                     )),
                     Block::Note(
                         "dice",
@@ -259,24 +259,122 @@ fn security(l: Lang) -> Doc {
             ),
             sec(
                 "storage",
-                t("Le stockage", "Storage"),
+                t("Le coffre", "The vault"),
                 vec![
                     Block::P(t(
-                        "Le coffre, scellé par Brocolis 🥦, est enregistré dans le Trousseau iOS, chiffré par l'iPhone. Avec le verrouillage biométrique (activé par défaut), la clé du coffre est confiée à la Secure Enclave, sauf si vous activez la synchronisation iCloud.",
-                        "The vault, sealed by Brocolis 🥦, is saved in the iOS Keychain, encrypted by the iPhone. With the biometric lock (on by default), the vault's key is entrusted to the Secure Enclave, unless you turn iCloud sync on.",
+                        "Chaque entrée est chiffrée à part en XChaCha20-Poly1305, titre et site compris, dans une base que l'app garde sur l'appareil. Si une entrée a été retirée, échangée ou remise à une ancienne version hors de l'app, KeyForge le voit et le dit, sans rien effacer.",
+                        "Every entry is encrypted on its own with XChaCha20-Poly1305, title and site included, in a database the app keeps on the device. If an entry has been removed, swapped or put back to an older version outside the app, KeyForge notices and says so, without erasing anything.",
                     )),
                     Block::List(vec![
                         t(
-                            "Accessible seulement quand l'iPhone est déverrouillé.",
-                            "Readable only while the iPhone is unlocked.",
+                            "Chaque coffre a sa propre clé, et chaque fichier joint la sienne.",
+                            "Each vault has its own key, and so does each attached file.",
                         ),
                         t(
-                            "Lié à cet appareil par défaut\u{a0}: sans la synchronisation iCloud, il n'est ni copié ni restauré sur un autre iPhone.",
-                            "Tied to this device by default: without iCloud sync, it is neither copied nor restored to another iPhone.",
+                            "Une entrée supprimée reste trente jours dans la corbeille\u{202f}; l'historique garde les vingt dernières versions.",
+                            "A deleted entry stays thirty days in the trash; the history keeps the last twenty versions.",
                         ),
                         t(
-                            "Effaçable entièrement depuis les réglages de l'app.",
-                            "Fully erasable from the app's settings.",
+                            "La base ne part pas dans les sauvegardes d'iOS, et supprimer l'app la supprime.",
+                            "The database does not go into iOS backups, and deleting the app deletes it.",
+                        ),
+                    ]),
+                ],
+            ),
+            sec(
+                "keys",
+                t("Les clés", "The keys"),
+                vec![
+                    Block::P(t(
+                        "Trois clés de 256 bits, tirées sur l'appareil, restent dans son trousseau\u{a0}: une pour le coffre, une pour les identités, une pour le remplissage automatique. Avec le verrouillage biométrique (activé par défaut), elles sont enveloppées par une clé née dans la Secure Enclave, la puce de sécurité d'Apple, qui ne s'en sert qu'après Face ID, Touch ID ou le code.",
+                        "Three 256-bit keys, drawn on the device, stay in its keychain: one for the vault, one for identities, one for AutoFill. With the biometric lock (on by default), they are wrapped by a key born in the Secure Enclave, Apple's security chip, which only uses it after Face ID, Touch ID or the passcode.",
+                    )),
+                    Block::P(t(
+                        "Verrouillage coupé, ou appareil sans code\u{a0}: elles restent dans le trousseau de l'appareil, sans cette enveloppe, et le coffre s'ouvre sans rien demander. L'écran «\u{a0}Réglages → Protections\u{a0}» dit où sont les clés\u{202f}; vous pouvez y faire relire tout le coffre et renouveler les clés.",
+                        "With the lock off, or on a device without a passcode, they stay in the device's keychain, without that wrapping, and the vault opens without asking for anything. The “Réglages → Protections” screen says where the keys are; from there, you can have the whole vault read back and renew the keys.",
+                    )),
+                ],
+            ),
+            sec(
+                "unlock",
+                t("Le verrouillage", "Locking"),
+                vec![
+                    Block::P(t(
+                        "Face ID, Touch ID ou le code ouvrent le coffre par le framework LocalAuthentication d'Apple\u{a0}: KeyForge ne voit jamais votre visage ni votre empreinte. Trois niveaux règlent la suite, et chaque réglage se change à part.",
+                        "Face ID, Touch ID or the passcode opens the vault through Apple's LocalAuthentication framework: KeyForge never sees your face or fingerprint. Three levels set what follows, and each setting can be changed on its own.",
+                    )),
+                    Block::List(vec![
+                        t(
+                            "Standard, par défaut\u{a0}: le coffre se referme après deux minutes sans activité, une minute en arrière-plan, quatre heures dans tous les cas. Exporter, partager ou effacer pour de bon redemande votre accord, sauf si vous venez de le donner.",
+                            "Standard, the default: the vault closes after two minutes without activity, one minute in the background, four hours in any case. Exporting, sharing or erasing for good asks for your consent again, unless you have just given it.",
+                        ),
+                        t(
+                            "Renforcé\u{a0}: révéler ou copier un secret le redemande aussi, et le coffre se referme dès que vous quittez l'app.",
+                            "Renforcé (reinforced): revealing or copying a secret asks too, and the vault closes as soon as you leave the app.",
+                        ),
+                        t(
+                            "Maximal\u{a0}: les délais les plus courts, et chaque geste sensible se confirme, à chaque fois.",
+                            "Maximal: the shortest delays, and every sensitive action is confirmed, every time.",
+                        ),
+                        t(
+                            "Dans le sélecteur d'apps, et pendant un enregistrement ou une recopie d'écran, un cache opaque couvre toute l'app, sauf si vous coupez ces réglages.",
+                            "In the app switcher, and while the screen is recorded or mirrored, an opaque cover hides the whole app, unless you turn those settings off.",
+                        ),
+                    ]),
+                ],
+            ),
+            sec(
+                "autofill",
+                t("Le remplissage automatique", "AutoFill"),
+                vec![
+                    Block::P(t(
+                        "L'extension qui remplit vos mots de passe ne voit pas le coffre. Elle reçoit une copie scellée de ce qui sert à se connecter (titres, sites, identifiants, mots de passe, codes, passkeys), sous une clé qui n'ouvre rien d'autre.",
+                        "The extension that fills in your passwords does not see the vault. It receives a sealed copy of what signing in requires (titles, sites, usernames, passwords, codes, passkeys), under a key that opens nothing else.",
+                    )),
+                    Block::List(vec![
+                        t(
+                            "Rien n'est rempli sans Face ID, Touch ID ou le code, même si le verrouillage de l'app est coupé. Seul un appareil sans code n'a rien à demander.",
+                            "Nothing is filled in without Face ID, Touch ID or the passcode, even if the app's lock is off. Only a device without a passcode has nothing to ask for.",
+                        ),
+                        t(
+                            "Un mot de passe est proposé à son site\u{202f}; pour le donner ailleurs, KeyForge vous avertit et demande confirmation.",
+                            "A password is offered to its own site; to give it elsewhere, KeyForge warns you and asks for confirmation.",
+                        ),
+                        t(
+                            "Une passkey ne sert que sur le site pour lequel elle a été créée.",
+                            "A passkey only works on the site it was created for.",
+                        ),
+                    ]),
+                ],
+            ),
+            sec(
+                "clipboard",
+                t("Le presse-papiers", "The clipboard"),
+                vec![Block::P(t(
+                    "Un secret copié s'efface tout seul, après 30 secondes par défaut (de 10 secondes à 5 minutes, au choix). Sauf si vous changez ce réglage, il reste sur cet appareil\u{a0}: le presse-papiers universel ne l'envoie pas aux autres.",
+                    "A copied secret clears itself, after 30 seconds by default (from 10 seconds to 5 minutes, your choice). Unless you change this setting, it stays on this device: Universal Clipboard doesn't send it to the others.",
+                ))],
+            ),
+            sec(
+                "backups",
+                t("Les sauvegardes", "Backups"),
+                vec![
+                    Block::P(t(
+                        "Une sauvegarde est un fichier .keyforge, que vous gardez où vous voulez. Une clé aléatoire le chiffre en XChaCha20-Poly1305\u{202f}; votre phrase protège cette clé par Argon2id (64 Mio, 3 passes). Sans la phrase, ni les noms ni le contenu ne se lisent, et personne ne peut la retrouver. Le nom proposé pour le fichier porte seulement la date du jour.",
+                        "A backup is a .keyforge file, which you keep wherever you like. A random key encrypts it with XChaCha20-Poly1305; your passphrase protects that key through Argon2id (64 MiB, 3 passes). Without the passphrase, neither the names nor the content can be read, and nobody can recover it. The suggested file name only carries the day's date.",
+                    )),
+                    Block::List(vec![
+                        t(
+                            "KeyForge relit le fichier en entier avant de vous le rendre. Vous pouvez refaire cette vérification quand vous voulez, sans rien restaurer.",
+                            "KeyForge reads the file back in full before handing it to you. You can run that check again whenever you like, without restoring anything.",
+                        ),
+                        t(
+                            "Une restauration montre d'abord ce qu'elle changerait, puis s'écrit d'un bloc\u{a0}: tout, ou rien.",
+                            "A restore first shows what it would change, then writes in one go: everything, or nothing.",
+                        ),
+                        t(
+                            "La phrase compte au moins 8 caractères. KeyForge en propose une de six mots.",
+                            "The passphrase has at least 8 characters. KeyForge offers a six-word one.",
                         ),
                     ]),
                 ],
@@ -289,118 +387,85 @@ fn security(l: Lang) -> Doc {
                 ),
                 vec![
                     Block::P(t(
-                        "Coupée par défaut, elle s'active dans les réglages de KeyForge («\u{a0}Synchroniser avec iCloud\u{a0}»), après Face ID, Touch ID ou le code. Le coffre passe alors par votre trousseau iCloud, chiffré de bout en bout par Apple, vers les appareils de votre compte Apple où le trousseau iCloud est activé. C'est iOS qui le transporte\u{a0}: il n'existe ni compte ni serveur KeyForge.",
-                        "Off by default, it is turned on in KeyForge's settings (“Synchroniser avec iCloud”, sync with iCloud), after Face ID, Touch ID or your passcode. The vault then travels through your iCloud Keychain, end-to-end encrypted by Apple, to the devices of your Apple Account that have iCloud Keychain on. iOS carries it: there is no KeyForge account or server.",
+                        "Coupée par défaut, elle s'active dans les réglages de KeyForge («\u{a0}Synchroniser avec iCloud\u{a0}»). Vos entrées passent alors par votre trousseau iCloud, chiffré de bout en bout par Apple, vers les appareils de votre compte où il est activé. C'est iOS qui les transporte\u{a0}: il n'existe ni compte ni serveur KeyForge.",
+                        "Off by default, it is turned on in KeyForge's settings (“Synchroniser avec iCloud”, sync with iCloud). Your entries then travel through your iCloud Keychain, end-to-end encrypted by Apple, to the devices of your account that have it on. iOS carries them: there is no KeyForge account or server.",
                     )),
                     Block::List(vec![
                         t(
-                            "L'activer sur un appareil l'active pour tous ceux du compte où KeyForge est installé\u{a0}: chacun la rejoint à l'ouverture suivante du coffre, et les coffres sont réunis.",
-                            "Turning it on from one device turns it on for every device of the account that has KeyForge: each one joins the next time its vault is opened, and the vaults are merged.",
+                            "Partent\u{a0}: les coffres, leurs entrées et la corbeille, les codes, les passkeys, les clés SSH et les certificats rangés comme entrées, les projets et quelques réglages. Restent sur l'appareil\u{a0}: documents et fichiers joints, identités et leurs clés privées, contacts, historique, journal et sauvegardes.",
+                            "What leaves: vaults, their entries and the trash, codes, passkeys, SSH keys and certificates stored as entries, projects and a few settings. What stays on the device: documents and attached files, identities and their private keys, contacts, history, log and backups.",
                         ),
                         t(
-                            "Le coffre y reste scellé par Brocolis 🥦, comme sur l'iPhone.",
-                            "The vault stays sealed by Brocolis 🥦 there, as on the iPhone.",
+                            "Chaque élément est scellé par KeyForge avant de partir, sous une clé réservée à la synchronisation. Les clés du coffre, elles, restent sur l'appareil.",
+                            "Each item is sealed by KeyForge before leaving, under a key reserved for syncing. The vault's own keys stay on the device.",
                         ),
                         t(
-                            "Sa clé, commune à vos appareils, est alors dans le trousseau iCloud et non plus dans la Secure Enclave\u{a0}: la sécurité de votre compte Apple compte d'autant plus.",
-                            "Its key, shared by your devices, is then in the iCloud Keychain and no longer in the Secure Enclave: the security of your Apple Account matters all the more.",
+                            "Cette clé de synchronisation est dans votre trousseau iCloud\u{a0}: qui entre dans votre compte Apple et ses appareils de confiance peut lire la copie, comme pour l'app Mots de passe.",
+                            "That sync key is in your iCloud Keychain: whoever gets into your Apple Account and its trusted devices can read the copy, as with the Passwords app.",
                         ),
                         t(
-                            "Une entrée supprimée sur un appareil l'est aussi sur les autres\u{a0}: la synchronisation ne remplace pas une sauvegarde chiffrée.",
-                            "An entry deleted on one device is deleted on the others too: sync does not replace an encrypted backup.",
+                            "L'activer sur un appareil l'active pour tous ceux du compte où KeyForge est installé. Une suppression suit aussi\u{a0}: la synchronisation ne remplace pas une sauvegarde.",
+                            "Turning it on from one device turns it on for every device of the account that has KeyForge. Deletions follow too: sync does not replace a backup.",
                         ),
                         t(
-                            "Couper l'option efface d'iCloud le coffre et sa clé, pour tout le compte\u{202f}; chaque appareil garde son coffre et, avec le verrouillage biométrique, en confie de nouveau la clé à la Secure Enclave.",
-                            "Turning the option off erases the vault and its key from iCloud, for the whole account; every device keeps its own vault and, with the biometric lock, entrusts its key to the Secure Enclave again.",
+                            "La couper efface la copie d'iCloud pour tout le compte, et chaque appareil garde son coffre.",
+                            "Turning it off erases the iCloud copy for the whole account, and every device keeps its own vault.",
                         ),
                     ]),
                 ],
-            ),
-            sec(
-                "unlock",
-                t("Le déverrouillage", "Unlocking"),
-                vec![
-                    Block::P(t(
-                        "Avec le verrouillage biométrique (activé par défaut), le coffre demande Face ID, Touch ID ou le code de l'appareil à chaque ouverture, via le framework LocalAuthentication d'Apple\u{a0}: KeyForge ne voit jamais votre visage ni votre empreinte.",
-                        "With the biometric lock (on by default), the vault asks for Face ID, Touch ID or the device passcode every time it opens, through Apple's LocalAuthentication framework: KeyForge never sees your face or fingerprint.",
-                    )),
-                    Block::P(t(
-                        "Dès que l'app passe en arrière-plan, le coffre se verrouille et l'écran est flouté dans le sélecteur d'apps.",
-                        "As soon as the app goes to the background, the vault locks and the screen is blurred in the app switcher.",
-                    )),
-                ],
-            ),
-            sec(
-                "clipboard",
-                t("Le presse-papiers", "The clipboard"),
-                vec![Block::P(t(
-                    "Ce que vous copiez reçoit une date d'expiration (30 s, 1 min ou 2 min, au choix) et l'option «\u{a0}local uniquement\u{a0}»\u{a0}: il disparaît tout seul et n'est jamais envoyé à vos autres appareils par le presse-papiers universel.",
-                    "What you copy gets an expiry date (30 s, 1 min or 2 min, your choice) and the “local only” option: it disappears on its own and is never sent to your other devices through Universal Clipboard.",
-                ))],
             ),
             sec(
                 "post-quantum",
-                t("Le post-quantique", "Post-quantum"),
+                t("Le partage post-quantique", "Post-quantum sharing"),
                 vec![
                     Block::P(t(
-                        "Un ordinateur quantique suffisamment puissant casserait X25519 et tous les échanges de clés classiques. Un attaquant patient peut déjà enregistrer des messages chiffrés aujourd'hui pour les lire ce jour-là («\u{a0}récolter maintenant, déchiffrer plus tard\u{a0}»). KeyForge chiffre donc ses partages avec le protocole v4 de Brocolis 🥦, hybride\u{a0}: il faudrait casser à la fois X25519 et ML-KEM-768.",
-                        "A powerful enough quantum computer would break X25519 and every classic key exchange. A patient attacker can already record encrypted messages today to read them on that day (“harvest now, decrypt later”). So KeyForge encrypts its shares with the Brocolis 🥦 v4 protocol, a hybrid: one would have to break both X25519 and ML-KEM-768.",
+                        "Un ordinateur quantique suffisamment puissant casserait X25519 et les échanges de clés classiques. Un attaquant patient peut déjà enregistrer des messages chiffrés aujourd'hui pour les lire ce jour-là. KeyForge chiffre donc ses partages avec le protocole v4 de Brocolis 🥦, hybride\u{a0}: il faudrait casser à la fois X25519 et ML-KEM-768.",
+                        "A powerful enough quantum computer would break X25519 and classic key exchanges. A patient attacker can already record encrypted messages today to read them on that day. So KeyForge encrypts its shares with the Brocolis 🥦 v4 protocol, a hybrid: one would have to break both X25519 and ML-KEM-768.",
                     )),
                     Block::List(vec![
                         t(
-                            "Une identité par appareil\u{a0}: IK X25519 et Ed25519, une clé pré-signée X25519 et une clé ML-KEM-768 (FIPS 203), signées par l'identité. Leur paquet public se partage librement.",
-                            "One identity per device: X25519 and Ed25519 identity keys, an X25519 signed prekey and an ML-KEM-768 key (FIPS 203), signed by the identity. Their public bundle can be shared freely.",
+                            "Votre identité a un paquet de clés publiques, signé, que vous donnez librement. Un paquet sans ML-KEM est refusé\u{a0}: pas de repli classique.",
+                            "Your identity has a signed bundle of public keys, which you hand out freely. A bundle without ML-KEM is refused: no classic fallback.",
                         ),
                         t(
-                            "Chiffrer pour un paquet\u{a0}: trois échanges X25519 et une encapsulation ML-KEM-768, mélangés par HKDF-SHA256 dans la clé de session (façon PQXDH). Un paquet sans ML-KEM est refusé\u{a0}: pas de repli classique.",
-                            "Encrypting to a bundle: three X25519 exchanges and one ML-KEM-768 encapsulation, mixed by HKDF-SHA256 into the session key (PQXDH-style). A bundle without ML-KEM is refused: no classic fallback.",
+                            "Trois échanges X25519 et une encapsulation ML-KEM-768 (FIPS 203) sont mélangés par HKDF-SHA256 dans la clé de session. Dans une conversation, un triple cliquet la renouvelle.",
+                            "Three X25519 exchanges and one ML-KEM-768 encapsulation (FIPS 203) are mixed by HKDF-SHA256 into the session key. In a conversation, a triple ratchet renews it.",
                         ),
                         t(
-                            "L'identité de l'expéditeur voyage chiffrée dans un préambule, les en-têtes aussi\u{a0}: un observateur ne voit ni qui écrit, ni combien de messages.",
-                            "The sender's identity travels encrypted in a preamble, and so do the headers: an observer sees neither who writes nor how many messages.",
+                            "L'identité de l'expéditeur et les en-têtes voyagent chiffrés\u{a0}: un observateur ne voit pas qui écrit.",
+                            "The sender's identity and the headers travel encrypted: an observer doesn't see who writes.",
                         ),
                         t(
-                            "Les échanges suivants font tourner un triple cliquet\u{a0}: un nouvel échange X25519 et une nouvelle encapsulation ML-KEM-768 à chaque tour.",
-                            "Later exchanges turn a triple ratchet: a new X25519 exchange and a new ML-KEM-768 encapsulation at every turn.",
+                            "Un message ne s'ouvre qu'une fois\u{a0}: KeyForge range aussitôt son contenu dans le coffre, et refuse un rejeu.",
+                            "A message opens only once: KeyForge puts its content in the vault right away, and refuses a replay.",
                         ),
                         t(
-                            "Un premier message ne s'ouvre qu'une fois\u{a0}: la clé éphémère déjà vue est refusée (rejeu).",
-                            "A first message opens only once: an ephemeral key already seen is refused (replay).",
+                            "Rien ne prouve d'avance qu'un paquet vient de la bonne personne\u{a0}: comparez vos empreintes de vive voix, une fois.",
+                            "Nothing proves in advance that a bundle comes from the right person: compare your fingerprints out loud, once.",
                         ),
                     ]),
-                    Block::Note(
-                        "shield",
-                        t(
-                            "Les parties symétriques (AES-256-GCM, HKDF-SHA256, Argon2id) ne craignent pas l'ordinateur quantique\u{a0}: l'algorithme de Grover ne fait que réduire 256 bits à 128.",
-                            "The symmetric parts (AES-256-GCM, HKDF-SHA256, Argon2id) don't fear a quantum computer: Grover's algorithm only reduces 256 bits to 128.",
-                        ),
-                    ),
                 ],
             ),
             sec(
                 "brocolis",
-                t("Le chiffrement Brocolis 🥦", "Brocolis encryption 🥦"),
+                t("Brocolis 🥦", "Brocolis 🥦"),
                 vec![
                     Block::P(t(
-                        "Pour ses partages et sa sauvegarde chiffrée, KeyForge n'invente rien\u{a0}: il utilise les formats de Brocolis, un projet de chiffrement post-quantique doté d'une implémentation de référence en Rust (brocolis-proto) et de vecteurs de test publics. L'app iOS les retrouve octet pour octet, et ce site se sert directement de la crate, compilée en WebAssembly. Pour la sauvegarde à phrase\u{a0}:",
-                        "For its shares and its encrypted backup, KeyForge invents nothing: it uses the formats of Brocolis, a post-quantum encryption project with a reference implementation in Rust (brocolis-proto) and public test vectors. The iOS app matches them byte for byte, and this website uses the crate directly, compiled to WebAssembly. For the passphrase backup:",
+                        "Pour ses partages, et pour protéger la clé d'une sauvegarde par votre phrase, KeyForge n'invente rien\u{a0}: l'app et ce site se servent de la même crate Rust, brocolis-proto, avec ses vecteurs de test publics.",
+                        "For its shares, and to protect a backup's key with your passphrase, KeyForge invents nothing: the app and this website use the same Rust crate, brocolis-proto, with its public test vectors.",
                     )),
                     Block::List(vec![
                         t(
-                            "Une clé aléatoire de 32 octets, protégée par votre phrase\u{a0}: Argon2id (64 Mio, 3 passes), puis AES-256-GCM avec l'en-tête et les paramètres authentifiés — [[BROCOLIS-CLE:v2:…]].",
-                            "A random 32-byte key, protected by your passphrase: Argon2id (64 MiB, 3 passes), then AES-256-GCM with the header and parameters authenticated — [[BROCOLIS-CLE:v2:…]].",
+                            "Un message partagé s'écrit [[BROCOLIS:v4:…]]\u{a0}: AES-256-GCM, en-têtes chiffrés.",
+                            "A shared message reads [[BROCOLIS:v4:…]]: AES-256-GCM, encrypted headers.",
                         ),
                         t(
-                            "Le contenu, premier message du protocole v4 en mode clé partagée sous cette clé\u{a0}: en-têtes chiffrés, AES-256-GCM — [[BROCOLIS:v4:…]]. Les anciennes sauvegardes [[BROCOLIS:v1:…]] s'ouvrent toujours.",
-                            "The content, first message of the v4 protocol in shared-key mode under that key: encrypted headers, AES-256-GCM — [[BROCOLIS:v4:…]]. Older [[BROCOLIS:v1:…]] backups still open.",
+                            "La clé d'une sauvegarde s'écrit [[BROCOLIS-CLE:v2:…]]\u{a0}: Argon2id, puis AES-256-GCM. Des paramètres hors bornes sont refusés avant tout calcul.",
+                            "A backup's key reads [[BROCOLIS-CLE:v2:…]]: Argon2id, then AES-256-GCM. Out-of-bounds parameters are refused before any computation.",
                         ),
                         t(
-                            "Une phrase de 8 caractères au moins\u{202f}; KeyForge en propose une de six mots (60 bits).",
-                            "A passphrase of at least 8 characters; KeyForge suggests a six-word one (60 bits).",
-                        ),
-                        t(
-                            "À l'import, des paramètres Argon2id hors bornes sont refusés avant tout calcul.",
-                            "On import, out-of-bounds Argon2id parameters are refused before any computation.",
+                            "Les sauvegardes texte de KeyForge 1, faites de ces deux jetons, se restaurent toujours.",
+                            "KeyForge 1's text backups, made of these two tokens, can still be restored.",
                         ),
                     ]),
                     Block::View(
@@ -429,13 +494,13 @@ fn security(l: Lang) -> Doc {
                 t("Ce site", "This website"),
                 vec![
                     Block::P(t(
-                        "Le site est une application Paquets écrite en Rust. Le générateur et le testeur tournent dans votre navigateur, en WebAssembly\u{a0}: ce que vous y tapez ou générez n'est jamais envoyé.",
-                        "The website is a Paquets application written in Rust. The generator and the tester run in your browser, in WebAssembly: what you type or generate there is never sent.",
+                        "Le site est une application Paquets écrite en Rust. Le générateur, le testeur, l'échange post-quantique et le scelleur tournent dans votre navigateur, en WebAssembly\u{a0}: ce que vous y tapez ou générez n'est jamais envoyé.",
+                        "The website is a Paquets application written in Rust. The generator, the tester, the post-quantum exchange and the sealer run in your browser, in WebAssembly: what you type or generate there is never sent.",
                     )),
                     Block::List(vec![
                         t(
-                            "Une Content-Security-Policy stricte, calculée pour chaque page par Paquets.",
-                            "A strict Content-Security-Policy, computed for every page by Paquets.",
+                            "L'identité post-quantique de l'échange n'existe que dans l'onglet, le temps de sa session.",
+                            "The exchange's post-quantum identity only exists in the tab, for its session.",
                         ),
                         t(
                             "Aucun script tiers, aucune police externe, aucun cookie.",
@@ -451,10 +516,37 @@ fn security(l: Lang) -> Doc {
             sec(
                 "limits",
                 t("Les limites", "Limits"),
-                vec![Block::P(t(
-                    "Aucune app ne protège d'un appareil déjà compromis (jailbreak, logiciel espion) ni de quelqu'un qui connaît votre code. Sans synchronisation iCloud ni sauvegarde chiffrée, perdre l'iPhone, c'est perdre le coffre\u{a0}: gardez une copie de secours de vos accès essentiels.",
-                    "No app protects against an already compromised device (jailbreak, spyware) or someone who knows your passcode. Without iCloud sync or an encrypted backup, losing the iPhone means losing the vault: keep a backup of your essential logins.",
-                ))],
+                vec![
+                    Block::List(vec![
+                        t(
+                            "Aucune app ne protège d'un appareil déjà compromis (jailbreak, logiciel espion), ni de quelqu'un qui connaît votre code.",
+                            "No app protects against an already compromised device (jailbreak, spyware), or against someone who knows your passcode.",
+                        ),
+                        t(
+                            "Sans synchronisation iCloud ni sauvegarde, perdre l'appareil, c'est perdre le coffre.",
+                            "Without iCloud sync or a backup, losing the device means losing the vault.",
+                        ),
+                        t(
+                            "Qui copierait les fichiers de l'app verrait combien d'éléments ils contiennent, leur taille arrondie, leur répartition entre les coffres et la taille des fichiers joints\u{a0}: ni titre, ni site, ni secret.",
+                            "Someone copying the app's files would see how many items they hold, their rounded size, how they are spread across vaults and the size of attached files: no title, no site, no secret.",
+                        ),
+                        t(
+                            "Hors ligne, KeyForge ne peut pas savoir si un site a laissé fuir votre mot de passe. Il sait le comparer à une liste que vous téléchargez vous-même.",
+                            "Offline, KeyForge cannot know whether a site leaked your password. It can compare it with a list you download yourself.",
+                        ),
+                        t(
+                            "La Secure Enclave et les signatures ne sont pas post-quantiques\u{a0}: elles protègent l'appareil aujourd'hui, pas un message intercepté.",
+                            "The Secure Enclave and signatures are not post-quantum: they protect the device today, not an intercepted message.",
+                        ),
+                    ]),
+                    Block::Note(
+                        "help",
+                        t(
+                            "Aucun audit indépendant n'a encore eu lieu, ni sur KeyForge, ni sur Brocolis 🥦. C'est une étape prévue avant la sortie sur l'App Store.",
+                            "No independent audit has taken place yet, neither on KeyForge nor on Brocolis 🥦. It is a planned step before the App Store release.",
+                        ),
+                    ),
+                ],
             ),
             sec(
                 "report",
@@ -589,7 +681,7 @@ fn guide(l: Lang) -> Doc {
                 t("Les phrases de passe", "Passphrases"),
                 vec![
                     Block::P(t(
-                        "Pour ce que vous devez taper de mémoire (le code de votre ordinateur, votre identifiant Apple), une phrase de passe de 6 ou 7 mots tirés au hasard est idéale\u{a0}: facile à retenir, longue à deviner.",
+                        "Pour ce que vous devez taper de mémoire (le mot de passe de votre ordinateur, votre compte Apple), une phrase de passe de 6 ou 7 mots tirés au hasard est idéale\u{a0}: facile à retenir, longue à deviner.",
                         "For what you must type from memory (your computer password, your Apple Account), a passphrase of 6 or 7 random words is ideal: easy to remember, slow to guess.",
                     )),
                     Block::Note(
@@ -613,8 +705,8 @@ fn guide(l: Lang) -> Doc {
                 "twofactor",
                 t("La double authentification", "Two-factor authentication"),
                 vec![Block::P(t(
-                    "Activez-la partout où c'est possible, en priorité sur votre messagerie, votre banque et votre compte Apple. Préférez une application d'authentification ou une clé de sécurité aux SMS.",
-                    "Turn it on wherever you can, first on your e-mail, your bank and your Apple Account. Prefer an authenticator app or a security key over text messages.",
+                    "Activez-la partout où c'est possible, en priorité sur votre messagerie, votre banque et votre compte Apple. Préférez une application d'authentification ou une clé de sécurité aux SMS\u{a0}: KeyForge calcule ces codes, et garde aussi vos passkeys, qui remplacent le mot de passe et ne servent que sur leur site.",
+                    "Turn it on wherever you can, first on your e-mail, your bank and your Apple Account. Prefer an authenticator app or a security key over text messages: KeyForge computes those codes, and also keeps your passkeys, which replace the password and only work on their own site.",
                 ))],
             ),
             sec(
@@ -652,6 +744,10 @@ fn guide(l: Lang) -> Doc {
                         "Turn on two-factor authentication if it isn't on yet.",
                     ),
                     t(
+                        "Dans KeyForge, le bilan de sécurité montre les comptes qui partagent un même mot de passe.",
+                        "In KeyForge, the security checkup shows the accounts that share a password.",
+                    ),
+                    t(
                         "Méfiez-vous des e-mails qui profitent de l'actualité de la fuite (hameçonnage).",
                         "Beware of e-mails taking advantage of the leak in the news (phishing).",
                     ),
@@ -668,12 +764,12 @@ fn help(l: Lang) -> Doc {
         kicker: t("Assistance", "Support"),
         title: t("Comment pouvons-nous aider\u{202f}?", "How can we help?"),
         lead: t(
-            "Les premiers pas, les réponses aux questions fréquentes, les solutions aux petits soucis, et comment nous écrire.",
-            "First steps, answers to common questions, fixes for small issues, and how to reach us.",
+            "Les parcours pas à pas de KeyForge 2, les questions fréquentes, le dépannage, et comment nous écrire.",
+            "KeyForge 2 step by step, common questions, troubleshooting, and how to reach us. The app is in French: buttons are quoted as you see them on screen.",
         ),
         description: t(
-            "Le centre d'aide de KeyForge\u{a0}: premiers pas, questions fréquentes, dépannage et contact.",
-            "KeyForge's help center: first steps, frequently asked questions, troubleshooting and contact.",
+            "Le centre d'aide de KeyForge\u{a0}: coffre, remplissage automatique, partage, sauvegardes, passage depuis KeyForge 1, questions fréquentes et dépannage.",
+            "KeyForge's help center: vault, AutoFill, sharing, backups, moving from KeyForge 1, frequently asked questions and troubleshooting.",
         ),
         sections: vec![
             sec(
@@ -681,20 +777,173 @@ fn help(l: Lang) -> Doc {
                 t("Premiers pas", "Getting started"),
                 vec![Block::List(vec![
                     t(
-                        "Ouvrez KeyForge\u{a0}: l'onglet Générateur forge un premier secret.",
-                        "Open KeyForge: the Generator tab forges a first secret.",
+                        "À la première ouverture, choisissez «\u{a0}Commencer\u{a0}», ou «\u{a0}Restaurer une sauvegarde\u{a0}». Si votre compte iCloud a déjà un coffre, KeyForge propose «\u{a0}Reprendre depuis iCloud\u{a0}».",
+                        "On first launch, choose “Commencer” (start) or “Restaurer une sauvegarde” (restore a backup). If your iCloud account already has a vault, KeyForge offers “Reprendre depuis iCloud” (resume from iCloud).",
                     ),
                     t(
-                        "Choisissez Mot de passe, Phrase de passe ou Code PIN, et ajustez la longueur.",
-                        "Choose Password, Passphrase or PIN code, and adjust the length.",
+                        "L'onglet «\u{a0}Générer\u{a0}» forge un secret, même coffre fermé. Choisissez un mode, réglez-le, puis «\u{a0}Copier\u{a0}», «\u{a0}Enregistrer\u{a0}» ou «\u{a0}Envoyer\u{a0}».",
+                        "The “Générer” (generate) tab forges a secret, even with the vault closed. Pick a mode, adjust it, then “Copier” (copy), “Enregistrer” (save) or “Envoyer” (send).",
                     ),
                     t(
-                        "Touchez «\u{a0}Copier\u{a0}» pour le coller dans un site, ou «\u{a0}Ranger\u{a0}» pour l'enregistrer dans le coffre.",
-                        "Tap “Copy” to paste it into a site, or “Save” to store it in the vault.",
+                        "Pour tester un ancien mot de passe\u{a0}: «\u{a0}Générer → Analyser un mot de passe\u{a0}».",
+                        "To test an old password: “Générer → Analyser un mot de passe” (check a password).",
                     ),
                     t(
-                        "Dans l'onglet Analyse, testez vos anciens mots de passe.",
-                        "In the Analysis tab, test your old passwords.",
+                        "Sur iPad, une barre latérale remplace les onglets, et montre directement chaque outil. Dans une fenêtre étroite, le bouton en haut de l'écran l'ouvre.",
+                        "On iPad, a sidebar replaces the tabs, and shows every tool directly. In a narrow window, the button at the top of the screen opens it.",
+                    ),
+                ])],
+            ),
+            sec(
+                "vault",
+                t("Ranger et retrouver", "Store and find"),
+                vec![Block::List(vec![
+                    t(
+                        "Dans «\u{a0}Coffre\u{a0}», touchez «\u{a0}+\u{a0}» et choisissez un type\u{a0}: identifiant, carte de paiement, note, code de validation, codes de secours, clé d'API, clé SSH, certificat ou document.",
+                        "In “Coffre” (vault), tap “+” and choose a type: login, payment card, note, verification code, recovery codes, API key, SSH key, certificate or document.",
+                    ),
+                    t(
+                        "Un document vient de «\u{a0}Choisir dans Fichiers\u{a0}» ou de «\u{a0}Choisir dans Photos\u{a0}». L'original reste où il est\u{a0}: effacez-le si vous ne voulez garder que la copie chiffrée.",
+                        "A document comes from “Choisir dans Fichiers” (choose in Files) or “Choisir dans Photos” (choose in Photos). The original stays where it is: delete it if you only want to keep the encrypted copy.",
+                    ),
+                    t(
+                        "Cherchez par titre, site ou étiquette. Le menu «\u{a0}…\u{a0}» du coffre ouvre «\u{a0}Codes\u{a0}», «\u{a0}Archives\u{a0}», «\u{a0}Corbeille\u{a0}» et «\u{a0}Gérer les coffres\u{a0}».",
+                        "Search by title, site or tag. The vault's “…” menu opens “Codes”, “Archives”, “Corbeille” (trash) and “Gérer les coffres” (manage vaults).",
+                    ),
+                    t(
+                        "Une entrée modifiée par erreur\u{202f}? Dans sa fiche, «\u{a0}… → Historique\u{a0}», puis «\u{a0}Revenir à cette version\u{a0}». Supprimée\u{202f}? «\u{a0}Remettre en place\u{a0}», depuis la corbeille, pendant trente jours.",
+                        "Changed an entry by mistake? On its page, “… → Historique” (history), then “Revenir à cette version” (go back to this version). Deleted it? “Remettre en place” (put back), from the trash, for thirty days.",
+                    ),
+                ])],
+            ),
+            sec(
+                "autofill",
+                t(
+                    "Remplir mots de passe et codes",
+                    "Fill in passwords and codes",
+                ),
+                vec![Block::List(vec![
+                    t(
+                        "«\u{a0}Réglages → Remplissage automatique → Activer le remplissage automatique\u{a0}» ouvre la page d'iOS\u{a0}: activez-y KeyForge.",
+                        "“Réglages → Remplissage automatique → Activer le remplissage automatique” (turn on AutoFill) opens the iOS page: turn KeyForge on there.",
+                    ),
+                    t(
+                        "Dans Safari ou une app, touchez l'identifiant proposé au-dessus du clavier, puis confirmez avec Face ID, Touch ID ou le code.",
+                        "In Safari or an app, tap the login offered above the keyboard, then confirm with Face ID, Touch ID or the passcode.",
+                    ),
+                    t(
+                        "Pour un code de validation, modifiez l'entrée du compte, puis «\u{a0}Scanner le QR code du site\u{a0}». Sur iOS 18 et plus récent, le code est proposé au-dessus du clavier.",
+                        "For a verification code, edit the account's entry, then “Scanner le QR code du site” (scan the site's QR code). On iOS 18 and later, the code is offered above the keyboard.",
+                    ),
+                    t(
+                        "Quand un site propose de créer une passkey, choisissez KeyForge. Vous retrouvez les vôtres dans «\u{a0}Outils → Identités → Passkeys\u{a0}».",
+                        "When a site offers to create a passkey, choose KeyForge. You will find yours in “Outils → Identités → Passkeys” (tools, identities).",
+                    ),
+                    t(
+                        "Sur iOS 26 et plus récent, «\u{a0}Transférer vers l'app Mots de passe\u{a0}», dans la même page, copie le titre, le site, le nom d'utilisateur et le mot de passe de vos identifiants vers l'app d'Apple ou un autre gestionnaire. Le reste ne part pas.",
+                        "On iOS 26 and later, “Transférer vers l'app Mots de passe” (transfer to the Passwords app), on the same page, copies the title, site, username and password of your logins to Apple's app or to another manager. The rest doesn't go.",
+                    ),
+                ])],
+            ),
+            sec(
+                "checkup",
+                t("Faire le bilan", "Run a checkup"),
+                vec![Block::List(vec![
+                    t(
+                        "L'onglet «\u{a0}Accueil\u{a0}» montre votre score et la première chose à corriger. «\u{a0}Voir le détail\u{a0}» explique chaque point perdu et mène à l'entrée en cause.",
+                        "The “Accueil” (home) tab shows your score and the first thing to fix. “Voir le détail” (see the details) explains every lost point and leads to the entry concerned.",
+                    ),
+                    t(
+                        "«\u{a0}Comparer à une liste\u{a0}», sur la même page, cherche vos mots de passe dans une liste de fuites que vous avez téléchargée. Rien n'est envoyé.",
+                        "“Comparer à une liste” (compare with a list), on the same page, looks for your passwords in a list of leaks you have downloaded. Nothing is sent.",
+                    ),
+                ])],
+            ),
+            sec(
+                "share",
+                t("Partager un secret", "Share a secret"),
+                vec![Block::List(vec![
+                    t(
+                        "Échangez vos paquets de clés\u{a0}: le vôtre est dans «\u{a0}Outils → Partage → Mon paquet de clés\u{a0}»\u{202f}; celui de l'autre s'ajoute avec «\u{a0}Ajouter un contact\u{a0}».",
+                        "Swap key bundles: yours is in “Outils → Partage → Mon paquet de clés” (tools, sharing, my key bundle); add theirs with “Ajouter un contact” (add a contact).",
+                    ),
+                    t(
+                        "Appelez-vous, puis «\u{a0}Comparer l'empreinte\u{a0}»\u{a0}: c'est la seule preuve que le paquet vient de la bonne personne.",
+                        "Call each other, then “Comparer l'empreinte” (compare the fingerprint): it is the only proof that the bundle comes from the right person.",
+                    ),
+                    t(
+                        "«\u{a0}Envoyer un secret\u{a0}»\u{a0}: un texte, une entrée ou un fichier, puis «\u{a0}Chiffrer en post-quantique\u{a0}». Le message part par le canal de votre choix.",
+                        "“Envoyer un secret” (send a secret): a text, an entry or a file, then “Chiffrer en post-quantique” (encrypt post-quantum). The message leaves through any channel you like.",
+                    ),
+                    t(
+                        "«\u{a0}Recevoir\u{a0}»\u{a0}: collez le message, puis «\u{a0}Ouvrir avec mon identité\u{a0}». Il ne s'ouvre qu'une fois, et reste à l'abri dans le coffre jusqu'à ce que vous le rangiez.",
+                        "“Recevoir” (receive): paste the message, then “Ouvrir avec mon identité” (open with my identity). It opens only once, and stays safe in the vault until you file it.",
+                    ),
+                ])],
+            ),
+            sec(
+                "tools",
+                t("Clés et projets", "Keys and projects"),
+                vec![Block::List(vec![
+                    t(
+                        "«\u{a0}Outils → Identités → Créer une identité\u{a0}»\u{a0}: une clé SSH, une clé de signature ou une identité Brocolis. Une clé SSH ou un certificat existant s'importe au même endroit.",
+                        "“Outils → Identités → Créer une identité” (create an identity): an SSH key, a signing key or a Brocolis identity. An existing SSH key or certificate is imported from the same place.",
+                    ),
+                    t(
+                        "«\u{a0}Outils → Développeur → Créer un projet\u{a0}»\u{a0}: ses secrets se rangent par environnement. Ouvrez un environnement, puis «\u{a0}Importer un .env\u{a0}»\u{a0}: KeyForge montre ce qui changerait avant d'écrire.",
+                        "“Outils → Développeur → Créer un projet” (create a project): its secrets are sorted by environment. Open an environment, then “Importer un .env” (import an .env): KeyForge shows what would change before writing.",
+                    ),
+                    t(
+                        "«\u{a0}Exporter en .env\u{a0}» écrit un fichier en clair\u{a0}: ne le mettez ni dans un dépôt, ni dans une messagerie.",
+                        "“Exporter en .env” (export as .env) writes an unprotected file: don't put it in a repository or a messaging app.",
+                    ),
+                ])],
+            ),
+            sec(
+                "backup",
+                t("Sauvegarder et restaurer", "Back up and restore"),
+                vec![Block::List(vec![
+                    t(
+                        "«\u{a0}Outils → Récupération → Sauvegarder maintenant\u{a0}»\u{a0}: choisissez «\u{a0}Complète\u{a0}», «\u{a0}Choisie\u{a0}» ou «\u{a0}Archive\u{a0}» (avec l'historique), une phrase, puis «\u{a0}Chiffrer et sauvegarder\u{a0}». Notez la phrase\u{a0}: personne ne peut la retrouver.",
+                        "“Outils → Récupération → Sauvegarder maintenant” (back up now): choose “Complète” (complete), “Choisie” (chosen) or “Archive” (with history), a passphrase, then “Chiffrer et sauvegarder” (encrypt and back up). Write the passphrase down: nobody can recover it.",
+                    ),
+                    t(
+                        "«\u{a0}Vérifier une sauvegarde\u{a0}» relit un fichier en entier, sans rien changer au coffre. Faites-le de temps en temps.",
+                        "“Vérifier une sauvegarde” (verify a backup) reads a file in full, without changing the vault. Do it from time to time.",
+                    ),
+                    t(
+                        "«\u{a0}Restaurer\u{a0}» montre le contenu, puis propose «\u{a0}Réunir\u{a0}» (la version la plus récente gagne, l'autre va dans l'historique), «\u{a0}Copier\u{a0}» (tout s'ajoute, même en double) ou «\u{a0}Remplacer\u{a0}» (ce que la sauvegarde ne contient pas est effacé).",
+                        "“Restaurer” (restore) shows the content, then offers “Réunir” (merge: the latest version wins, the other goes to the history), “Copier” (copy: everything is added, duplicates included) or “Remplacer” (replace: whatever the backup doesn't contain is erased).",
+                    ),
+                    t(
+                        "«\u{a0}Importer\u{a0}» lit les exports de Mots de passe d'Apple, Chrome, Edge, Firefox, Bitwarden, 1Password et Dashlane, ou tout autre CSV. Supprimez ensuite ce fichier\u{a0}: il est en clair.",
+                        "“Importer” (import) reads exports from Apple's Passwords app, Chrome, Edge, Firefox, Bitwarden, 1Password and Dashlane, or any other CSV. Then delete that file: it is unprotected.",
+                    ),
+                    t(
+                        "Pour retrouver vos entrées sur vos autres appareils\u{a0}: «\u{a0}Réglages → iCloud → Synchroniser avec iCloud\u{a0}». Documents et identités n'en font pas partie.",
+                        "To find your entries on your other devices: “Réglages → iCloud → Synchroniser avec iCloud” (sync with iCloud). Documents and identities are not included.",
+                    ),
+                ])],
+            ),
+            sec(
+                "keyforge-1",
+                t("Venir de KeyForge 1", "Coming from KeyForge 1"),
+                vec![Block::List(vec![
+                    t(
+                        "Ouvrez l'app mise à jour\u{a0}: «\u{a0}Mettre le coffre à jour\u{a0}» dit ce qu'elle va reprendre. Une seule authentification suffit, et un compte rendu suit.",
+                        "Open the updated app: “Mettre le coffre à jour” (update the vault) says what it will carry over. A single authentication is enough, and a report follows.",
+                    ),
+                    t(
+                        "Une source illisible arrête la reprise avant toute écriture. L'ancien coffre n'est effacé que plus tard, après une nouvelle vérification.",
+                        "An unreadable source stops the move before anything is written. The old vault is only erased later, after another check.",
+                    ),
+                    t(
+                        "Une ancienne sauvegarde, fichier ou texte collé, s'ouvre dans «\u{a0}Outils → Récupération → Restaurer\u{a0}».",
+                        "An older backup, as a file or pasted text, opens in “Outils → Récupération → Restaurer” (restore).",
+                    ),
+                    t(
+                        "La synchronisation reste comme vous l'aviez réglée. Une fois tous vos appareils à jour, «\u{a0}Effacer l'ancienne copie d'iCloud\u{a0}», dans «\u{a0}Réglages → iCloud\u{a0}».",
+                        "Sync stays the way you had set it. Once all your devices are up to date, “Effacer l'ancienne copie d'iCloud” (erase the old iCloud copy), in “Réglages → iCloud”.",
                     ),
                 ])],
             ),
@@ -710,22 +959,43 @@ fn help(l: Lang) -> Doc {
                     Block::Note(
                         "faceid",
                         t(
-                            "Face ID ne s'affiche pas\u{a0}: vérifiez dans Réglages → KeyForge que l'accès à Face ID est autorisé. Sinon, le code de l'appareil reste toujours proposé.",
-                            "Face ID doesn't show: check in Settings → KeyForge that Face ID access is allowed. Otherwise, the device passcode is always offered.",
+                            "Face ID ne s'affiche pas\u{a0}: vérifiez, dans les réglages d'iOS, que KeyForge a le droit de l'utiliser. Sinon, le code de l'appareil reste proposé.",
+                            "Face ID doesn't show: check, in the iOS settings, that KeyForge is allowed to use it. Otherwise, the device passcode is still offered.",
                         ),
                     ),
                     Block::Note(
                         "clipboard",
                         t(
-                            "Le mot de passe copié a disparu\u{a0}: c'est l'effacement automatique. Allongez le délai ou désactivez-le dans les réglages de l'app.",
-                            "The copied password vanished: that's the automatic clearing. Lengthen the delay or turn it off in the app's settings.",
+                            "Le mot de passe copié a disparu\u{a0}: c'est l'effacement automatique. Allongez-le, jusqu'à 5 minutes, dans «\u{a0}Réglages → Confidentialité → Effacement du presse-papiers\u{a0}».",
+                            "The copied password vanished: that's the automatic clearing. Lengthen it, up to 5 minutes, in “Réglages → Confidentialité → Effacement du presse-papiers” (clipboard clearing).",
+                        ),
+                    ),
+                    Block::Note(
+                        "key",
+                        t(
+                            "Rien n'est proposé au-dessus du clavier\u{a0}: ouvrez KeyForge et déverrouillez le coffre une fois, puis vérifiez que l'entrée porte l'adresse du site et n'est pas archivée.",
+                            "Nothing is offered above the keyboard: open KeyForge and unlock the vault once, then check that the entry has the site's address and isn't archived.",
+                        ),
+                    ),
+                    Block::Note(
+                        "eyeoff",
+                        t(
+                            "L'écran ne montre que le logo pendant un enregistrement\u{a0}: c'est voulu. Le réglage s'appelle «\u{a0}Écran masqué pendant une capture\u{a0}», dans «\u{a0}Réglages → Confidentialité\u{a0}».",
+                            "The screen only shows the logo while recording: that's on purpose. The setting is called “Écran masqué pendant une capture” (screen hidden while captured), in “Réglages → Confidentialité”.",
                         ),
                     ),
                     Block::Note(
                         "vault",
                         t(
-                            "Le coffre est vide sur un nouvel iPhone\u{a0}: sans la synchronisation iCloud, coupée par défaut, il reste lié à l'ancien appareil. Activez-la dans KeyForge sur l'ancien iPhone (Réglages → Synchroniser avec iCloud), avec le même compte Apple et le trousseau iCloud activé sur les deux, ou restaurez une sauvegarde chiffrée Brocolis 🥦 (Réglages → Sauvegarde chiffrée).",
-                            "The vault is empty on a new iPhone: without iCloud sync, off by default, it stays tied to the old device. Turn it on in KeyForge on the old iPhone (Settings → Synchroniser avec iCloud), with the same Apple Account and iCloud Keychain on for both, or restore a Brocolis 🥦 encrypted backup (Settings → Encrypted backup).",
+                            "Le coffre est vide sur un nouvel iPhone\u{a0}: sans la synchronisation iCloud, coupée par défaut, il reste lié à l'ancien appareil. Activez-la sur l'ancien, avec «\u{a0}Mots de passe et trousseau\u{a0}» activé dans iCloud sur les deux, ou restaurez une sauvegarde.",
+                            "The vault is empty on a new iPhone: without iCloud sync, off by default, it stays tied to the old device. Turn it on on the old one, with “Mots de passe et trousseau” (Passwords and Keychain) on in iCloud on both, or restore a backup.",
+                        ),
+                    ),
+                    Block::Note(
+                        "lifebuoy",
+                        t(
+                            "Le coffre ne s'ouvre plus\u{a0}: KeyForge dit pourquoi et propose des issues. Ne supprimez pas l'app\u{a0}: elle emporterait le coffre. «\u{a0}Partager un compte rendu\u{a0}» crée un texte sans aucun secret, à joindre à votre message.",
+                            "The vault no longer opens: KeyForge says why and offers ways out. Don't delete the app: it would take the vault with it. “Partager un compte rendu” (share a report) creates a text with no secret in it, to attach to your message.",
                         ),
                     ),
                 ],
@@ -795,18 +1065,91 @@ fn changelog(l: Lang) -> Doc {
                 t("Et ensuite\u{202f}?", "What's next"),
                 vec![
                     Block::P(t(
-                        "La feuille de route dit ce qui est en cours, ce qui est prévu et ce qu'il reste à faire avant la sortie sur l'App Store.",
-                        "The roadmap says what is in progress, what is planned and what is left to do before the App Store release.",
+                        "La feuille de route dit ce qui est disponible en test et ce qu'il reste à faire avant la sortie sur l'App Store.",
+                        "The roadmap says what is available for testing and what is left to do before the App Store release.",
                     )),
                     Block::View(page_link(l, PageKind::Roadmap, "route")),
                 ],
             ),
             sec(
-                "app-1-0",
-                t("Application iOS 1.0", "iOS app 1.0"),
+                "keyforge-2",
+                t("KeyForge 2, l'app refaite", "KeyForge 2, the app rebuilt"),
                 vec![Block::View(release(
-                    "1.0",
-                    t("À venir sur l'App Store", "Coming to the App Store"),
+                    "KeyForge 2",
+                    t(
+                        "Distribué en test par TestFlight",
+                        "Distributed for testing through TestFlight",
+                    ),
+                    t("App", "App"),
+                    vec![
+                        t(
+                            "Un nouveau cœur, écrit en Rust\u{a0}: le coffre devient une base où chaque entrée est chiffrée à part, titre et site compris.",
+                            "A new core, written in Rust: the vault becomes a database where each entry is encrypted on its own, title and site included.",
+                        ),
+                        t(
+                            "Bien plus que des identifiants\u{a0}: cartes, notes, codes de secours, clés d'API, clés SSH, certificats et documents, dans un ou plusieurs coffres.",
+                            "Much more than logins: cards, notes, recovery codes, API keys, SSH keys, certificates and documents, in one or several vaults.",
+                        ),
+                        t(
+                            "Corbeille de trente jours, archives, étiquettes, dossiers et historique de vingt versions par entrée.",
+                            "Thirty-day trash, archives, tags, folders and a history of twenty versions per entry.",
+                        ),
+                        t(
+                            "Passkeys créées et gardées dans KeyForge, puis proposées par iOS à la connexion.",
+                            "Passkeys created and kept in KeyForge, then offered by iOS when you sign in.",
+                        ),
+                        t(
+                            "Un accueil qui montre votre score de sécurité, explique chaque point perdu et mène à ce qu'il faut corriger.",
+                            "A home screen that shows your security score, explains every lost point and leads to what needs fixing.",
+                        ),
+                        t(
+                            "Neuf modes de génération, dont les clés d'API, les jetons, les codes de secours et les modèles.",
+                            "Nine generator modes, including API keys, tokens, recovery codes and templates.",
+                        ),
+                        t(
+                            "Identités\u{a0}: clés SSH et de signature, certificats, identités Brocolis 🥦, à renouveler ou à révoquer.",
+                            "Identities: SSH and signing keys, certificates, Brocolis 🥦 identities, to renew or revoke.",
+                        ),
+                        t(
+                            "Partage avec des contacts dont vous comparez l'empreinte\u{a0}: un texte, une entrée ou un fichier.",
+                            "Sharing with contacts whose fingerprint you compare: a text, an entry or a file.",
+                        ),
+                        t(
+                            "Espace développeur\u{a0}: secrets par projet et par environnement, import et export .env.",
+                            "Developer space: secrets by project and environment, .env import and export.",
+                        ),
+                        t(
+                            "Sauvegardes .keyforge complètes ou choisies, vérifiables sans restaurer, avec un aperçu avant de restaurer. Import depuis d'autres gestionnaires.",
+                            "Complete or chosen .keyforge backups, verifiable without restoring, with a preview before restoring. Import from other managers.",
+                        ),
+                        t(
+                            "Trois niveaux de confidentialité, et une page qui dit ce qui protège quoi.",
+                            "Three privacy levels, and a page that says what protects what.",
+                        ),
+                        t(
+                            "Synchronisation iCloud entrée par entrée, toujours en option. Les clés du coffre restent sur l'appareil.",
+                            "iCloud sync, entry by entry, still optional. The vault's keys stay on the device.",
+                        ),
+                        t(
+                            "Cinq onglets sur iPhone\u{202f}; sur iPad, une barre latérale, avec la liste et la fiche côte à côte.",
+                            "Five tabs on iPhone; on iPad, a sidebar, with the list and the entry side by side.",
+                        ),
+                        t(
+                            "Le coffre de KeyForge 1 est repris, puis relu\u{a0}: l'ancien reste en place tant que le nouveau n'a pas fait ses preuves.",
+                            "The KeyForge 1 vault is carried over, then read back: the old one stays in place until the new one has proved itself.",
+                        ),
+                    ],
+                ))],
+            ),
+            sec(
+                "app-1-0",
+                t("KeyForge 1, la première app", "KeyForge 1, the first app"),
+                vec![Block::View(release(
+                    "KeyForge 1",
+                    t(
+                        "Remplacé par KeyForge 2 dans la version de test",
+                        "Replaced by KeyForge 2 in the test version",
+                    ),
                     t("App", "App"),
                     vec![
                         t(
@@ -952,26 +1295,28 @@ fn roadmap(l: Lang) -> Doc {
     let badge = |s: State| state_badge(s.code(), s.icon(), s.label(l));
     let legend = ul()
         .class("legend")
-        .children(State::ALL.into_iter().map(|s| {
+        .children(State::ALL.into_iter().filter(|s| s.is_used()).map(|s| {
             li().child(badge(s))
                 .child(p().class("legend__text").text(s.meaning(l)))
         }));
     let group = |state: State, lead: &'static str| {
-        let rows = ROADMAP.iter().filter(|e| e.state == state).enumerate().map(
-            |(i, e): (usize, &Entry)| {
-                road_row(l, (e.id, e.icon), (e.title, e.text), badge(state))
-                    .attr("data-state", state.code())
-                    .style(format!("--i:{i}"))
-            },
-        );
-        sec(
-            state.code(),
-            state.label(l),
-            vec![
-                Block::P(lead),
-                Block::View(ul().class("road").children(rows)),
-            ],
-        )
+        state.is_used().then(|| {
+            let rows = ROADMAP.iter().filter(|e| e.state == state).enumerate().map(
+                |(i, e): (usize, &Entry)| {
+                    road_row(l, (e.id, e.icon), (e.title, e.text), badge(state))
+                        .attr("data-state", state.code())
+                        .style(format!("--i:{i}"))
+                },
+            );
+            sec(
+                state.code(),
+                state.label(l),
+                vec![
+                    Block::P(lead),
+                    Block::View(ul().class("road").children(rows)),
+                ],
+            )
+        })
     };
     let steps = STEPS.iter().enumerate().map(|(i, s)| {
         let badge = if s.done {
@@ -983,8 +1328,8 @@ fn roadmap(l: Lang) -> Doc {
     });
     let mut release = vec![
         Block::P(t(
-            "Une fois la nouvelle version terminée, il restera trois étapes, dans cet ordre.",
-            "Once the new version is finished, three steps will remain, in this order.",
+            "Il reste trois étapes, dans cet ordre.",
+            "Three steps remain, in this order.",
         )),
         Block::View(ol().class("road").children(steps)),
     ];
@@ -1001,25 +1346,25 @@ fn roadmap(l: Lang) -> Doc {
         icon: "route",
         kicker: t("Feuille de route", "Roadmap"),
         title: t(
-            "Ce qui est là, ce qui arrive.",
-            "What is here, what is coming.",
+            "Ce qui est là, ce qu'il reste à faire.",
+            "What is here, what is left to do.",
         ),
         lead: t(
-            "Où en est KeyForge, ce qui se construit en ce moment et ce qu'il reste à faire avant l'App Store.",
-            "Where KeyForge stands, what is being built right now and what is left to do before the App Store.",
+            "Où en est KeyForge, et ce qu'il reste à faire avant l'App Store.",
+            "Where KeyForge stands, and what is left to do before the App Store.",
         ),
         description: t(
-            "La feuille de route de KeyForge\u{a0}: ce qui est disponible en test, ce qui est en cours, ce qui est prévu et ce qu'il reste à faire avant l'App Store.",
-            "The KeyForge roadmap: what is available for testing, what is in progress, what is planned and what is left to do before the App Store.",
+            "La feuille de route de KeyForge\u{a0}: ce qui est disponible en test et ce qu'il reste à faire avant l'App Store.",
+            "The KeyForge roadmap: what is available for testing and what is left to do before the App Store.",
         ),
-        sections: vec![
-            sec(
+        sections: [
+            Some(sec(
                 "direction",
                 t("Où va KeyForge", "Where KeyForge is going"),
                 vec![
                     Block::P(t(
-                        "KeyForge est aujourd'hui un générateur et un coffre de mots de passe. Il doit devenir l'endroit où vous gardez aussi vos passkeys, vos documents et vos clés.",
-                        "Today, KeyForge is a password generator and vault. It is meant to become the place where you also keep your passkeys, your documents and your keys.",
+                        "KeyForge a commencé comme un générateur et un coffre de mots de passe. KeyForge 2 en fait l'endroit où vous gardez aussi vos passkeys, vos documents et vos clés.",
+                        "KeyForge started as a password generator and vault. KeyForge 2 makes it the place where you also keep your passkeys, your documents and your keys.",
                     )),
                     Block::P(t(
                         "Le principe ne change pas\u{a0}: tout se passe sur votre appareil, sans compte ni serveur KeyForge. La synchronisation iCloud est gardée, en option et coupée par défaut.",
@@ -1028,13 +1373,13 @@ fn roadmap(l: Lang) -> Doc {
                     Block::Note(
                         "map",
                         t(
-                            "Cette page ne promet aucune date, et l'ordre peut changer. Chaque ligne porte l'un des trois états ci-dessous.",
-                            "This page promises no dates, and the order may change. Each line carries one of the three states below.",
+                            "Cette page ne promet aucune date, et l'ordre peut changer. Chaque ligne porte son état.",
+                            "This page promises no dates, and the order may change. Each line carries its state.",
                         ),
                     ),
                     Block::View(legend),
                 ],
-            ),
+            )),
             group(
                 State::Available,
                 t(
@@ -1045,26 +1390,29 @@ fn roadmap(l: Lang) -> Doc {
             group(
                 State::InProgress,
                 t(
-                    "Le cœur de l'app est en train d'être remplacé, et ses écrans avec lui. Rien de ce qui suit n'est encore dans la version de test.",
-                    "The core of the app is being replaced, and its screens along with it. Nothing below is in the test version yet.",
+                    "Le travail a commencé. Rien de ce qui suit n'est encore dans la version de test.",
+                    "Work has started. Nothing below is in the test version yet.",
                 ),
             ),
             group(
                 State::Planned,
                 t(
-                    "Ces modules viendront s'appuyer sur le nouveau cœur. Certains existent déjà dans son code, mais aucun n'est encore dans l'app.",
-                    "These modules will build on the new core. Some already exist in its code, but none is in the app yet.",
+                    "Rien de ce qui suit n'est encore dans la version de test.",
+                    "Nothing below is in the test version yet.",
                 ),
             ),
-            sec(
+            Some(sec(
                 "release",
                 t(
                     "Avant la sortie sur l'App Store",
                     "Before the App Store release",
                 ),
                 release,
-            ),
-        ],
+            )),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }
 
@@ -1129,19 +1477,41 @@ fn press(l: Lang) -> Doc {
                 vec![
                     Block::View(copy_block(
                         t(
-                            "KeyForge forge des mots de passe incassables et les garde derrière Face ID.",
-                            "KeyForge forges unbreakable passwords and keeps them behind Face ID.",
+                            "KeyForge forge vos mots de passe et garde tous vos secrets dans un coffre chiffré, derrière Face ID.",
+                            "KeyForge forges your passwords and keeps all your secrets in an encrypted vault, behind Face ID.",
                         ),
                         l,
                     )),
                     Block::View(copy_block(
                         t(
-                            "KeyForge est une app iPhone qui génère des mots de passe, des phrases de passe et des codes PIN impossibles à deviner, les range dans le Trousseau iOS derrière Face ID et analyse la robustesse des anciens. Sans compte, sans serveur, sans publicité. Synchronisation iCloud en option.",
-                            "KeyForge is an iPhone app that generates passwords, passphrases and PIN codes nobody can guess, keeps them in the iOS Keychain behind Face ID and checks the strength of old ones. No account, no server, no ads. Optional iCloud sync.",
+                            "KeyForge est une app pour iPhone et iPad qui forge des mots de passe et garde identifiants, passkeys, codes de validation, cartes, documents, clés SSH et secrets de développeur dans un coffre chiffré, derrière Face ID. Elle remplit vos mots de passe dans Safari et vos apps, dresse un bilan de sécurité hors ligne, fait des sauvegardes que l'on peut vérifier et partage un secret chiffré en post-quantique. Sans compte, sans serveur, sans publicité. Synchronisation iCloud en option.",
+                            "KeyForge is an iPhone and iPad app that forges passwords and keeps logins, passkeys, verification codes, cards, documents, SSH keys and developer secrets in an encrypted vault, behind Face ID. It fills in your passwords in Safari and your apps, runs an offline security checkup, makes backups you can verify and shares secrets encrypted post-quantum. No account, no server, no ads. Optional iCloud sync.",
                         ),
                         l,
                     )),
                 ],
+            ),
+            sec(
+                "facts",
+                t("À savoir", "Key facts"),
+                vec![Block::List(vec![
+                    t(
+                        "iPhone et iPad, iOS 17 ou plus récent. L'interface est en français.",
+                        "iPhone and iPad, iOS 17 or later. The interface is in French.",
+                    ),
+                    t(
+                        "Pas encore publiée\u{a0}: l'app est en test. La sortie sur l'App Store est prévue, sans date annoncée.",
+                        "Not released yet: the app is in testing. The App Store release is planned, with no announced date.",
+                    ),
+                    t(
+                        "Son code est public. Aucun audit indépendant n'a encore eu lieu.",
+                        "Its code is public. No independent audit has taken place yet.",
+                    ),
+                    t(
+                        "Un cœur écrit en Rust, une interface en SwiftUI, et le chiffrement post-quantique de Brocolis 🥦 pour le partage.",
+                        "A core written in Rust, an interface in SwiftUI, and Brocolis 🥦 post-quantum encryption for sharing.",
+                    ),
+                ])],
             ),
             sec(
                 "logo",
@@ -1247,8 +1617,8 @@ fn privacy(l: Lang) -> Doc {
                         "The website uses no cookies, no trackers, no analytics.",
                     ),
                     t(
-                        "Ce que vous tapez dans le générateur ou le testeur reste dans votre navigateur.",
-                        "What you type in the generator or tester stays in your browser.",
+                        "Ce que vous tapez dans les outils du site reste dans votre navigateur.",
+                        "What you type in the website's tools stays in your browser.",
                     ),
                 ])],
             ),
@@ -1257,16 +1627,20 @@ fn privacy(l: Lang) -> Doc {
                 t("L'application", "The app"),
                 vec![
                     Block::P(t(
-                        "Une sauvegarde chiffrée n'est créée que si vous la demandez\u{a0}: c'est un texte chiffré par Brocolis 🥦 sous votre phrase, que vous gardez où vous voulez. Personne ne peut l'ouvrir sans cette phrase, pas même l'éditeur.",
-                        "An encrypted backup is only created when you ask for it: a text encrypted by Brocolis 🥦 under your passphrase, kept wherever you choose. Nobody can open it without that passphrase, not even the publisher.",
+                        "Par défaut, tout ce que vous rangez dans KeyForge (entrées, documents, clés, contacts de partage, journal) est enregistré uniquement sur votre appareil, dans le coffre chiffré de l'app. L'app ne transmet rien à l'éditeur ni à des tiers. Vos secrets ne sortent de KeyForge qu'à votre demande\u{a0}: quand vous copiez, remplissez, partagez, exportez ou sauvegardez, si vous activez la synchronisation iCloud, ou, sur iOS 26 et plus récent, si vous transférez vos identifiants vers l'app Mots de passe d'Apple ou un autre gestionnaire, dont les règles s'appliquent ensuite.",
+                        "By default, everything you store in KeyForge (entries, documents, keys, sharing contacts, log) is kept only on your device, in the app's encrypted vault. The app sends nothing to the publisher or to third parties. Your secrets leave KeyForge only at your request: when you copy, fill in, share, export or back up, if you turn iCloud sync on, or, on iOS 26 and later, if you transfer your logins to Apple's Passwords app or another manager, whose own rules then apply.",
                     )),
                     Block::P(t(
-                        "Par défaut, vos secrets, identifiants et notes sont enregistrés uniquement sur votre iPhone, dans le Trousseau iOS, et vos réglages dans les préférences locales de l'app. L'app ne transmet rien à l'éditeur ni à des tiers. Vos secrets ne sortent de KeyForge qu'à votre demande\u{a0}: quand vous copiez, remplissez, partagez ou sauvegardez un secret, si vous activez la synchronisation iCloud, ou, sur iOS 26, si vous transférez votre coffre vers l'app Mots de passe d'Apple ou un autre gestionnaire, dont les règles s'appliquent ensuite.",
-                        "By default, your secrets, usernames and notes are stored only on your iPhone, in the iOS Keychain, and your settings in the app's local preferences. The app sends nothing to the publisher or to third parties. Your secrets leave KeyForge only at your request: when you copy, fill in, share or back up a secret, if you turn iCloud sync on, or, on iOS 26, if you transfer your vault to Apple's Passwords app or another manager, whose own rules then apply.",
+                        "Une sauvegarde n'est créée que si vous la demandez\u{a0}: c'est un fichier chiffré sous votre phrase, que vous gardez où vous voulez. L'éditeur n'a ni le fichier, ni la phrase, et ne peut pas la retrouver. L'export en clair, lui, n'est pas protégé\u{a0}: l'app le dit avant de l'écrire.",
+                        "A backup is only created when you ask for it: a file encrypted under your passphrase, kept wherever you choose. The publisher has neither the file nor the passphrase, and cannot recover it. The plaintext export, for its part, is not protected: the app says so before writing it.",
                     )),
                     Block::P(t(
-                        "Face ID et Touch ID sont gérés par iOS\u{a0}: l'app reçoit seulement la réponse «\u{a0}autorisé\u{a0}» ou «\u{a0}refusé\u{a0}».",
-                        "Face ID and Touch ID are handled by iOS: the app only receives “allowed” or “denied”.",
+                        "Pour que le remplissage automatique propose vos comptes, iOS reçoit le site et le nom d'utilisateur de chaque identifiant, code de validation et passkey, et les références techniques des passkeys\u{a0}: jamais un mot de passe, un code ou une clé privée. L'appareil photo ne sert qu'à lire un QR code. Face ID et Touch ID sont gérés par iOS\u{a0}: l'app ne voit ni votre visage, ni votre empreinte.",
+                        "So that AutoFill can offer your accounts, iOS receives the site and username of each login, verification code and passkey, and the technical references of passkeys: never a password, a code or a private key. The camera is only used to read a QR code. Face ID and Touch ID are handled by iOS: the app sees neither your face nor your fingerprint.",
+                    )),
+                    Block::P(t(
+                        "Avant sa sortie, l'app est distribuée en test par TestFlight, un service d'Apple. Si vous y participez, Apple peut transmettre à l'éditeur vos rapports de plantage, des données d'utilisation du test et les commentaires que vous envoyez, selon ses propres règles. N'y joignez jamais une capture d'écran qui montre un secret.",
+                        "Before its release, the app is distributed for testing through TestFlight, an Apple service. If you take part, Apple may pass on to the publisher your crash reports, usage data about the test and the feedback you send, under its own rules. Never attach a screenshot that shows a secret.",
                     )),
                 ],
             ),
@@ -1280,25 +1654,33 @@ fn privacy(l: Lang) -> Doc {
                     )),
                     Block::List(vec![
                         t(
-                            "Votre coffre, scellé par Brocolis 🥦\u{a0}: titres, sites, identifiants, mots de passe, codes de validation, notes, favoris et, pendant un an, la trace des suppressions (un numéro d'entrée et une date).",
-                            "Your vault, sealed by Brocolis 🥦: titles, sites, usernames, passwords, verification codes, notes, favourites and, for a year, a record of deletions (an entry number and a date).",
+                            "Vos coffres, leurs entrées (corbeille comprise) et vos projets. Les entrées emportent leurs secrets\u{a0}: mots de passe, codes, passkeys, cartes, clés SSH et certificats rangés dans le coffre. Chaque élément est scellé par KeyForge avant de partir.",
+                            "Your vaults, their entries (trash included) and your projects. Entries take their secrets with them: passwords, codes, passkeys, cards, SSH keys and certificates stored in the vault. Each item is sealed by KeyForge before leaving.",
                         ),
                         t(
-                            "La clé qui ouvre ce coffre, commune à vos appareils. Elle n'est alors plus dans la Secure Enclave.",
-                            "The key that opens this vault, shared by your devices. It is then no longer in the Secure Enclave.",
+                            "Une clé réservée à la synchronisation, qui ouvre cette copie. Celles du coffre restent sur l'appareil.",
+                            "A key reserved for syncing, which opens this copy. The vault's own keys stay on the device.",
                         ),
                         t(
-                            "Vos réglages de générateur, de presse-papiers et de retours haptiques, qui ne contiennent aucun secret.",
-                            "Your generator, clipboard and haptics settings, which contain no secret.",
+                            "Quelques réglages, sans aucun secret\u{a0}: délai du presse-papiers, retours haptiques, mode et options du générateur.",
+                            "A few settings, with no secret in them: clipboard delay, haptics, generator mode and options.",
+                        ),
+                        t(
+                            "La trace des suppressions, pendant un an, pour que vos autres appareils les suivent.",
+                            "A record of deletions, for a year, so that your other devices follow them.",
                         ),
                     ]),
                     Block::P(t(
-                        "Apple chiffre le trousseau iCloud de bout en bout et iOS le transporte entre vos appareils. L'éditeur n'y a jamais accès\u{a0}: il n'existe ni compte ni serveur KeyForge. Le verrouillage biométrique et votre identité post-quantique restent propres à chaque appareil.",
-                        "Apple encrypts the iCloud Keychain end to end and iOS carries it between your devices. The publisher never has access to it: there is no KeyForge account or server. The biometric lock and your post-quantum identity stay on each device.",
+                        "Les documents et fichiers joints, les identités et leurs clés privées, les contacts, l'historique, le journal et les sauvegardes restent sur chaque appareil.",
+                        "Documents and attached files, identities and their private keys, contacts, history, the log and backups stay on each device.",
                     )),
                     Block::P(t(
-                        "Pour l'arrêter, coupez le même réglage sur l'un de vos appareils\u{a0}: le coffre et sa clé sont effacés d'iCloud pour tout le compte, et chaque appareil garde sa propre copie du coffre. Les réglages cités plus haut, eux, restent dans votre trousseau iCloud. Effacer le coffre dans l'app l'efface aussi d'iCloud et coupe la synchronisation\u{202f}; vos autres appareils gardent le leur.",
-                        "To stop it, turn the same setting off on any of your devices: the vault and its key are erased from iCloud for the whole account, and every device keeps its own copy of the vault. The settings listed above stay in your iCloud Keychain. Erasing the vault in the app also erases it from iCloud and turns sync off; your other devices keep theirs.",
+                        "Apple chiffre le trousseau iCloud de bout en bout et iOS le transporte entre vos appareils. L'éditeur n'y a jamais accès\u{a0}: il n'existe ni compte ni serveur KeyForge. Comme la clé de cette copie est dans votre trousseau iCloud, elle vaut ce que vaut la sécurité de votre compte Apple.",
+                        "Apple encrypts the iCloud Keychain end to end and iOS carries it between your devices. The publisher never has access to it: there is no KeyForge account or server. Since this copy's key is in your iCloud Keychain, it is only as safe as your Apple Account.",
+                    )),
+                    Block::P(t(
+                        "Pour l'arrêter, coupez le même réglage sur l'un de vos appareils\u{a0}: les éléments et leur clé sont effacés d'iCloud pour tout le compte, et chaque appareil garde son coffre. La copie que KeyForge 1 a pu y laisser s'efface par un bouton de la même page. Si vous effacez le coffre dans l'app, elle vous propose d'effacer aussi la copie d'iCloud\u{202f}; vos autres appareils gardent le leur.",
+                        "To stop it, turn the same setting off on any of your devices: the items and their key are erased from iCloud for the whole account, and every device keeps its own vault. The copy KeyForge 1 may have left there is erased with a button on the same page. If you erase the vault in the app, it offers to erase the iCloud copy too; your other devices keep theirs.",
                     )),
                 ],
             ),
@@ -1306,8 +1688,8 @@ fn privacy(l: Lang) -> Doc {
                 "cookies",
                 t("Cookies et stockage local", "Cookies and local storage"),
                 vec![Block::P(t(
-                    "Le site ne dépose aucun cookie. Il garde seulement, dans le stockage de votre navigateur, votre choix de thème (clair ou sombre), le fait d'avoir déjà vu l'animation d'introduction, et, le temps de la session de l'onglet, l'identité post-quantique que vous y créez (elle ne quitte jamais le navigateur et disparaît à sa fermeture). Le service worker met en cache les pages pour le mode hors ligne. Vous pouvez tout effacer depuis les réglages de votre navigateur.",
-                    "The website sets no cookies. It only keeps, in your browser's storage, your theme choice (light or dark), whether you have already seen the intro animation, and, for the tab's session, the post-quantum identity you create there (it never leaves the browser and disappears when the tab closes). The service worker caches pages for offline use. You can clear all of it from your browser's settings.",
+                    "Le site ne dépose aucun cookie. Il garde seulement, dans le stockage de votre navigateur, votre choix de thème (clair ou sombre), le fait d'avoir déjà vu l'animation d'introduction, et, le temps de la session de l'onglet, l'identité post-quantique qui s'y crée (elle ne quitte jamais le navigateur et disparaît avec l'onglet). Le service worker met en cache les pages pour le mode hors ligne. Vous pouvez tout effacer depuis les réglages de votre navigateur.",
+                    "The website sets no cookies. It only keeps, in your browser's storage, your theme choice (light or dark), whether you have already seen the intro animation, and, for the tab's session, the post-quantum identity created there (it never leaves the browser and disappears when the tab closes). The service worker caches pages for offline use. You can clear all of it from your browser's settings.",
                 ))],
             ),
             sec(
@@ -1322,8 +1704,8 @@ fn privacy(l: Lang) -> Doc {
                 "rights",
                 t("Vos droits", "Your rights"),
                 vec![Block::P(t(
-                    "Conformément au RGPD, vous disposez d'un droit d'accès, de rectification et d'effacement. Comme ni l'app ni le site ne conservent de données vous concernant, il n'y a en pratique rien à extraire ni à effacer de notre côté. Pour toute question, écrivez-nous via le dépôt GitHub\u{202f}; vous pouvez aussi saisir la CNIL.",
-                    "Under the GDPR, you have rights of access, rectification and erasure. Since neither the app nor the website keeps data about you, there is in practice nothing to extract or erase on our side. For any question, write to us through the GitHub repository; you can also contact the CNIL.",
+                    "Conformément au RGPD, vous disposez d'un droit d'accès, de rectification et d'effacement. En dehors de ce que TestFlight peut lui transmettre, l'éditeur ne reçoit aucune donnée vous concernant de l'app ni du site\u{a0}: il n'y a en pratique rien à extraire ni à effacer de notre côté. Pour toute question, écrivez-nous via le dépôt GitHub\u{202f}; vous pouvez aussi saisir la CNIL.",
+                    "Under the GDPR, you have rights of access, rectification and erasure. Apart from what TestFlight may pass on, the publisher receives no data about you from the app or the website: there is in practice nothing to extract or erase on our side. For any question, write to us through the GitHub repository; you can also contact the CNIL.",
                 ))],
             ),
         ],
@@ -1357,8 +1739,8 @@ fn terms(l: Lang) -> Doc {
                 "use",
                 t("Utilisation", "Use"),
                 vec![Block::P(t(
-                    "KeyForge vous aide à créer et ranger des secrets. Vous restez responsable de l'usage que vous en faites, de la sécurité de votre appareil et de la conservation d'une copie de secours de vos accès importants.",
-                    "KeyForge helps you create and store secrets. You remain responsible for how you use them, for your device's security and for keeping a backup of your important logins.",
+                    "KeyForge vous aide à créer, ranger et partager des secrets. Vous restez responsable de l'usage que vous en faites, de la sécurité de votre appareil et de la conservation d'une sauvegarde et de sa phrase.",
+                    "KeyForge helps you create, store and share secrets. You remain responsible for how you use them, for your device's security and for keeping a backup and its passphrase.",
                 ))],
             ),
             sec(
@@ -1367,8 +1749,8 @@ fn terms(l: Lang) -> Doc {
                 vec![Block::Note(
                     "lock",
                     t(
-                        "Vos secrets sont stockés sur votre appareil et, si vous activez la synchronisation, dans votre trousseau iCloud\u{a0}: l'éditeur n'y a jamais accès et ne peut pas les récupérer en cas de perte, de vol ou d'effacement de l'iPhone.",
-                        "Your secrets are stored on your device and, if you turn sync on, in your iCloud Keychain: the publisher never has access to them and cannot recover them if the iPhone is lost, stolen or erased.",
+                        "Vos secrets sont sur votre appareil, dans les sauvegardes que vous faites et, si vous activez la synchronisation, dans votre trousseau iCloud. L'éditeur n'y a jamais accès\u{a0}: il ne peut ni les récupérer après la perte, le vol ou l'effacement de l'appareil, ni retrouver la phrase d'une sauvegarde.",
+                        "Your secrets are on your device, in the backups you make and, if you turn sync on, in your iCloud Keychain. The publisher never has access to them: it can neither recover them after the device is lost, stolen or erased, nor find a backup's passphrase.",
                     ),
                 )],
             ),
@@ -1458,8 +1840,8 @@ fn legal(l: Lang) -> Doc {
                         "Post-quantum encryption provided by Brocolis 🥦 (brocolis-proto: X25519 + ML-KEM-768).",
                     ),
                     t(
-                        "Application iOS écrite en Swift et SwiftUI.",
-                        "iOS app written in Swift and SwiftUI.",
+                        "Application iOS écrite en Swift et SwiftUI, sur un cœur en Rust. Les logiciels libres qu'elle emploie sont cités dans l'app («\u{a0}Réglages → Licences\u{a0}»).",
+                        "iOS app written in Swift and SwiftUI, on a Rust core. The free software it uses is credited in the app (“Réglages → Licences”).",
                     ),
                     t(
                         "Icônes et illustrations dessinées pour KeyForge.",
@@ -1524,8 +1906,12 @@ fn accessibility(l: Lang) -> Doc {
                         "Dynamic Type: text follows the size chosen in iOS.",
                     ),
                     t(
-                        "VoiceOver\u{a0}: chaque bouton et chaque jauge a une description.",
-                        "VoiceOver: every button and gauge has a description.",
+                        "VoiceOver\u{a0}: les boutons, les jauges et les erreurs se disent à voix haute.",
+                        "VoiceOver: buttons, gauges and errors are spoken aloud.",
+                    ),
+                    t(
+                        "Contraste d'au moins 4,5 pour 1 pour le texte, en clair comme en sombre.",
+                        "A contrast of at least 4.5 to 1 for text, in light and dark alike.",
                     ),
                     t(
                         "«\u{a0}Réduire les animations\u{a0}» est respecté.",

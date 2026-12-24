@@ -1,4 +1,5 @@
-//! Le cœur de KeyForge, en Rust : les mêmes règles que l'application iOS.
+//! Le générateur et le testeur du site : les mêmes règles de tirage que l'application iOS
+//! (`crates/keyforge-generator`), pour trois de ses neuf modes.
 //!
 //! - mots de passe aléatoires (4 à 128 caractères, classes au choix, caractères ambigus
 //!   exclus sur demande, au moins un caractère de chaque classe choisie) ;

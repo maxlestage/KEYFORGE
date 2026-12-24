@@ -473,7 +473,7 @@ pub fn analyzer(props: &str) -> Node {
                 .child(check(l.t("Des chiffres", "Digits"), |r| r.has_digit))
                 .child(check(l.t("Des symboles", "Symbols"), |r| r.has_symbol))
                 .child(check(l.t("Ni suite ni répétition", "No runs or repeats"), |r| !r.patterns))
-                .child(check(l.t("Absent des listes de fuites", "Not a leaked classic"), |r| !r.common)),
+                .child(check(l.t("Absent des plus courants", "Not a common password"), |r| !r.common)),
         )
         .child(p().class("an__tip").attr("aria-live", "polite").text_dyn(move || {
             if empty() {

@@ -12,8 +12,8 @@
 //! quantique (Grover) ne ferait que diviser l'exposant par deux, il resterait 2¹²⁸ essais.
 //! Les anciens secrets scellés (`[[BROCOLIS:v1:…]]`) s'ouvrent toujours.
 //!
-//! C'est exactement le format de la sauvegarde chiffrée de l'app iOS, et les apps Brocolis
-//! savent lire chacun des deux jetons. Rien ici n'est de la cryptographie maison : la
+//! C'était le format des sauvegardes de KeyForge 1, que l'app sait toujours restaurer ; KeyForge 2
+//! écrit ses propres fichiers `.keyforge`. Les apps Brocolis savent lire chacun des deux jetons. Rien ici n'est de la cryptographie maison : la
 //! dérivation, le chiffrement et l'encodage sont ceux de brocolis-proto.
 
 use brocolis_proto::cle_protegee::{self, Argon2Params};

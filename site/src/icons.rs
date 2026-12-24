@@ -125,6 +125,41 @@ pub fn svg(name: &str) -> &'static str {
             r#"<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>"#
         }
         "state-empty" => r#"<circle cx="12" cy="12" r="9" stroke-dasharray="3 3.3"/>"#,
+        // Les cinq onglets et les outils de l'app.
+        "home" => {
+            r#"<path d="m3.5 11.5 8.5-7.5 8.5 7.5"/><path d="M6 9.8V20h12V9.8"/><path d="M10 20v-5h4v5"/>"#
+        }
+        "wand" => {
+            r#"<path d="m4 18 9.5-9.5L16 11l-9.5 9.5z"/><path d="M18.5 3v4M16.5 5h4M8 4v3M6.5 5.5h3M20 13.5v3M18.5 15h3"/>"#
+        }
+        "wrench" => {
+            r#"<path d="M15.5 3.5a5 5 0 0 0-5.7 6.7L4 16a2.8 2.8 0 0 0 4 4l5.8-5.8a5 5 0 0 0 6.7-5.7L17.3 11.7 13.2 10.8 12.3 6.7z"/>"#
+        }
+        "gear" => {
+            r#"<circle cx="12" cy="12" r="6.4"/><circle cx="12" cy="12" r="2.4"/><path d="M12 2.8v2.8M12 18.4v2.8M2.8 12h2.8M18.4 12h2.8M5.5 5.5l2 2M16.5 16.5l2 2M5.5 18.5l2-2M16.5 7.5l2-2"/>"#
+        }
+        "badge" => {
+            r#"<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.6" cy="10.6" r="1.9"/><path d="M5.7 15.8a3 3 0 0 1 5.8 0M14.5 10H18M14.5 14H17"/>"#
+        }
+        "people" => {
+            r#"<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.6 5.5a3.2 3.2 0 0 1 0 6M17.4 14.3a6 6 0 0 1 3.6 5.2"/>"#
+        }
+        "braces" => {
+            r#"<path d="M9 4H8a2.5 2.5 0 0 0-2.5 2.5v3L4 12l1.5 2.5v3A2.5 2.5 0 0 0 8 20h1M15 4h1a2.5 2.5 0 0 1 2.5 2.5v3L20 12l-1.5 2.5v3A2.5 2.5 0 0 1 16 20h-1"/>"#
+        }
+        "list" => {
+            r#"<rect x="4" y="4" width="16" height="16" rx="2.8"/><path d="M8 9h.01M11 9h5M8 12h.01M11 12h5M8 15h.01M11 15h5"/>"#
+        }
+        "card" => {
+            r#"<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h4"/>"#
+        }
+        "cloud" => {
+            r#"<path d="M7 18.5a4 4 0 0 1-.6-8 5.8 5.8 0 0 1 11.2 1.1 3.5 3.5 0 0 1-.4 6.9z"/>"#
+        }
+        "send" => r#"<path d="M20.5 3.5 10.5 13.5"/><path d="m20.5 3.5-6 17-4-7-7-4z"/>"#,
+        "tray" => {
+            r#"<path d="M12 3.5v9M8.5 9.2l3.5 3.3 3.5-3.3"/><path d="M4 13.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4.5h-4L14.5 16h-5L8 13.5z"/>"#
+        }
         "anvil" => {
             r#"<path d="M3 7h12c0 2.5 2 4 6 4v1c-3 0-5 1-6 3H9c-1-2-3-3-6-3z"/><path d="M8 15v3H5v2h14v-2h-3v-3"/>"#
         }

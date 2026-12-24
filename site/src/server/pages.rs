@@ -394,7 +394,8 @@ fn site_footer(ctx: &Ctx) -> Element {
         t("Phrases de passe", "Passphrases"),
         t("Codes PIN", "PIN codes"),
         "Face ID",
-        t("Trousseau iOS", "iOS Keychain"),
+        "Passkeys",
+        t("Documents", "Documents"),
         t("Hors ligne", "Offline"),
         t("Sans compte", "No account"),
         t("Sans traqueur", "No trackers"),
@@ -461,8 +462,8 @@ fn site_footer(ctx: &Ctx) -> Element {
                                 .child(span().text("KeyForge")),
                         )
                         .child(p().class("muted").text(t(
-                            "Le générateur et coffre de mots de passe pour iPhone\u{a0}: des secrets impossibles à deviner, rangés derrière Face ID, sans compte ni serveur.",
-                            "The password generator and vault for iPhone: secrets nobody can guess, kept behind Face ID, with no account and no server.",
+                            "Pour iPhone et iPad\u{a0}: vos mots de passe, passkeys, documents et clés, forgés et gardés derrière Face ID, sans compte ni serveur KeyForge.",
+                            "For iPhone and iPad: your passwords, passkeys, documents and keys, forged and kept behind Face ID, with no KeyForge account or server.",
                         )))
                         .child(
                             a().class("store")
@@ -514,7 +515,7 @@ fn site_footer(ctx: &Ctx) -> Element {
                         (ctx.home("analyzer"), t("Testeur de robustesse", "Strength tester"), "gauge"),
                         (ctx.home("quantum"), t("Échange post-quantique", "Post-quantum exchange"), "shield"),
                         (ctx.home("brocolis"), t("Scelleur à phrase", "Passphrase sealer"), "lock"),
-                        (ctx.home("screens"), t("Captures d'écran", "Screenshots"), "phone"),
+                        (ctx.home("screens"), t("Aperçu de l'app", "App preview"), "phone"),
                         (ctx.home("download"), t("Télécharger", "Download"), "download"),
                         (ctx.href(PageKind::Changelog), t("Nouveautés", "What's new"), "bolt"),
                         (ctx.href(PageKind::Roadmap), PageKind::Roadmap.label(ctx.lang()), "route"),
@@ -560,7 +561,7 @@ fn site_footer(ctx: &Ctx) -> Element {
                     ("eyeoff", t("Zéro traqueur", "Zero trackers")),
                     ("cookie", t("Zéro cookie", "Zero cookies")),
                     ("faceid", "Face ID & Touch ID"),
-                    ("lock", t("Trousseau iOS chiffré", "Encrypted iOS Keychain")),
+                    ("lock", "Secure Enclave"),
                     ("shield", t("Post-quantique · Brocolis 🥦", "Post-quantum · Brocolis 🥦")),
                     ("bolt", t("Rust · WebAssembly", "Rust · WebAssembly")),
                 ]
@@ -658,7 +659,7 @@ fn hero(ctx: &Ctx) -> Element {
                                 .href(ctx.href(PageKind::Changelog))
                                 .attr("data-reveal", "")
                                 .child(span().class("pill__tag").text(t("Nouveau", "New")))
-                                .child(span().text(t("Chiffrement post-quantique · ML-KEM-768", "Post-quantum encryption · ML-KEM-768")))
+                                .child(span().text(t("KeyForge 2, refait à neuf", "KeyForge 2, rebuilt from scratch")))
                                 .child(icon("arrow")),
                         )
                         .child(
@@ -673,8 +674,8 @@ fn hero(ctx: &Ctx) -> Element {
                                 ),
                         )
                         .child(p().class("hero__lead").attr("data-reveal", "").style("--d:3").text(t(
-                            "KeyForge génère des mots de passe, des phrases de passe et des codes PIN impossibles à deviner, les range dans le Trousseau de votre iPhone derrière Face ID, et chiffre en post-quantique ce que vous partagez, avec Brocolis 🥦. Sans compte, sans serveur, sans publicité.",
-                            "KeyForge generates passwords, passphrases and PIN codes nobody can guess, keeps them in your iPhone's Keychain behind Face ID, and encrypts what you share post-quantum, with Brocolis 🥦. No account, no server, no ads.",
+                            "KeyForge forge vos mots de passe, puis les garde avec vos passkeys, vos codes, vos documents et vos clés dans un coffre chiffré, derrière Face ID. Et ce que vous partagez part chiffré en post-quantique, avec Brocolis 🥦. Sans compte, sans serveur, sans publicité.",
+                            "KeyForge forges your passwords, then keeps them with your passkeys, codes, documents and keys in an encrypted vault, behind Face ID. And what you share leaves encrypted post-quantum, with Brocolis 🥦. No account, no server, no ads.",
                         )))
                         .child(
                             div()
@@ -717,7 +718,7 @@ fn hero(ctx: &Ctx) -> Element {
                                     ("shield", t("Post-quantique", "Post-quantum")),
                                     ("offline", t("100 % hors ligne", "100% offline")),
                                     ("faceid", "Face ID"),
-                                    ("lock", t("Trousseau iOS", "iOS Keychain")),
+                                    ("lock", "Secure Enclave"),
                                 ]
                                 .into_iter()
                                 .map(|(ic, text)| li().child(icon(ic)).child(span().text(text))),
@@ -735,17 +736,64 @@ fn hero(ctx: &Ctx) -> Element {
         )
 }
 
-/// Le téléphone du héros (2D) : l'écran du générateur joue tout seul.
+/// Les cinq onglets de l'app, le même ordre partout : icône, nom.
+fn app_tabs(l: Lang, on: usize) -> Element {
+    let tabs = [
+        ("home", l.t("Accueil", "Home")),
+        ("vault", l.t("Coffre", "Vault")),
+        ("wand", l.t("Générer", "Generate")),
+        ("wrench", l.t("Outils", "Tools")),
+        ("gear", l.t("Réglages", "Settings")),
+    ];
+    div()
+        .class("app-tabs")
+        .children(tabs.into_iter().enumerate().map(|(i, (ic, name))| {
+            span()
+                .class("app-tab")
+                .class(if i == on { "is-on" } else { "" })
+                .child(icon(ic))
+                .child(span().text(name))
+        }))
+}
+
+/// Les neuf modes du générateur, sur trois rangées ; `step` est celui qui est allumé. La
+/// maquette du héros joue les trois premiers.
+fn app_modes(l: Lang, step: usize) -> Element {
+    let modes = [
+        l.t("Mot de passe", "Password"),
+        l.t("Phrase", "Passphrase"),
+        "PIN",
+        l.t("Charabia", "Gibberish"),
+        l.t("Clé d'API", "API key"),
+        l.t("Jeton", "Token"),
+        l.t("Secours", "Recovery"),
+        "UUID",
+        l.t("Modèle", "Template"),
+    ];
+    div()
+        .class("app-seg")
+        .attr("data-step", step.to_string())
+        .child(span().class("app-seg__ink"))
+        .children(modes.into_iter().map(|name| span().text(name)))
+}
+
+/// Le téléphone du héros (2D) : l'onglet « Générer » joue tout seul.
 fn phone(ctx: &Ctx) -> Element {
     let t = |fr, en| ctx.t(fr, en);
     // La force affichée est celle du secret de départ (16 caractères, tous les jeux) ;
-    // dans le navigateur, elle suit chaque nouveau secret et l'onglet actif.
+    // dans le navigateur, elle suit chaque nouveau secret et le mode actif.
     let bits = Options {
         mode: Mode::Password,
         length: 16,
         ..Options::default()
     }
     .entropy();
+    let action = |ic: &'static str, name: &'static str| {
+        span()
+            .class("app-act")
+            .child(span().class("app-act__icon").child(icon(ic)))
+            .child(span().text(name))
+    };
     div()
         .class("phone-wrap")
         .child(
@@ -761,15 +809,7 @@ fn phone(ctx: &Ctx) -> Element {
                                 .child(strong().text(t("Générateur", "Generator")))
                                 .child(span().class("app-bar__lock").child(icon("lock"))),
                         )
-                        .child(
-                            div()
-                                .class("app-seg")
-                                .attr("data-step", "0")
-                                .child(span().class("app-seg__ink"))
-                                .child(span().text(t("Mot de passe", "Password")))
-                                .child(span().text(t("Phrase", "Phrase")))
-                                .child(span().text("PIN")),
-                        )
+                        .child(app_modes(ctx.lang(), 0))
                         .child(
                             div()
                                 .class("app-card")
@@ -782,6 +822,10 @@ fn phone(ctx: &Ctx) -> Element {
                                 .child(
                                     div()
                                         .class("app-meter")
+                                        .attr(
+                                            "data-rank",
+                                            forge::Level::of(bits).rank().to_string(),
+                                        )
                                         .children((0..5).map(|i| span().style(format!("--i:{i}")))),
                                 )
                                 .child(
@@ -792,6 +836,14 @@ fn phone(ctx: &Ctx) -> Element {
                                         )))
                                         .child(span().text(format!(" · {bits:.0} bits"))),
                                 ),
+                        )
+                        .child(
+                            div()
+                                .class("app-acts")
+                                .child(action("copy", t("Copier", "Copy")))
+                                .child(span().class("app-forge").child(icon("refresh")))
+                                .child(action("tray", t("Enregistrer", "Save")))
+                                .child(action("send", t("Envoyer", "Send"))),
                         )
                         .child(
                             div()
@@ -815,10 +867,10 @@ fn phone(ctx: &Ctx) -> Element {
                         .child(
                             div()
                                 .class("app-history")
-                                .child(small().text(t("Récents", "Recent")))
+                                .child(small().text(t("Cette session", "This session")))
                                 .children(
                                     [
-                                        (sample(Mode::Passphrase, 3, 5), "50"),
+                                        (sample(Mode::Passphrase, 3, 5), "33"),
                                         (sample(Mode::Pin, 6, 9), "20"),
                                     ]
                                     .into_iter()
@@ -834,38 +886,10 @@ fn phone(ctx: &Ctx) -> Element {
                                     ),
                                 ),
                         )
-                        .child(
-                            div()
-                                .class("app-buttons")
-                                .child(
-                                    span()
-                                        .class("app-btn app-btn--main")
-                                        .child(icon("copy"))
-                                        .child(span().text(t("Copier", "Copy"))),
-                                )
-                                .child(
-                                    span()
-                                        .class("app-btn")
-                                        .child(icon("vault"))
-                                        .child(span().text(t("Ranger", "Save"))),
-                                ),
-                        )
                         .child(div().class("app-toast").child(icon("check")).child(
                             span().text(t("Copié · effacé dans 30 s", "Copied · cleared in 30 s")),
                         ))
-                        .child(
-                            div().class("app-tabs").children(
-                                ["dice", "vault", "gauge", "spark"]
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, ic)| {
-                                        span()
-                                            .class("app-tab")
-                                            .class(if i == 0 { "is-on" } else { "" })
-                                            .child(icon(ic))
-                                    }),
-                            ),
-                        ),
+                        .child(app_tabs(ctx.lang(), 2)),
                 ),
         )
         .child(
@@ -950,11 +974,13 @@ fn marquee(ctx: &Ctx) -> Element {
         .child(row(
             vec![
                 ("key", t("Mots de passe sur mesure", "Custom passwords")),
+                ("fingerprint", "Passkeys"),
                 ("words", t("Phrases de passe", "Passphrases")),
-                ("hash", t("Codes PIN", "PIN codes")),
+                ("hash", t("Codes de validation", "Verification codes")),
                 ("vault", t("Coffre chiffré", "Encrypted vault")),
                 ("faceid", "Face ID · Touch ID"),
-                ("gauge", t("Analyse de robustesse", "Strength analysis")),
+                ("gauge", t("Bilan de sécurité", "Security checkup")),
+                ("file", t("Documents chiffrés", "Encrypted documents")),
             ],
             false,
         ))
@@ -964,10 +990,16 @@ fn marquee(ctx: &Ctx) -> Element {
                     "clipboard",
                     t("Presse-papiers éphémère", "Self-clearing clipboard"),
                 ),
-                ("offline", t("Aucune connexion", "No connection")),
+                (
+                    "lifebuoy",
+                    t("Sauvegardes vérifiables", "Verifiable backups"),
+                ),
                 ("eyeoff", t("Aucun traqueur", "No trackers")),
                 ("lock", t("Verrouillage automatique", "Auto-lock")),
-                ("sparkles", t("Animations soignées", "Crafted animations")),
+                (
+                    "braces",
+                    t("Secrets de projets, .env", "Project secrets, .env"),
+                ),
                 (
                     "shield",
                     t("Post-quantique · ML-KEM-768", "Post-quantum · ML-KEM-768"),
@@ -1041,76 +1073,76 @@ fn features(ctx: &Ctx) -> Element {
     let t = |fr, en| ctx.t(fr, en);
     let list: [(&str, &str, &str, &str); 8] = [
         (
-            "key",
-            t("Mots de passe sur mesure", "Passwords, your way"),
+            "wand",
+            t("Neuf façons de forger", "Nine ways to forge"),
             t(
-                "De 4 à 128 caractères, majuscules, minuscules, chiffres et symboles au choix, sans caractères ambigus si vous le voulez. Au moins un caractère de chaque classe, toujours.",
-                "From 4 to 128 characters, with the classes you choose, without look-alike characters if you want. At least one character of each class, always.",
+                "Mot de passe de 4 à 128 caractères, phrase de 3 à 20 mots, PIN, charabia, clé d'API, jeton, codes de secours, UUID ou modèle à vous. L'entropie est toujours affichée.",
+                "A password of 4 to 128 characters, a passphrase of 3 to 20 words, a PIN, gibberish, an API key, a token, recovery codes, a UUID or your own template. The entropy is always shown.",
             ),
             "ember",
         ),
         (
-            "words",
-            t("Phrases de passe mémorables", "Memorable passphrases"),
-            t(
-                "De 3 à 20 mots tirés parmi 1 024, séparateur au choix, majuscules et chiffre en option. «\u{a0}Galet-Phare7-Sorbet-Lynx-Opale\u{a0}» se retient, et résiste.",
-                "3 to 20 words drawn from 1,024, your choice of separator, optional capitals and digit. “Galet-Phare7-Sorbet-Lynx-Opale” sticks in your head, and holds.",
-            ),
-            "pink",
-        ),
-        (
-            "shield",
-            t("Partage post-quantique", "Post-quantum sharing"),
-            t(
-                "Envoyez un secret chiffré pour un seul destinataire avec le protocole v4 de Brocolis 🥦\u{a0}: X25519 + ML-KEM-768, à l'abri des ordinateurs quantiques de demain.",
-                "Send a secret encrypted for a single recipient with the Brocolis 🥦 v4 protocol: X25519 + ML-KEM-768, safe from tomorrow's quantum computers.",
-            ),
-            "violet",
-        ),
-        (
             "vault",
-            t("Un coffre dans le Trousseau", "A vault in the Keychain"),
+            t("Un coffre pour tout", "One vault for everything"),
             t(
-                "Vos clés sont rangées dans le Trousseau iOS, chiffré par l'iPhone, accessibles seulement quand il est déverrouillé, et synchronisées par iCloud seulement si vous l'activez.",
-                "Your keys live in the iOS Keychain, encrypted by the iPhone, readable only while it is unlocked, and synced through iCloud only if you turn it on.",
+                "Identifiants, cartes, notes, codes, clés et documents, chacun chiffré à part. Une erreur\u{202f}? La corbeille garde trente jours, l'historique vingt versions.",
+                "Logins, cards, notes, codes, keys and documents, each encrypted on its own. A mistake? The trash keeps thirty days, the history twenty versions.",
             ),
             "gold",
         ),
         (
             "faceid",
-            t("Face ID et Touch ID", "Face ID and Touch ID"),
+            t("Remplir sans taper", "Fill in without typing"),
             t(
-                "Le coffre s'ouvre avec votre visage, votre doigt ou le code de l'appareil, et se referme dès que l'app passe en arrière-plan.",
-                "The vault opens with your face, your finger or the device passcode, and locks again as soon as the app goes to the background.",
-            ),
-            "ember",
-        ),
-        (
-            "gauge",
-            t("Analyse de robustesse", "Strength analysis"),
-            t(
-                "Entropie, suites, répétitions, mots de passe les plus courants et temps de cassage estimé\u{a0}: sachez ce que valent vos anciens mots de passe.",
-                "Entropy, runs, repeats, the most common passwords and an estimated time to crack: know what your old passwords are worth.",
+                "Mots de passe, passkeys et codes de validation sont proposés dans Safari et vos apps, puis remplis après Face ID, Touch ID ou le code.",
+                "Passwords, passkeys and verification codes are offered in Safari and your apps, then filled in after Face ID, Touch ID or the passcode.",
             ),
             "pink",
         ),
         (
-            "clipboard",
-            t("Presse-papiers éphémère", "Self-clearing clipboard"),
+            "gauge",
+            t("Un bilan qui s'explique", "A checkup that explains itself"),
             t(
-                "Ce que vous copiez s'efface tout seul après 30 s, 1 min ou 2 min, et n'est jamais partagé avec vos autres appareils.",
-                "What you copy clears itself after 30 s, 1 min or 2 min, and is never shared with your other devices.",
+                "Un score sur 100 où chaque point perdu est expliqué\u{a0}: mot de passe faible, réutilisé, clé à renouveler, sauvegarde absente. Calculé hors ligne.",
+                "A score out of 100 where every lost point is explained: weak or reused password, key due for renewal, missing backup. Computed offline.",
             ),
             "violet",
         ),
         (
-            "eyeoff",
-            t("Confidentialité totale", "Total privacy"),
+            "lifebuoy",
+            t("Des sauvegardes qu'on vérifie", "Backups you can verify"),
             t(
-                "Aucune requête réseau, aucun compte, aucune donnée collectée, et un écran flouté dans le sélecteur d'apps.",
-                "No network request, no account, no data collected, and a blurred screen in the app switcher.",
+                "Un fichier chiffré sous votre phrase, relu en entier dès qu'il est écrit. Vérifiez-le quand vous voulez, et voyez son contenu avant de restaurer.",
+                "A file encrypted under your passphrase, read back in full as soon as it is written. Verify it whenever you like, and see its content before restoring.",
+            ),
+            "ember",
+        ),
+        (
+            "send",
+            t("Partage post-quantique", "Post-quantum sharing"),
+            t(
+                "Un texte, une entrée ou un fichier, chiffrés pour un seul destinataire avec Brocolis 🥦\u{a0}: X25519 + ML-KEM-768. L'empreinte se compare de vive voix.",
+                "A text, an entry or a file, encrypted for a single recipient with Brocolis 🥦: X25519 + ML-KEM-768. Fingerprints are compared out loud.",
             ),
             "gold",
+        ),
+        (
+            "braces",
+            t("Identités et projets", "Identities and projects"),
+            t(
+                "Clés SSH et de signature, certificats et leurs échéances. Et les secrets de vos projets, par environnement, avec import et export .env.",
+                "SSH and signing keys, certificates and their expiry dates. And your projects' secrets, by environment, with .env import and export.",
+            ),
+            "pink",
+        ),
+        (
+            "eyeoff",
+            t("Discret, à votre mesure", "Discreet, on your terms"),
+            t(
+                "Trois niveaux de confidentialité règlent verrouillage, masquage et presse-papiers. Aucune requête réseau, aucun compte, aucune donnée collectée.",
+                "Three privacy levels set locking, masking and the clipboard. No network request, no account, no data collected.",
+            ),
+            "violet",
         ),
     ];
     section()
@@ -1120,8 +1152,8 @@ fn features(ctx: &Ctx) -> Element {
             t("Fonctionnalités", "Features"),
             t("Tout ce qu'il faut pour des secrets solides.", "Everything you need for solid secrets."),
             t(
-                "Un générateur, un coffre et un analyseur, réunis dans une app rapide, sobre et entièrement hors ligne.",
-                "A generator, a vault and an analyser, together in a fast, quiet, fully offline app.",
+                "Forger, ranger, remplir, partager, sauvegarder\u{a0}: une seule app, qui fait tout sur votre appareil.",
+                "Forge, store, fill in, share, back up: a single app that does it all on your device.",
             ),
         ))
         .child(div().class("features").children(list.into_iter().enumerate().map(
@@ -1146,24 +1178,24 @@ fn steps(ctx: &Ctx) -> Element {
             "dice",
             t("Réglez", "Tune"),
             t(
-                "Choisissez le type de secret, la longueur et les caractères. L'entropie et le niveau se mettent à jour à chaque geste.",
-                "Pick the kind of secret, its length and characters. Entropy and level update with every move.",
+                "Choisissez l'un des neuf modes, ou un profil tout prêt. L'entropie et le niveau se mettent à jour à chaque geste.",
+                "Pick one of the nine modes, or a ready-made profile. Entropy and level update with every move.",
             ),
         ),
         (
             "anvil",
             t("Forgez", "Forge"),
             t(
-                "Un tap, et le générateur cryptographique de l'iPhone forge un secret neuf, que vous copiez ou forgez encore.",
-                "One tap, and the iPhone's cryptographic generator forges a fresh secret, to copy or forge again.",
+                "Un toucher, et le générateur cryptographique de l'iPhone forge un secret neuf, à copier, à envoyer ou à enregistrer.",
+                "One tap, and the iPhone's cryptographic generator forges a fresh secret, to copy, send or save.",
             ),
         ),
         (
             "vault",
             t("Rangez", "Store"),
             t(
-                "Enregistrez-le dans le coffre avec le site et l'identifiant\u{a0}: il ne ressortira qu'avec Face ID.",
-                "Save it in the vault with the site and username: it only comes out again with Face ID.",
+                "Enregistrez-le avec son site et son identifiant\u{a0}: KeyForge le proposera dans Safari et vos apps, après Face ID.",
+                "Save it with its site and username: KeyForge will offer it in Safari and your apps, after Face ID.",
             ),
         ),
     ];
@@ -1202,10 +1234,10 @@ fn generator_section(ctx: &Ctx) -> Element {
                 .class("wrap")
                 .child(section_head(
                     t("Essayez-le ici", "Try it here"),
-                    t("Le moteur de KeyForge, dans votre navigateur.", "KeyForge's engine, in your browser."),
+                    t("Forgez un secret dans votre navigateur.", "Forge a secret in your browser."),
                     t(
-                        "Les mêmes règles que l'app, écrites en Rust et compilées en WebAssembly. Le hasard vient de crypto.getRandomValues\u{a0}: rien ne quitte cet onglet.",
-                        "The same rules as the app, written in Rust and compiled to WebAssembly. Randomness comes from crypto.getRandomValues: nothing leaves this tab.",
+                        "Trois des neuf modes de l'app, avec les mêmes règles de tirage, en Rust compilé en WebAssembly. Le hasard vient de crypto.getRandomValues\u{a0}: rien ne quitte cet onglet.",
+                        "Three of the app's nine modes, with the same drawing rules, in Rust compiled to WebAssembly. Randomness comes from crypto.getRandomValues: nothing leaves this tab.",
                     ),
                 ))
                 .child(
@@ -1228,8 +1260,8 @@ fn analyzer_section(ctx: &Ctx) -> Element {
                 .child(eyebrow(t("Testeur de robustesse", "Strength tester")))
                 .child(split(h2, t("Votre mot de passe tient-il la route\u{202f}?", "Does your password hold up?")))
                 .child(p().class("lead").attr("data-reveal", "").text(t(
-                    "Tapez-le\u{a0}: l'analyse se fait ici, dans votre navigateur, comme dans l'onglet «\u{a0}Analyse\u{a0}» de l'app. Suites, répétitions, mots de passe des fuites célèbres\u{a0}: tout ce qu'un attaquant essaie en premier.",
-                    "Type it: the analysis runs here, in your browser, like the app's “Analysis” tab. Runs, repeats, passwords from famous leaks: everything an attacker tries first.",
+                    "Tapez-le\u{a0}: l'analyse se fait ici, dans votre navigateur. Suites, répétitions, mots de passe les plus courants\u{a0}: ce qu'un attaquant essaie en premier. L'app fait de même, dans «\u{a0}Analyser un mot de passe\u{a0}».",
+                    "Type it: the analysis runs here, in your browser. Runs, repeats, the most common passwords: what an attacker tries first. The app does the same, under “Analyser un mot de passe” (check a password).",
                 )))
                 .child(
                     ul().class("ticks").attr("data-reveal", "").children(
@@ -1296,8 +1328,8 @@ fn quantum_section(ctx: &Ctx) -> Element {
                     t("Post-quantique · Brocolis 🥦 v4", "Post-quantum · Brocolis 🥦 v4"),
                     t("Chiffré pour aujourd'hui, et pour l'ère quantique.", "Encrypted for today, and for the quantum era."),
                     t(
-                        "Un ordinateur quantique casserait les échanges de clés classiques, et des messages enregistrés aujourd'hui pourraient être lus demain. KeyForge chiffre donc avec le protocole v4 de Brocolis 🥦\u{a0}: un échange hybride X25519 + ML-KEM-768, sûr tant que l'un des deux tient.",
-                        "A quantum computer would break classic key exchanges, and messages recorded today could be read tomorrow. So KeyForge encrypts with the Brocolis 🥦 v4 protocol: a hybrid X25519 + ML-KEM-768 exchange, safe as long as either one holds.",
+                        "Un ordinateur quantique casserait les échanges de clés classiques, et des messages enregistrés aujourd'hui pourraient être lus demain. KeyForge chiffre donc ce que vous partagez avec le protocole v4 de Brocolis 🥦\u{a0}: un échange hybride X25519 + ML-KEM-768, sûr tant que l'un des deux tient.",
+                        "A quantum computer would break classic key exchanges, and messages recorded today could be read tomorrow. So KeyForge encrypts what you share with the Brocolis 🥦 v4 protocol: a hybrid X25519 + ML-KEM-768 exchange, safe as long as either one holds.",
                     ),
                 ))
                 .child(
@@ -1338,8 +1370,8 @@ fn quantum_section(ctx: &Ctx) -> Element {
                                     ),
                                 )
                                 .child(p().class("gen__hint").attr("data-reveal", "").text(t(
-                                    "Les jetons [[BROCOLIS:v4:…]] sont ceux des apps Brocolis 🥦 et de l'app KeyForge\u{a0}: brocolis-proto, compilé en WebAssembly, fait tout le travail.",
-                                    "The [[BROCOLIS:v4:…]] tokens are those of the Brocolis 🥦 apps and of the KeyForge app: brocolis-proto, compiled to WebAssembly, does all the work.",
+                                    "Les jetons [[BROCOLIS:v4:…]] sont ceux des apps Brocolis 🥦 et de l'app KeyForge\u{a0}: brocolis-proto, compilé en WebAssembly, fait tout le travail. Pour écrire à cet onglet depuis KeyForge 2, coupez «\u{a0}Continuer la conversation\u{a0}».",
+                                    "The [[BROCOLIS:v4:…]] tokens are those of the Brocolis 🥦 apps and of the KeyForge app: brocolis-proto, compiled to WebAssembly, does all the work. To write to this tab from KeyForge 2, turn off “Continuer la conversation” (continue the conversation).",
                                 )))
                                 .child(
                                     a().class("btn btn--ghost")
@@ -1402,8 +1434,8 @@ fn brocolis_section(ctx: &Ctx) -> Element {
                         .child(eyebrow(t("Scelleur à phrase · v4", "Passphrase sealer · v4")))
                         .child(split(h2, t("Ou scellez-le sous une phrase.", "Or seal it under a passphrase.")))
                         .child(p().class("lead").attr("data-reveal", "").text(t(
-                            "Sans destinataire, une phrase suffit\u{a0}: Argon2id protège une clé de 256 bits, et le texte part en message v4. Tout est symétrique sur 256 bits, donc hors de portée d'un ordinateur quantique. C'est le format de la sauvegarde chiffrée de l'app iOS.",
-                            "Without a recipient, a passphrase is enough: Argon2id protects a 256-bit key, and the text goes out as a v4 message. Everything is symmetric over 256 bits, so out of a quantum computer's reach. It is the format of the iOS app's encrypted backup.",
+                            "Sans destinataire, une phrase suffit\u{a0}: Argon2id protège une clé de 256 bits, et le texte part en message v4. Tout est symétrique sur 256 bits\u{a0}: un ordinateur quantique n'y gagne pas assez pour l'ouvrir. L'outil sert à sceller un texte ici, dans le navigateur\u{202f}; KeyForge 1 sauvegardait ainsi, KeyForge 2 a son propre fichier.",
+                            "Without a recipient, a passphrase is enough: Argon2id protects a 256-bit key, and the text goes out as a v4 message. Everything is symmetric over 256 bits: a quantum computer does not gain enough to open it. This tool seals a text here, in the browser; KeyForge 1 backed up this way, KeyForge 2 has its own file.",
                         )))
                         .child(div().class("chain").children(steps.into_iter().enumerate().map(|(i, (ic, title, body))| {
                             div()
@@ -1446,10 +1478,10 @@ fn security(ctx: &Ctx) -> Element {
         ),
         (
             "lock",
-            t("Chiffré par l'iPhone", "Encrypted by the iPhone"),
+            t("Chiffré entrée par entrée", "Encrypted entry by entry"),
             t(
-                "Le coffre vit dans le Trousseau. Sa clé est confiée à la Secure Enclave, ou à votre trousseau iCloud si vous activez la synchronisation.",
-                "The vault lives in the Keychain. Its key is entrusted to the Secure Enclave, or to your iCloud Keychain if you turn sync on.",
+                "Titre et site compris. Avec le verrouillage biométrique, les clés du coffre sont protégées par la Secure Enclave, même si vous activez iCloud.",
+                "Title and site included. With the biometric lock, the vault's keys are protected by the Secure Enclave, even if you turn iCloud on.",
             ),
         ),
         (
@@ -1464,8 +1496,8 @@ fn security(ctx: &Ctx) -> Element {
             "shield",
             t("Post-quantique", "Post-quantum"),
             t(
-                "Partages et sauvegardes passent par le protocole v4 de Brocolis 🥦\u{a0}: X25519 + ML-KEM-768.",
-                "Shares and backups go through the Brocolis 🥦 v4 protocol: X25519 + ML-KEM-768.",
+                "Ce que vous envoyez passe par le protocole v4 de Brocolis 🥦\u{a0}: X25519 + ML-KEM-768, et seul son destinataire l'ouvre.",
+                "What you send goes through the Brocolis 🥦 v4 protocol: X25519 + ML-KEM-768, and only its recipient can open it.",
             ),
         ),
     ];
@@ -1530,12 +1562,18 @@ fn security(ctx: &Ctx) -> Element {
     )
 }
 
-/// Un écran d'app miniature pour la galerie.
-fn screen(title: &'static str, caption: &'static str, body: Element, i: usize) -> Element {
+/// Un écran d'app miniature pour la galerie : `tab` est son onglet.
+fn screen(
+    l: Lang,
+    tab: usize,
+    title: &'static str,
+    caption: &'static str,
+    body: Element,
+) -> Element {
     figure()
         .class("shot")
         .attr("data-reveal", "")
-        .style(format!("--d:{i}"))
+        .style(format!("--d:{tab}"))
         .child(
             div()
                 .class("phone phone--mini")
@@ -1544,100 +1582,189 @@ fn screen(title: &'static str, caption: &'static str, body: Element, i: usize) -
                     div()
                         .class("phone__screen")
                         .child(div().class("app-bar").child(strong().text(title)))
-                        .child(body),
+                        .child(body)
+                        .child(app_tabs(l, tab)),
                 ),
         )
         .child(figcaption().text(caption))
 }
 
+/// Les cinq onglets de l'app, un écran chacun.
 fn screens(ctx: &Ctx) -> Element {
     let t = |fr, en| ctx.t(fr, en);
-    let vault = div().class("mini-list").children(
-        [
-            ("G", "GitHub", "max@…", true),
-            ("B", t("Banque", "Bank"), "•••• 4821", true),
-            ("M", t("Messagerie", "Mail"), "max@…", false),
-            ("W", t("Wi-Fi maison", "Home Wi-Fi"), "Box-7F2A", false),
-            ("N", "Netflix", "famille@…", false),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (letter, name, sub, fav))| {
-            div()
-                .class("mini-item")
-                .style(format!("--i:{i}"))
-                .child(span().class("mini-item__avatar").text(letter))
-                .child(
-                    span()
-                        .class("mini-item__text")
-                        .child(strong().text(name))
-                        .child(small().text(sub)),
-                )
-                .child(fav.then(|| span().class("mini-item__star").text("★")))
-        }),
-    );
-    let analysis = div()
+    let l = ctx.lang();
+    let checks = |items: Vec<(&'static str, &'static str)>| {
+        div()
+            .class("mini-checks")
+            .children(items.into_iter().enumerate().map(|(i, (ic, s))| {
+                span()
+                    .class(if ic == "check" { "" } else { "is-due" })
+                    .style(format!("--i:{i}"))
+                    .child(icon(ic))
+                    .child(span().text(s))
+            }))
+    };
+    let row = |i: usize, ic: &'static str, name: &'static str, sub: &'static str, end: Element| {
+        div()
+            .class("mini-item")
+            .style(format!("--i:{i}"))
+            .child(span().class("mini-item__avatar").child(icon(ic)))
+            .child(
+                span()
+                    .class("mini-item__text")
+                    .child(strong().text(name))
+                    .child(small().text(sub)),
+            )
+            .child(end)
+    };
+    let score = div()
         .class("mini-gauge")
         .child(span().class("mini-gauge__arc").html(r#"<svg viewBox="0 0 120 70" aria-hidden="true"><path class="mini-gauge__bg" d="M10 62a50 50 0 0 1 100 0" pathLength="1"/><path class="mini-gauge__fg" d="M10 62a50 50 0 0 1 100 0" pathLength="1"/></svg>"#))
-        .child(strong().class("mini-gauge__value").text(t("Forte", "Strong")))
-        .child(div().class("mini-checks").children(
-            [t("12 caractères ou plus", "12+ characters"), t("Symboles", "Symbols"), t("Aucune suite", "No runs"), t("Absent des fuites", "Not leaked")]
-                .into_iter()
-                .enumerate()
-                .map(|(i, s)| span().style(format!("--i:{i}")).child(icon("check")).child(span().text(s))),
-        ));
-    let settings = div().class("mini-settings").children(
-        [
-            (t("Verrouillage biométrique", "Biometric lock"), true),
-            (t("Effacer le presse-papiers", "Clear clipboard"), true),
-            (t("Retours haptiques", "Haptics"), true),
-            (t("Phrase par défaut", "Passphrase by default"), false),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(i, (label, on))| {
-            div()
-                .class("mini-setting")
-                .style(format!("--i:{i}"))
-                .child(span().text(label))
-                .child(span().class(if on { "app-switch is-on" } else { "app-switch" }))
-        }),
+        .child(strong().class("mini-gauge__value").text("93"))
+        .child(small().class("mini-gauge__note").text(t("sur 100 · Solide", "out of 100 · Solid")))
+        .child(checks(vec![
+            ("bolt", t("1 mot de passe réutilisé", "1 reused password")),
+            ("check", t("Sauvegarde vérifiée", "Backup verified")),
+            ("refresh", t("1 clé à renouveler", "1 key to renew")),
+        ]));
+    let star = || span().class("mini-item__star").text("★");
+    let vault = div().class("mini-list").children([
+        row(
+            0,
+            "key",
+            "GitHub",
+            t("Identifiant · code", "Login · code"),
+            star(),
+        ),
+        row(
+            1,
+            "card",
+            t("Carte bleue", "Bank card"),
+            "•••• 4821",
+            star(),
+        ),
+        row(2, "fingerprint", t("Messagerie", "Mail"), "Passkey", span()),
+        row(3, "file", t("Passeport", "Passport"), "Document", span()),
+        row(4, "hash", "STRIPE_KEY", t("Clé d'API", "API key"), span()),
+    ]);
+    let phrase = div().class("mini-list").child(app_modes(l, 1)).child(
+        div()
+            .class("mini-phrase")
+            .child(
+                p().class("app-secret app-secret--phrase")
+                    .attr("data-scramble", "passphrase")
+                    .attr("data-length", "6")
+                    .text(sample(Mode::Passphrase, 6, 11)),
+            )
+            .child(
+                div()
+                    .class("app-meter")
+                    .attr("data-rank", "4")
+                    .children((0..5).map(|i| span().style(format!("--i:{i}")))),
+            )
+            .child(
+                p().class("app-level")
+                    .child(strong().text(t("Forte", "Strong")))
+                    .child(span().text(" · 63 bits")),
+            ),
     );
-    let phrase = div()
-        .class("mini-phrase")
-        .child(
-            p().class("app-secret app-secret--phrase")
-                .attr("data-scramble", "passphrase")
-                .attr("data-length", "4")
-                .text(sample(Mode::Passphrase, 4, 11)),
-        )
-        .child(
-            div()
-                .class("app-meter app-meter--fair")
-                .children((0..5).map(|i| span().style(format!("--i:{i}")))),
-        )
-        .child(
-            p().class("app-level")
-                .child(strong().text(t("Correcte", "Fair")))
-                .child(span().text(" · 40 bits")),
-        );
+    let chevron = || span().class("mini-item__go").text("›");
+    let tools = div().class("mini-list").children([
+        row(
+            0,
+            "badge",
+            t("Identités", "Identities"),
+            t("SSH, signature", "SSH, signing"),
+            chevron(),
+        ),
+        row(
+            1,
+            "people",
+            t("Partage", "Sharing"),
+            t("Contacts, messages", "Contacts, messages"),
+            chevron(),
+        ),
+        row(
+            2,
+            "braces",
+            t("Développeur", "Developer"),
+            t("Projets, .env", "Projects, .env"),
+            chevron(),
+        ),
+        row(
+            3,
+            "lifebuoy",
+            t("Récupération", "Recovery"),
+            t("Sauvegardes", "Backups"),
+            chevron(),
+        ),
+        row(
+            4,
+            "list",
+            t("Journal", "Log"),
+            t("Sur cet appareil", "On this device"),
+            chevron(),
+        ),
+    ]);
+    let switch = || span().class("app-switch is-on");
+    let settings = div().class("mini-list mini-settings").children([
+        row(
+            0,
+            "eyeoff",
+            t("Confidentialité", "Privacy"),
+            t("Niveau Standard", "Standard level"),
+            chevron(),
+        ),
+        row(
+            1,
+            "shield",
+            "Protections",
+            t("Clés, algorithmes", "Keys, algorithms"),
+            chevron(),
+        ),
+        row(
+            2,
+            "cloud",
+            "iCloud",
+            t("Synchronisation coupée", "Sync off"),
+            chevron(),
+        ),
+        row(
+            3,
+            "sun",
+            t("Apparence", "Appearance"),
+            t("Système", "System"),
+            chevron(),
+        ),
+        row(
+            4,
+            "phone",
+            t("Retours haptiques", "Haptics"),
+            t("Activés", "On"),
+            switch(),
+        ),
+    ]);
     section()
         .class("section")
         .id("screens")
         .child(div().class("wrap").child(section_head(
             t("Aperçu", "Preview"),
-            t("Une app sobre, vivante, et à vous.", "A quiet, lively app that is yours."),
-            t("Thème sombre «\u{a0}forge\u{a0}», animations fluides, retours haptiques, Dynamic Type et VoiceOver.", "A dark “forge” theme, fluid animations, haptics, Dynamic Type and VoiceOver."),
+            t("Cinq onglets, tout à portée de main.", "Five tabs, everything within reach."),
+            t(
+                "En clair ou en sombre, avec des onglets sur iPhone et une barre latérale sur iPad. Illustrations\u{a0}: les données sont inventées.",
+                "In light or dark, with tabs on iPhone and a sidebar on iPad. Illustrations: the data is made up, and the app itself is in French.",
+            ),
         )))
         .child(
             div()
                 .class("shots")
                 .attr("data-drag", "")
                 .attr("data-cursor", t("Glisser", "Drag"))
-                .child(screen(t("Phrase de passe", "Passphrase"), t("Des phrases faciles à retenir", "Phrases that are easy to remember"), phrase, 0))
-                .child(screen(t("Coffre", "Vault"), t("Le coffre, derrière Face ID", "The vault, behind Face ID"), vault, 1))
-                .child(screen(t("Analyse", "Analysis"), t("L'analyse de vos anciens mots de passe", "Checking your old passwords"), analysis, 2))
-                .child(screen(t("Réglages", "Settings"), t("Des réglages simples", "Simple settings"), settings, 3)),
+                .child(screen(l, 0, t("Accueil", "Home"), t("La première chose à corriger", "The first thing to fix"), score))
+                .child(screen(l, 1, t("Coffre", "Vault"), t("Bien plus que des mots de passe", "Much more than passwords"), vault))
+                .child(screen(l, 2, t("Générateur", "Generator"), t("Neuf sortes de secrets", "Nine kinds of secrets"), phrase))
+                .child(screen(l, 3, t("Outils", "Tools"), t("Clés, partage, sauvegardes", "Keys, sharing, backups"), tools))
+                .child(screen(l, 4, t("Réglages", "Settings"), t("Trois niveaux de confidentialité", "Three privacy levels"), settings)),
         )
 }
 
@@ -1751,8 +1878,8 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
                 "Are my passwords sent anywhere?",
             ),
             t(
-                "Pas sans votre accord. L'app ne fait aucune requête réseau, et le coffre reste par défaut dans le Trousseau de votre iPhone. Si vous activez la synchronisation dans les réglages, iOS le transporte vers vos autres appareils par votre trousseau iCloud, chiffré de bout en bout par Apple\u{202f}; le coffre y reste scellé par Brocolis 🥦, et sa clé y passe aussi. Il n'existe ni compte ni serveur KeyForge.",
-                "Not without your consent. The app makes no network request, and by default the vault stays in your iPhone's Keychain. If you turn sync on in the settings, iOS carries it to your other devices through your iCloud Keychain, end-to-end encrypted by Apple; the vault stays sealed by Brocolis 🥦 there, and its key goes through it too. There is no KeyForge account or server.",
+                "Pas sans votre accord. L'app ne fait aucune requête réseau et, par défaut, le coffre reste sur votre appareil. Si vous activez la synchronisation dans les réglages, iOS transporte vos entrées vers vos autres appareils par votre trousseau iCloud, chiffré de bout en bout par Apple. Chaque élément y est scellé par KeyForge, sous une clé réservée à cet usage\u{202f}; celles du coffre restent sur l'appareil. Il n'existe ni compte ni serveur KeyForge.",
+                "Not without your consent. The app makes no network request and, by default, the vault stays on your device. If you turn sync on in the settings, iOS carries your entries to your other devices through your iCloud Keychain, end-to-end encrypted by Apple. Each item is sealed there by KeyForge, under a key reserved for that purpose; the vault's own keys stay on the device. There is no KeyForge account or server.",
             ),
         ),
         (
@@ -1761,15 +1888,15 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
                 "What happens if I lose my iPhone?",
             ),
             t(
-                "Le coffre reste chiffré et inaccessible sans votre visage, votre doigt ou votre code. Avec la synchronisation iCloud, vous le retrouvez sur vos autres appareils. Sans elle (elle est coupée par défaut), il est perdu avec l'iPhone\u{a0}: gardez ailleurs, en lieu sûr, une sauvegarde chiffrée ou une copie de vos accès les plus importants.",
-                "The vault stays encrypted and out of reach without your face, finger or passcode. With iCloud sync, you find it again on your other devices. Without it (it is off by default), the vault is lost with the iPhone: keep an encrypted backup, or a copy of your most important logins, somewhere safe.",
+                "Le coffre reste chiffré. Avec le verrouillage biométrique, activé par défaut, il ne s'ouvre qu'avec votre visage, votre doigt ou le code de l'appareil\u{a0}: qui connaît ce code peut l'ouvrir. Une sauvegarde complète, chiffrée et gardée ailleurs, vous rend le coffre sur un autre iPhone. La synchronisation iCloud, coupée par défaut, y ramène vos entrées, mais ni vos documents, ni vos identités. Sans l'une ni l'autre, le coffre est perdu avec l'appareil.",
+                "The vault stays encrypted. With the biometric lock, on by default, it only opens with your face, your finger or the device passcode: whoever knows that passcode can open it. A complete, encrypted backup, kept elsewhere, brings the vault back on another iPhone. iCloud sync, off by default, brings your entries back, but neither your documents nor your identities. Without either, the vault is lost with the device.",
             ),
         ),
         (
             t("Qu'est-ce que l'entropie\u{202f}?", "What is entropy?"),
             t(
-                "C'est la mesure, en bits, du nombre d'essais qu'il faudrait pour deviner un secret\u{a0}: chaque bit double le travail. Au-delà de 60 bits un secret est fort, au-delà de 128 il est hors de portée de toute attaque connue.",
-                "It measures, in bits, how many guesses it would take to find a secret: every bit doubles the work. Above 60 bits a secret is strong, above 128 it is out of reach of any known attack.",
+                "C'est la mesure, en bits, du nombre d'essais qu'il faudrait pour deviner un secret\u{a0}: chaque bit double le travail. Au-delà de 60 bits un secret est fort, au-delà de 128 l'essayer en entier est hors de portée.",
+                "It measures, in bits, how many guesses it would take to find a secret: every bit doubles the work. Above 60 bits a secret is strong, above 128 trying them all is out of reach.",
             ),
         ),
         (
@@ -1788,8 +1915,18 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
                 "Which devices are supported?",
             ),
             t(
-                "Les iPhone et iPad sous iOS 17 ou plus récent. Ce site, lui, s'installe comme une app web sur n'importe quel appareil et fonctionne hors ligne.",
-                "iPhone and iPad running iOS 17 or later. This website installs as a web app on any device and works offline.",
+                "Les iPhone et iPad sous iOS 17 ou plus récent. Quelques fonctions demandent davantage\u{a0}: les codes de validation au-dessus du clavier, iOS 18\u{202f}; le transfert vers Mots de passe, iOS 26\u{202f}; l'enregistrement depuis Safari, iOS 26.2. Ce site, lui, s'installe comme une app web et fonctionne hors ligne.",
+                "iPhone and iPad running iOS 17 or later. A few features need more: verification codes above the keyboard, iOS 18; transfer to the Passwords app, iOS 26; saving from Safari, iOS 26.2. The app's interface is in French. This website, for its part, installs as a web app and works offline.",
+            ),
+        ),
+        (
+            t(
+                "Que devient mon coffre de KeyForge 1\u{202f}?",
+                "What happens to my KeyForge 1 vault?",
+            ),
+            t(
+                "À la première ouverture, KeyForge 2 le reprend sous une seule authentification, relit chaque entrée et rend compte. L'ancien coffre reste en place tant que le nouveau n'a pas été vérifié, puis rouvert à un autre lancement. Vos anciennes sauvegardes se restaurent toujours.",
+                "On first launch, KeyForge 2 carries it over with a single authentication, reads every entry back and reports. The old vault stays in place until the new one has been verified, then reopened on a later launch. Your older backups can still be restored.",
             ),
         ),
         (
@@ -1815,15 +1952,15 @@ pub fn faq_items(lang: Lang) -> Vec<(&'static str, &'static str)> {
         (
             t("Qu'est-ce que Brocolis 🥦\u{202f}?", "What is Brocolis 🥦?"),
             t(
-                "Le projet de chiffrement post-quantique auquel KeyForge confie ses formats\u{a0}: protocole v4 (X25519 + ML-KEM-768, triple cliquet, en-têtes chiffrés), clés protégées par Argon2id, avec une implémentation de référence en Rust et des vecteurs de test. Le site utilise directement sa crate, l'app iOS en reproduit les octets\u{a0}: leurs messages sont lisibles par les apps Brocolis.",
-                "The post-quantum encryption project KeyForge hands its formats to: the v4 protocol (X25519 + ML-KEM-768, triple ratchet, encrypted headers), Argon2id-protected keys, with a reference implementation in Rust and test vectors. The website uses its crate directly, the iOS app reproduces its bytes: their messages are readable by the Brocolis apps.",
+                "Le projet de chiffrement post-quantique auquel KeyForge confie ses partages\u{a0}: protocole v4 (X25519 + ML-KEM-768, triple cliquet, en-têtes chiffrés), clés protégées par Argon2id, avec une implémentation de référence en Rust et des vecteurs de test. Le site et l'app se servent tous deux de sa crate\u{a0}: les textes qu'ils chiffrent s'ouvrent aussi dans les apps Brocolis.",
+                "The post-quantum encryption project KeyForge hands its sharing to: the v4 protocol (X25519 + ML-KEM-768, triple ratchet, encrypted headers), Argon2id-protected keys, with a reference implementation in Rust and test vectors. The website and the app both use its crate: the texts they encrypt also open in the Brocolis apps.",
             ),
         ),
         (
             t("Le code est-il public\u{202f}?", "Is the code public?"),
             t(
-                "Le site et l'application sont développés dans le dépôt GitHub du projet\u{a0}: vous pouvez y lire le code, suivre les versions et signaler un problème.",
-                "The website and the app are developed in the project's GitHub repository: read the code, follow releases and report issues there.",
+                "Le site et l'application sont développés dans le dépôt GitHub du projet\u{a0}: vous pouvez y lire le code, suivre les versions et signaler un problème. Aucun auditeur indépendant ne l'a encore examiné.",
+                "The website and the app are developed in the project's GitHub repository: read the code, follow releases and report issues there. No independent auditor has examined it yet.",
             ),
         ),
     ]
@@ -1929,8 +2066,8 @@ fn home(ctx: &Ctx) -> Page {
         ctx,
         ctx.t("KeyForge · Forgez des clés incassables", "KeyForge · Forge unbreakable keys"),
         ctx.t(
-            "KeyForge, l'app iPhone qui génère des mots de passe, phrases de passe et codes PIN incassables, les range derrière Face ID et analyse leur robustesse. Hors ligne, sans compte.",
-            "KeyForge, the iPhone app that generates unbreakable passwords, passphrases and PIN codes, keeps them behind Face ID and checks their strength. Offline, no account.",
+            "KeyForge, l'app iPhone et iPad qui forge vos mots de passe et garde passkeys, codes, documents et clés dans un coffre chiffré, derrière Face ID. Sans compte ni serveur.",
+            "KeyForge, the iPhone and iPad app that forges your passwords and keeps passkeys, codes, documents and keys in an encrypted vault, behind Face ID. No account, no server.",
         ),
         content,
     )

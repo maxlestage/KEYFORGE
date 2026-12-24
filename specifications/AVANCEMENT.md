@@ -34,12 +34,14 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       entièrement verte sur Xcode 27 (iOS 27.2) au commit 05dc03f. Rien n'a tourné sur un vrai appareil.
 - [x] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Relus, et regardés en captures : iPhone, très grand texte, vrai simulateur d'iPad.
+- [x] 10. Build TestFlight 115 (version 1.0, commit 05dc03f) reçu par App Store Connect le 24 décembre ; site,
+      feuille de route et documentation à jour pour KeyForge 2. Les retouches d'après (textes entiers sur iPad)
+      partiront avec le prochain build.
 
 896 tests passent dans l'espace de travail le 24 décembre.
 
 ## À faire
-- [ ] 10. Build TestFlight 115 (commit 05dc03f) demandé, pas encore accepté ; textes du site prêts, à publier
-      avec lui.
+Rien d'autre que ce qui revient au propriétaire.
 
 ## Revient au propriétaire
 - Essais sur un vrai iPhone et un vrai iPad (Secure Enclave, Face ID, remplissage automatique).

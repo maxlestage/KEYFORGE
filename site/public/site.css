@@ -39,6 +39,22 @@
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --wrap: 1200px;
   --nav-h: 72px;
+  /* L'app dessinée dans les téléphones : les couleurs de son thème, sombre puis clair. */
+  --app-bg: #0b0a12;
+  --app-glow: rgba(124, 92, 255, 0.25);
+  --app-card: #15131f;
+  --app-well: rgba(255, 255, 255, 0.06);
+  --app-line: rgba(255, 255, 255, 0.1);
+  --app-fg: #f4f1ff;
+  --app-fg-2: #c9c3dd;
+  --app-muted: #9089a8;
+  --app-off: rgba(255, 255, 255, 0.16);
+  --app-ember: #ff6b2c;
+  --app-gold: #ffb547;
+  --app-pink: #ffd2e5;
+  --app-violet: #a995ff;
+  --app-green: #35d39a;
+  --app-fair: #f5c542;
   color-scheme: dark;
 }
 
@@ -53,6 +69,21 @@
   --fg-2: #3d3652;
   --muted: #6b6480;
   --shadow: 0 30px 70px -34px rgba(40, 20, 60, 0.35);
+  --app-bg: #fbf8f4;
+  --app-glow: rgba(124, 92, 255, 0.14);
+  --app-card: #ffffff;
+  --app-well: #f4efe8;
+  --app-line: rgba(22, 18, 31, 0.12);
+  --app-fg: #16121f;
+  --app-fg-2: #3d3652;
+  --app-muted: #5c5570;
+  --app-off: rgba(22, 18, 31, 0.22);
+  --app-ember: #b03806;
+  --app-gold: #744b00;
+  --app-pink: #b4236a;
+  --app-violet: #5b3fd9;
+  --app-green: #15773a;
+  --app-fair: #755e00;
   color-scheme: light;
 }
 
@@ -68,6 +99,21 @@
     --fg-2: #3d3652;
     --muted: #6b6480;
     --shadow: 0 30px 70px -34px rgba(40, 20, 60, 0.35);
+    --app-bg: #fbf8f4;
+    --app-glow: rgba(124, 92, 255, 0.14);
+    --app-card: #ffffff;
+    --app-well: #f4efe8;
+    --app-line: rgba(22, 18, 31, 0.12);
+    --app-fg: #16121f;
+    --app-fg-2: #3d3652;
+    --app-muted: #5c5570;
+    --app-off: rgba(22, 18, 31, 0.22);
+    --app-ember: #b03806;
+    --app-gold: #744b00;
+    --app-pink: #b4236a;
+    --app-violet: #5b3fd9;
+    --app-green: #15773a;
+    --app-fair: #755e00;
     color-scheme: light;
   }
 }
@@ -1395,6 +1441,7 @@ a:focus-visible .roll__in > span {
 /* ----- Téléphone (2D) ------------------------------------------------------------------- */
 
 .phone-wrap {
+  container: phone / inline-size;
   position: relative;
   width: min(330px, 78vw);
   animation: float 7s ease-in-out infinite;
@@ -1449,11 +1496,11 @@ a:focus-visible .roll__in > span {
   overflow: hidden;
   border-radius: 41px;
   padding: 52px 16px 16px;
-  background: radial-gradient(120% 60% at 50% 0%, rgba(124, 92, 255, 0.25), transparent 60%), #0b0a12;
-  color: #f4f1ff;
+  background: radial-gradient(120% 60% at 50% 0%, var(--app-glow), transparent 60%), var(--app-bg);
+  color: var(--app-fg);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 11px;
   font-size: 12px;
 }
 
@@ -1471,7 +1518,7 @@ a:focus-visible .roll__in > span {
   width: 30px;
   height: 30px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--app-well);
 }
 
 .app-bar__lock .icon {
@@ -1492,9 +1539,13 @@ a:focus-visible .roll__in > span {
   position: relative;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  grid-auto-rows: var(--cell);
+  --cell: 28px;
   padding: 3px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.07);
+  border-radius: 14px;
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
+  color: var(--app-muted);
   font-size: 10.5px;
   font-weight: 700;
   text-align: center;
@@ -1503,20 +1554,24 @@ a:focus-visible .roll__in > span {
 .app-seg span {
   position: relative;
   z-index: 1;
-  padding: 6px 2px;
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+  transition: color 0.4s var(--ease);
 }
 
 .app-seg__ink {
   position: absolute !important;
-  inset: 3px auto 3px 3px;
+  inset: 3px auto auto 3px;
+  z-index: 0 !important;
   width: calc((100% - 6px) / 3);
-  padding: 0 !important;
-  border-radius: 9px;
+  height: var(--cell);
+  border-radius: 11px;
   background: var(--forge);
   transition: translate 0.6s var(--ease);
 }
 
-/* L'onglet actif suit le secret affiché (piloté par le bundle WebAssembly). */
+/* Le mode actif suit le secret affiché (piloté par le bundle WebAssembly). */
 .app-seg[data-step="1"] .app-seg__ink {
   translate: 100% 0;
 }
@@ -1525,26 +1580,32 @@ a:focus-visible .roll__in > span {
   translate: 200% 0;
 }
 
+.app-seg[data-step="0"] span:nth-child(2),
+.app-seg[data-step="1"] span:nth-child(3),
+.app-seg[data-step="2"] span:nth-child(4) {
+  color: #fff;
+}
+
 .app-card {
   display: grid;
   gap: 10px;
   padding: 14px;
   border-radius: 18px;
-  background: #15131f;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
 }
 
 .app-secret {
   font: 700 15px/1.3 var(--mono);
   letter-spacing: 0.03em;
-  color: var(--gold);
+  color: var(--app-gold);
   overflow-wrap: anywhere;
   min-height: 2.6em;
 }
 
 .app-secret--phrase {
   font-size: 13px;
-  color: #ffd2e5;
+  color: var(--app-pink);
 }
 
 .app-meter {
@@ -1556,7 +1617,7 @@ a:focus-visible .roll__in > span {
 .app-meter span {
   height: 5px;
   border-radius: 5px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--app-off);
   overflow: hidden;
   position: relative;
 }
@@ -1565,18 +1626,25 @@ a:focus-visible .roll__in > span {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--green);
-  transform: scaleX(0);
+  background: var(--app-green);
   transform-origin: 0 50%;
   animation: meter-fill 3.2s var(--ease) calc(var(--i) * 120ms) infinite;
 }
 
-.app-meter--fair span:nth-child(n + 4)::after {
-  background: transparent;
+.app-meter--fair span::after {
+  background: var(--app-fair);
 }
 
-.app-meter--fair span::after {
-  background: #f5c542;
+.app-meter--fair + .app-level strong {
+  color: var(--app-fair);
+}
+
+/* Autant de barres que le niveau en compte. */
+.app-meter[data-rank="1"] span:nth-child(n + 2)::after,
+.app-meter[data-rank="2"] span:nth-child(n + 3)::after,
+.app-meter[data-rank="3"] span:nth-child(n + 4)::after,
+.app-meter[data-rank="4"] span:nth-child(n + 5)::after {
+  background: transparent;
 }
 
 @keyframes meter-fill {
@@ -1587,32 +1655,32 @@ a:focus-visible .roll__in > span {
 
 .app-level {
   font-size: 11px;
-  color: #c9c3dd;
+  color: var(--app-fg-2);
 }
 
 .app-level strong {
-  color: var(--green);
+  color: var(--app-green);
 }
 
 .app-row {
   display: grid;
   gap: 8px;
   font-weight: 600;
-  color: #c9c3dd;
+  color: var(--app-fg-2);
 }
 
 .app-slider {
   position: relative;
   height: 6px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--app-off);
 }
 
 .app-slider::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
-  width: var(--w, 50%);
+  width: 62%;
   border-radius: inherit;
   background: var(--forge);
   animation: slide-w 6s var(--ease) infinite;
@@ -1621,6 +1689,7 @@ a:focus-visible .roll__in > span {
 .app-slider span {
   position: absolute;
   top: 50%;
+  left: 62%;
   width: 18px;
   height: 18px;
   margin: -9px 0 0 -9px;
@@ -1652,7 +1721,7 @@ a:focus-visible .roll__in > span {
   align-items: center;
   padding: 8px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--app-well);
   font: 700 11px var(--mono);
 }
 
@@ -1661,7 +1730,7 @@ a:focus-visible .roll__in > span {
   width: 26px;
   height: 15px;
   border-radius: 15px;
-  background: rgba(255, 255, 255, 0.15);
+  background: var(--app-off);
   flex: none;
 }
 
@@ -1678,15 +1747,17 @@ a:focus-visible .roll__in > span {
 }
 
 .app-toggle .app-switch {
+  background: var(--app-ember);
   animation: switch-bg 5s var(--ease) calc(var(--i) * 400ms) infinite;
 }
 
 .app-toggle .app-switch::after {
+  translate: 11px 0;
   animation: switch-dot 5s var(--spring) calc(var(--i) * 400ms) infinite;
 }
 
 .app-switch.is-on {
-  background: var(--ember);
+  background: var(--app-ember);
 }
 
 .app-switch.is-on::after {
@@ -1694,9 +1765,9 @@ a:focus-visible .roll__in > span {
 }
 
 @keyframes switch-bg {
-  0%, 15%, 100% { background: var(--ember); }
-  25%, 45% { background: rgba(255, 255, 255, 0.15); }
-  55% { background: var(--ember); }
+  0%, 15%, 100% { background: var(--app-ember); }
+  25%, 45% { background: var(--app-off); }
+  55% { background: var(--app-ember); }
 }
 
 @keyframes switch-dot {
@@ -1705,27 +1776,66 @@ a:focus-visible .roll__in > span {
   55% { translate: 11px 0; }
 }
 
-.app-buttons {
+/* Copier, forger, enregistrer, envoyer. */
+.app-acts {
   display: grid;
-  grid-template-columns: 1.3fr 1fr;
-  gap: 8px;
-  margin-top: auto;
-}
-
-.app-btn {
-  display: inline-flex;
-  justify-content: center;
+  grid-template-columns: repeat(4, 1fr);
   align-items: center;
-  gap: 6px;
-  padding: 11px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.08);
-  font-weight: 800;
+  justify-items: center;
 }
 
-.app-btn--main {
-  background: var(--forge);
+.app-act {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--app-fg-2);
+}
+
+.app-act__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
+  color: var(--app-gold);
+}
+
+.app-act:first-child .app-act__icon {
   animation: press 4.5s var(--ease) infinite;
+}
+
+.app-act:nth-child(3) .app-act__icon { color: var(--app-violet); }
+.app-act:nth-child(4) .app-act__icon { color: var(--app-pink); }
+
+.app-act .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.app-forge {
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: var(--forge);
+  color: #fff;
+  box-shadow: 0 8px 22px -6px rgba(255, 46, 126, 0.6);
+}
+
+.app-forge .icon {
+  width: 22px;
+  height: 22px;
+  animation: forge-turn 4.5s var(--ease) infinite;
+}
+
+@keyframes forge-turn {
+  0%, 25% { rotate: 0deg; }
+  45%, 100% { rotate: 360deg; }
 }
 
 @keyframes press {
@@ -1736,21 +1846,20 @@ a:focus-visible .roll__in > span {
 .app-toast {
   position: absolute;
   left: 50%;
-  bottom: 118px;
+  bottom: 74px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
   border-radius: 999px;
-  background: rgba(53, 211, 154, 0.16);
-  border: 1px solid rgba(53, 211, 154, 0.4);
-  color: #b8ffe1;
+  background: color-mix(in srgb, var(--app-green) 18%, var(--app-card));
+  border: 1px solid color-mix(in srgb, var(--app-green) 45%, transparent);
+  color: var(--app-green);
   font-weight: 700;
   font-size: 10.5px;
   white-space: nowrap;
   translate: -50% -30px;
   opacity: 0;
-  backdrop-filter: blur(10px);
   animation: toast 4.5s var(--spring) infinite;
 }
 
@@ -1770,7 +1879,7 @@ a:focus-visible .roll__in > span {
   font-weight: 800;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: #9089a8;
+  color: var(--app-muted);
 }
 
 .app-history__row {
@@ -1779,43 +1888,60 @@ a:focus-visible .roll__in > span {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--app-well);
   font-size: 10.5px;
   animation: item-in 6s var(--ease) calc(var(--i) * 200ms) infinite;
 }
 
 .app-history__row code {
-  color: #ffd2e5;
+  color: var(--app-pink);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .app-history__row span {
-  color: #9089a8;
+  color: var(--app-muted);
   white-space: nowrap;
 }
 
 .app-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  padding: 8px 4px 2px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  grid-template-columns: repeat(5, 1fr);
+  margin: auto -6px 0;
+  padding-top: 9px;
+  border-top: 1px solid var(--app-line);
 }
 
 .app-tab {
   display: grid;
-  place-items: center;
-  color: rgba(255, 255, 255, 0.4);
+  justify-items: center;
+  gap: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--app-muted);
 }
 
 .app-tab.is-on {
-  color: var(--ember);
+  color: var(--app-ember);
 }
 
 .app-tab .icon {
   width: 18px;
   height: 18px;
+}
+
+/* Un petit téléphone garde l'essentiel : la barre d'onglets reste entière. */
+@container phone (max-width: 316px) {
+  .app-history { display: none; }
+}
+
+@container phone (max-width: 270px) {
+  .phone__screen { padding: 48px 13px 14px; gap: 9px; }
+  .app-seg { --cell: 25px; font-size: 9.5px; }
+  .app-act { font-size: 8.5px; }
+  .app-row { display: none; }
+  .app-tab { font-size: 8px; }
 }
 
 .float {
@@ -1846,7 +1972,7 @@ a:focus-visible .roll__in > span {
 
 .float--a { left: -40%; top: 0; }
 .float--b { right: -32%; top: 48%; animation-delay: -2s; }
-.float--c { left: -36%; bottom: -2%; animation-delay: -4s; }
+.float--c { left: -42%; bottom: -2%; animation-delay: -4s; }
 
 @keyframes bob {
   50% { translate: 0 -12px; }
@@ -3548,13 +3674,15 @@ input[type="range"]:active::-webkit-slider-thumb {
 
 .phone--mini::before {
   opacity: 0.14;
+  animation: none;
 }
 
 .phone--mini {
   width: 250px;
-  aspect-ratio: 9 / 16;
+  aspect-ratio: 9 / 17.4;
   border-radius: 42px;
   padding: 10px;
+  box-shadow: 0 0 0 1.5px #3a3550, var(--shadow);
   transition: translate 0.6s var(--ease), rotate 0.6s var(--ease);
 }
 
@@ -3574,7 +3702,17 @@ input[type="range"]:active::-webkit-slider-thumb {
 
 .phone--mini .phone__screen {
   border-radius: 33px;
-  padding: 46px 14px 14px;
+  padding: 46px 13px 12px;
+  gap: 10px;
+}
+
+.phone--mini .app-tab {
+  font-size: 8px;
+}
+
+.phone--mini .app-seg {
+  --cell: 26px;
+  font-size: 9.5px;
 }
 
 .phone--mini .phone__island {
@@ -3591,10 +3729,11 @@ input[type="range"]:active::-webkit-slider-thumb {
 .mini-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px;
-  border-radius: 14px;
-  background: #15131f;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 13px;
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
   animation: item-in 4s var(--ease) calc(var(--i) * 120ms) infinite;
 }
 
@@ -3611,22 +3750,33 @@ input[type="range"]:active::-webkit-slider-thumb {
   height: 30px;
   border-radius: 10px;
   background: var(--forge);
-  font-weight: 900;
+  color: #fff;
   flex: none;
+}
+
+.mini-item__avatar .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .mini-item__text {
   display: grid;
   flex: 1;
+  min-width: 0;
   line-height: 1.3;
 }
 
 .mini-item__text small {
-  color: #9089a8;
+  color: var(--app-muted);
+}
+
+.mini-item__go {
+  color: var(--app-muted);
+  font-size: 17px;
 }
 
 .mini-item__star {
-  color: var(--gold);
+  color: var(--app-gold);
   animation: twinkle 2s ease-in-out infinite;
 }
 
@@ -3636,37 +3786,43 @@ input[type="range"]:active::-webkit-slider-thumb {
   gap: 4px;
 }
 
-.mini-gauge svg {
+.mini-gauge__arc svg {
   width: 150px;
   overflow: visible;
 }
 
-.mini-gauge path {
+.mini-gauge__arc path {
   fill: none;
   stroke-width: 10;
   stroke-linecap: round;
 }
 
 .mini-gauge__bg {
-  stroke: rgba(255, 255, 255, 0.1);
+  stroke: var(--app-off);
 }
 
 .mini-gauge__fg {
-  stroke: var(--green);
+  stroke: var(--app-green);
   stroke-dasharray: 1;
   animation: gauge 4s var(--ease) infinite;
 }
 
 @keyframes gauge {
   0% { stroke-dashoffset: 1; }
-  40%, 85% { stroke-dashoffset: 0.22; }
+  40%, 85% { stroke-dashoffset: 0.07; }
   100% { stroke-dashoffset: 1; }
 }
 
 .mini-gauge__value {
-  margin-top: -24px;
-  font-size: 18px;
-  color: var(--green);
+  margin-top: -40px;
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--app-green);
+}
+
+.mini-gauge__note {
+  font-size: 11px;
+  color: var(--app-muted);
 }
 
 .mini-checks {
@@ -3682,37 +3838,26 @@ input[type="range"]:active::-webkit-slider-thumb {
   gap: 8px;
   padding: 8px 10px;
   border-radius: 12px;
-  background: #15131f;
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
   animation: item-in 4s var(--ease) calc(var(--i) * 150ms) infinite;
 }
 
 .mini-checks .icon {
   width: 14px;
   height: 14px;
-  color: var(--green);
+  color: var(--app-green);
 }
 
-.mini-settings {
-  display: grid;
-  gap: 8px;
+.mini-checks .is-due .icon {
+  color: var(--app-ember);
 }
 
-.mini-setting {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 10px;
-  border-radius: 14px;
-  background: #15131f;
-  font-weight: 600;
-}
-
-.mini-setting .app-switch {
+.mini-settings .app-switch {
   animation: switch-bg 5s var(--ease) calc(var(--i) * 500ms) infinite;
 }
 
-.mini-setting .app-switch::after {
+.mini-settings .app-switch::after {
   animation: switch-dot 5s var(--spring) calc(var(--i) * 500ms) infinite;
 }
 
@@ -3721,7 +3866,8 @@ input[type="range"]:active::-webkit-slider-thumb {
   gap: 12px;
   padding: 14px;
   border-radius: 18px;
-  background: #15131f;
+  background: var(--app-card);
+  border: 1px solid var(--app-line);
 }
 
 /* ----- Avant / après -------------------------------------------------------------------- */
@@ -5042,10 +5188,6 @@ input[type="range"]:active::-webkit-slider-thumb {
   .hero__visual {
     margin-top: 40px;
   }
-
-  .float--a { left: -8%; }
-  .float--b { right: -8%; }
-  .float--c { left: -4%; }
 
   .doc-layout {
     grid-template-columns: 1fr;
