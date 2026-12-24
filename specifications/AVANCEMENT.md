@@ -34,12 +34,12 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 896 tests passent dans l'espace de travail le 24 décembre.
 
 ## À faire
-- [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite,
-      relue, compilée par Xcode ; tous les tests passent sur simulateur (iOS 26.5, commit 07aee4a). Reste la CI
-      sur Xcode 27 et le simulateur d'iPad.
+- [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite et
+      relue. CI iOS entièrement verte sur Xcode 27 (iOS 27.2) et vrai simulateur d'iPad au commit dfd8efc ;
+      reste la même chose pour la version avec la reprise des identifiants.
 - [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
-      Écrits, relus, et regardés une première fois en captures (défauts corrigés). Reste à revoir les captures
-      suivantes, dont celles d'un vrai simulateur d'iPad.
+      Écrits, relus, et regardés en captures, iPad compris (défauts corrigés). Reste à voir ceux de la reprise
+      des identifiants.
 - [ ] 10. Documentation, `APP_STORE.md`, textes du site ; CI entièrement verte ; build TestFlight.
 
 ## Revient au propriétaire

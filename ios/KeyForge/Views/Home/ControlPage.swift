@@ -73,8 +73,9 @@ struct ControlPage<Main: View, Side: View>: View {
             : AnyLayout(VStackLayout(spacing: 18))
         ScrollView {
             layout {
-                VStack(spacing: 18) { main }.frame(maxWidth: .infinity)
-                VStack(spacing: 18) { side }.frame(maxWidth: .infinity)
+                // Chaque colonne garde sa hauteur : côte à côte, un texte y perdrait sinon sa dernière ligne.
+                VStack(spacing: 18) { main }.frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 18) { side }.frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true)
             }
             .padding(20)
             .frame(maxWidth: isWide ? 1_160 : Theme.columnWidth)

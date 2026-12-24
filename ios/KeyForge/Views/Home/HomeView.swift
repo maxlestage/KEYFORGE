@@ -121,6 +121,7 @@ private struct ScoreCard: View {
                             Text(summary(security))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

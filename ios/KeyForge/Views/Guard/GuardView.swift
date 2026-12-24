@@ -325,7 +325,9 @@ private struct BlindSpotsCard: View {
         ForgeSection(title: "Ce que KeyForge ne peut pas savoir", symbol: "eye.slash.fill") {
             ForEach(Self.spots, id: \.self) { spot in
                 Label {
-                    Text(spot).foregroundStyle(Color.textSecondary)
+                    Text(spot)
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "questionmark.circle").foregroundStyle(Color.violet)
                 }
@@ -334,6 +336,7 @@ private struct BlindSpotsCard: View {
             Text("KeyForge ne se connecte à rien\u{A0}: un score de 100 veut dire qu'aucun défaut visible d'ici n'a été trouvé.")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Color.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .entrance(delay: 0.1)
     }
