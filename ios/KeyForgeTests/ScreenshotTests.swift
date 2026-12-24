@@ -6,6 +6,9 @@ import XCTest
 /// Les écrans, dessinés dans l'app pendant les tests et joints aux résultats : la CI les
 /// publie (artefact « KeyForge-captures »), pour les regarder sans Mac ni appareil.
 ///
+/// Sur l'iPhone, le clair est à la taille de texte ordinaire et le sombre à la plus grande des tailles
+/// ordinaires, que beaucoup choisissent : chaque écran est vu aux deux.
+///
 /// Le coffre est vrai, ouvert sur un appareil simulé (`FakeDevice`), rempli de données inventées.
 @MainActor
 final class ScreenshotTests: XCTestCase {
@@ -446,7 +449,11 @@ final class ScreenshotTests: XCTestCase {
                 .transaction { $0.animation = nil }
         )
         // Le simulateur est un iPhone : un écran d'iPad se croit large.
-        if shot.size.width >= 700 { host.traitOverrides.horizontalSizeClass = .regular }
+        if shot.size.width >= 700 {
+            host.traitOverrides.horizontalSizeClass = .regular
+        } else if style == .dark {
+            host.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+        }
         window.rootViewController = host
         window.isHidden = false
         window.layoutIfNeeded()
