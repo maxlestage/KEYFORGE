@@ -134,7 +134,7 @@ struct EnvironmentOrderView: View {
 
     var body: some View {
         FormSheet(
-            title: "Ordre des environnements", action: "Enregistrer", canSave: hasChanged, hasChanged: hasChanged,
+            title: "Ordre", action: "Enregistrer", canSave: hasChanged, hasChanged: hasChanged,
             isSorting: true, save: save
         ) {
             Section {

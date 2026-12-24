@@ -30,17 +30,16 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       « Remplacer » ; avancement et arrêt des opérations longues ; identifiants repris depuis l'instantané resté
       dans le trousseau (app réinstallée, coffre abîmé, base plus ancienne) ; favoris en tête dans l'extension.
       Relus en adversaire ; 270 tests de l'app sous Linux, app tuée après chaque geste.
+- [x] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Relue ; CI iOS
+      entièrement verte sur Xcode 27 (iOS 27.2) au commit 05dc03f. Rien n'a tourné sur un vrai appareil.
+- [x] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
+      Relus, et regardés en captures : iPhone, très grand texte, vrai simulateur d'iPad.
 
 896 tests passent dans l'espace de travail le 24 décembre.
 
 ## À faire
-- [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite et
-      relue. CI iOS entièrement verte sur Xcode 27 (iOS 27.2) et vrai simulateur d'iPad au commit dfd8efc ;
-      reste la même chose pour la version avec la reprise des identifiants.
-- [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
-      Écrits, relus, et regardés en captures, iPad compris (défauts corrigés). Reste à voir ceux de la reprise
-      des identifiants.
-- [ ] 10. Documentation, `APP_STORE.md`, textes du site ; CI entièrement verte ; build TestFlight.
+- [ ] 10. Build TestFlight 115 (commit 05dc03f) demandé, pas encore accepté ; textes du site prêts, à publier
+      avec lui.
 
 ## Revient au propriétaire
 - Essais sur un vrai iPhone et un vrai iPad (Secure Enclave, Face ID, remplissage automatique).
