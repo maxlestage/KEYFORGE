@@ -211,7 +211,9 @@ final class VaultStore {
             return false
         }
         watchDelays()
-        Task { await settle() }
+        // Compté ici : la suite peut ne commencer qu'après un nouveau choix.
+        let choices = protectionChoices
+        Task { await settle(choices) }
         return true
     }
 
@@ -397,8 +399,8 @@ final class VaultStore {
         await apply(await queue.value { keeper.catchUp() })
     }
 
-    private func settle() async {
-        let keeper = keeper, choices = protectionChoices
+    private func settle(_ choices: Int) async {
+        let keeper = keeper
         let changes = await queue.value { keeper.settle() }
         guard phase == .open else { return }
         if choices == protectionChoices { protectionProblem = changes.protectionProblem }
