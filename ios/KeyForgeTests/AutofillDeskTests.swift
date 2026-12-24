@@ -116,6 +116,25 @@ final class AutofillDeskTests: XCTestCase {
     }
 
     /// Un code à compteur ne sort qu'après son dépôt, et ne sort qu'une fois.
+    func testFavoritesComeFirst() async throws {
+        let (device, _) = try deviceWithBank()
+        let keeper = device.launch()
+        try keeper.open(.unlock, with: .owner)
+        let second = try keeper.add("Zèbre", site: "banque.fr")
+        try keeper.add("Abeille", site: "abeille.fr")
+        let far = try keeper.add("Yack", site: "yack.fr")
+        try keeper.use(.entries) { _ = try $0.setFavorite(ids: [second, far], favorite: true) }
+        _ = keeper.settle()
+        keeper.close()
+        let screen = FakeExtension(device), desk = screen.desk()
+        try await desk.open(with: screen.owner)
+        let list = try await desk.list(.password, for: ["banque.fr"], matching: "")
+        XCTAssertEqual(list.suggested.map(\.title), ["Zèbre", "Banque"])
+        XCTAssertEqual(list.suggested.map(\.favorite), [true, false])
+        XCTAssertEqual(list.others.map(\.title), ["Yack", "Abeille"])
+        XCTAssertEqual(list.others.map(\.favorite), [true, false])
+    }
+
     func testCounterCode() async throws {
         let (device, _) = try deviceWithBank()
         let keeper = device.launch()

@@ -252,7 +252,7 @@ final class SharingTests: XCTestCase {
             XCTAssertEqual(try sender(), .unknown)
 
             let bob = try session.addContact(name: "Bob", bundle: phone.bundle)
-            try session.recognize(bob, bundle: phone.bundle)
+            XCTAssertEqual(try session.contact(id: bob).exchangeFingerprint, try session.readBundle(text: phone.bundle).exchangeFingerprint)
             XCTAssertEqual(try sender(), .unverified(try session.contact(id: bob)))
             try session.verifyContact(id: bob, comparedFingerprint: phone.identity.fingerprint)
             XCTAssertTrue(try sender().isTrusted)
@@ -263,8 +263,23 @@ final class SharingTests: XCTestCase {
                 XCTAssertEqual(($0 as? KeyForgeError)?.code, .fingerprintMismatch)
             }
             XCTAssertTrue(try session.updateContactBundle(id: bob, bundle: other.bundle, change: .accept))
-            try session.recognize(bob, bundle: other.bundle)
             XCTAssertEqual(try sender(), .unknown)
+            // Il y revient : c'est de nouveau lui, à vérifier.
+            XCTAssertTrue(try session.updateContactBundle(id: bob, bundle: phone.bundle, change: .accept))
+            XCTAssertEqual(try sender(), .unverified(try session.contact(id: bob)))
+        }
+    }
+
+    /// Renommer une identité ne change ni ses clés, ni son empreinte, ni ce que ses contacts reconnaissent.
+    func testRenamingAnIdentity() throws {
+        let phone = try peer(), id = phone.identity.id
+        try phone.keeper.use(.none) { session in
+            try session.renameIdentity(id: id, name: "Téléphone")
+            let renamed = try session.identity(id: id)
+            XCTAssertEqual(renamed.name, "Téléphone")
+            XCTAssertEqual(renamed.fingerprint, phone.identity.fingerprint)
+            XCTAssertEqual(try session.readBundle(text: session.identityPublicKey(id: id)).fingerprint, phone.identity.fingerprint)
+            XCTAssertThrowsError(try session.renameIdentity(id: id, name: "  "))
         }
     }
 

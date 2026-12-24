@@ -8,13 +8,47 @@ import UniformTypeIdentifiers
 /// Voir et exporter passent par une copie de travail en clair, que le cœur écrit et efface. Elle ne vit
 /// que le temps de l'écran qui s'en sert.
 struct DocumentCard: View {
+    private enum Work {
+        case opening, exporting, replacing
+
+        var title: String {
+            switch self {
+            case .opening: "Ouverture du document"
+            case .exporting: "Préparation de la copie"
+            case .replacing: "Remplacement du fichier"
+            }
+        }
+
+        var note: String {
+            switch self {
+            case .opening, .exporting: "Le document est déchiffré dans une copie, effacée dès qu'elle a servi."
+            case .replacing: "Le nouveau fichier est chiffré dans le coffre. L'ancien reste dans l'historique."
+            }
+        }
+
+        /// Ce qui est vrai une fois arrêtée.
+        func stopped(_ halt: OperationHalt) -> String {
+            switch self {
+            case .opening: halt.message("L'ouverture", "Aucune copie n'est restée.")
+            case .exporting: halt.message("La préparation", "Aucune copie n'est restée.")
+            case .replacing: halt.message("L'opération", "Le document n'a pas changé.")
+            }
+        }
+    }
+
     let item: Item
     @Environment(VaultStore.self) private var vault
     @Environment(AppSettings.self) private var settings
     @Environment(ToastCenter.self) private var toasts
     @State private var details: DocumentDetails?
     @State private var problem: String?
-    @State private var working: String?
+    /// La relecture du fichier, qui ne dit pas où elle en est.
+    @State private var isVerifying = false
+    @State private var operation = LongOperation()
+    /// Ce que fait `operation`.
+    @State private var work = Work.opening
+    /// La dernière opération n'est pas allée à son terme.
+    @State private var halt: String?
     @State private var preview: URL?
     @State private var export: ExportedCopy?
     @State private var isReplacing = false
@@ -48,39 +82,50 @@ struct DocumentCard: View {
             if let problem {
                 ErrorLine(message: problem)
             }
-            if let working {
+            if let halt { HaltLine(halt) }
+            if isVerifying {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(working).foregroundStyle(Color.textSecondary)
+                    Text("Relecture du fichier…").foregroundStyle(Color.textSecondary)
                 }
                 .accessibilityElement(children: .combine)
             }
-            VStack(spacing: 10) {
-                if details != nil {
-                    Button { look() } label: { Label("Aperçu", systemImage: "eye.fill").frame(maxWidth: .infinity) }
-                        .buttonStyle(EmberButtonStyle())
-                    AdaptiveRow(spacing: 10) {
-                        Button { send() } label: { Label("Exporter", systemImage: "square.and.arrow.up").wideLabel() }
-                        Button { verify() } label: { Label("Vérifier", systemImage: "checkmark.shield").wideLabel() }
-                    }
-                }
-                if !isTrashed, details != nil || problem != nil {
-                    Button { isReplacing = true } label: {
-                        Label("Remplacer le fichier", systemImage: "arrow.triangle.2.circlepath").wideLabel()
-                    }
-                }
+            if operation.isLasting {
+                OperationView(title: work.title, note: work.note, operation: operation, subject: .document)
+            } else {
+                buttons
             }
-            .buttonStyle(.bordered)
-            .tint(.ember)
-            .disabled(working != nil)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
         .task(id: item) { await load() }
+        // Personne n'attend plus la copie. Un remplacement, lui, va à son terme.
+        .onDisappear { if work != .replacing { operation.stop() } }
         .previewsWorkingCopy($preview)
         .exportsWorkingCopy($export)
         .tracksPresence(presence)
         .fileImporter(isPresented: $isReplacing, allowedContentTypes: [.data]) { result in replace(result) }
+    }
+
+    private var buttons: some View {
+        VStack(spacing: 10) {
+            if details != nil {
+                Button { look() } label: { Label("Aperçu", systemImage: "eye.fill").frame(maxWidth: .infinity) }
+                    .buttonStyle(EmberButtonStyle())
+                AdaptiveRow(spacing: 10) {
+                    Button { send() } label: { Label("Exporter", systemImage: "square.and.arrow.up").wideLabel() }
+                    Button { verify() } label: { Label("Vérifier", systemImage: "checkmark.shield").wideLabel() }
+                }
+            }
+            if !isTrashed, details != nil || problem != nil {
+                Button { isReplacing = true } label: {
+                    Label("Remplacer le fichier", systemImage: "arrow.triangle.2.circlepath").wideLabel()
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(.ember)
+        .disabled(isVerifying || operation.isRunning)
     }
 
     private func load() async {
@@ -95,15 +140,15 @@ struct DocumentCard: View {
         }
     }
 
-    /// Fait `body` en disant ce qui se passe : un grand fichier prend du temps.
-    private func run(_ label: String, _ body: @escaping @MainActor () async throws -> Void) {
-        working = label
+    /// Fait `body` en disant où il en est, et de quoi l'arrêter : un grand fichier prend du temps.
+    private func run(_ work: Work, _ body: @escaping @MainActor (OperationTracker) async throws -> Void) {
+        guard !operation.isRunning else { return }
+        (self.work, halt) = (work, nil)
         Task {
-            defer { working = nil }
             do {
-                try await vault.keepingOpen { try await body() }
+                try await operation.run { trackers in try await vault.keepingOpen { try await body(trackers[0]) } }
             } catch {
-                toasts.show(error)
+                if let stopped = OperationHalt(error) { halt = work.stopped(stopped) } else { toasts.show(error) }
             }
         }
     }
@@ -112,7 +157,9 @@ struct DocumentCard: View {
         let id = item.id
         Task {
             guard await vault.authorizePreview(settings.policy) else { return }
-            run("Ouverture…") { preview = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id) } }
+            run(.opening) { tracker in
+                preview = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id, tracker: tracker) }
+            }
         }
     }
 
@@ -120,18 +167,25 @@ struct DocumentCard: View {
         let id = item.id
         Task {
             guard await vault.authorize(.export, reason: "Exportez ce document") else { return }
-            run("Préparation…") {
-                export = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id) }.map(ExportedCopy.init)
+            run(.exporting) { tracker in
+                export = try await vault.writeCopy(for: presence) { try $0.exportDocument(id: id, tracker: tracker) }
+                    .map(ExportedCopy.init)
             }
         }
     }
 
     private func verify() {
         let id = item.id
-        run("Relecture du fichier…") {
-            try await vault.read { try $0.verifyDocument(id: id) }
-            Haptics.success()
-            toasts.show("Fichier intact", symbol: "checkmark.shield.fill")
+        (isVerifying, halt) = (true, nil)
+        Task {
+            defer { isVerifying = false }
+            do {
+                try await vault.keepingOpen { try await vault.read { try $0.verifyDocument(id: id) } }
+                Haptics.success()
+                toasts.show("Fichier intact", symbol: "checkmark.shield.fill")
+            } catch {
+                toasts.show(error)
+            }
         }
     }
 
@@ -141,11 +195,13 @@ struct DocumentCard: View {
         case .failure(let error):
             toasts.show(error)
         case .success(let url):
-            run("Remplacement…") {
+            run(.replacing) { tracker in
                 let file = PickedFile(url: url)
                 try await Task.detached { try file.download() }.value
                 let outcome = try await vault.change { session in
-                    try file.access { try session.replaceDocument(id: id, file: $0, fileName: file.name, mime: file.mime) }
+                    try file.access {
+                        try session.replaceDocument(id: id, file: $0, fileName: file.name, mime: file.mime, tracker: tracker)
+                    }
                 }
                 toasts.show(outcome == .unchanged ? "C'est déjà ce fichier" : "Fichier remplacé, l'ancien est dans l'historique")
             }
@@ -286,9 +342,14 @@ struct AddDocumentsView: View {
     @State private var isPickingFiles = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var problem: String?
+    @State private var operation = LongOperation()
+    /// Le fichier en cours.
+    @State private var current: UUID?
+    /// L'utilisateur a arrêté l'ajout : les fichiers suivants n'entrent pas non plus.
+    @State private var isStopped = false
 
     private struct Entry: Identifiable {
-        enum State: Equatable { case waiting, done, failed(String) }
+        enum State: Equatable { case waiting, done, stopped, failed(String) }
 
         let id = UUID()
         var name: String
@@ -332,6 +393,17 @@ struct AddDocumentsView: View {
                 .disabled(isWorking)
                 if let problem {
                     Section { ErrorLine(message: problem) }
+                }
+                // Un seul petit fichier se range sans que rien n'apparaisse pour disparaître aussitôt.
+                if let index = entries.firstIndex(where: { $0.id == current }), entries.count > 1 || operation.isLasting {
+                    Section {
+                        OperationView(
+                            title: "Ajout de «\u{A0}\(entries[index].name)\u{A0}»",
+                            note: "Le fichier est chiffré dans le coffre. Annuler garde ceux qui y sont déjà, et rien de celui-ci.",
+                            operation: operation, subject: .document,
+                            detail: entries.count > 1 ? "Fichier \(index + 1) sur \(entries.count)" : nil, stop: stop
+                        )
+                    }
                 }
                 if !entries.isEmpty {
                     Section {
@@ -386,13 +458,15 @@ struct AddDocumentsView: View {
             switch entry.state {
             case .waiting: ProgressView()
             case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.success)
+            case .stopped: Image(systemName: "stop.circle.fill").foregroundStyle(Color.gold)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.failure)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
                 switch entry.state {
-                case .waiting: Text("Chiffrement…").font(.footnote).foregroundStyle(Color.textSecondary)
+                case .waiting: Text(entry.id == current ? "Chiffrement…" : "En attente").font(.footnote).foregroundStyle(Color.textSecondary)
                 case .done: Text("Chiffré dans le coffre").font(.footnote).foregroundStyle(Color.textSecondary)
+                case .stopped: Text("Arrêté\u{A0}: il n'est pas dans le coffre").font(.footnote).foregroundStyle(Color.textSecondary)
                 case .failed(let reason): Text(reason).font(.footnote).foregroundStyle(Color.failure)
                 }
             }
@@ -402,34 +476,53 @@ struct AddDocumentsView: View {
 
     /// Un fichier après l'autre ; l'échec de l'un n'arrête pas les suivants.
     private func add(_ files: [(name: String, load: @MainActor () async throws -> PickedFile)]) {
-        problem = nil
+        (problem, isStopped) = (nil, false)
         let waiting = files.map { Entry(name: $0.name) }
         entries += waiting
         let home = home
         Task {
             await vault.keepingOpen {
                 for (entry, source) in zip(waiting, files) {
+                    guard !isStopped else {
+                        set(entry.id) { $0.state = .stopped }
+                        continue
+                    }
+                    current = entry.id
                     do {
-                        let file = try await source.load()
-                        defer { file.discard() }
-                        let item = try await store(file, in: home)
-                        set(entry.id) { ($0.name, $0.state, $0.item) = (file.name, .done, item) }
+                        // Attendre une photo ou iCloud Drive fait partie de l'opération : elle s'arrête aussi.
+                        let (name, item) = try await operation.run { trackers in
+                            let file = try await source.load()
+                            defer { file.discard() }
+                            return (file.name, try await store(file, in: home, trackers[0]))
+                        }
+                        set(entry.id) { ($0.name, $0.state, $0.item) = (name, .done, item) }
                     } catch {
-                        set(entry.id) { $0.state = .failed(error.localizedDescription) }
+                        let isHalted = OperationHalt(error) != nil
+                        set(entry.id) { $0.state = isHalted ? .stopped : .failed(error.localizedDescription) }
                     }
                 }
+                current = nil
             }
             let hasFailed = entries.contains { if case .failed = $0.state { true } else { false } }
-            if hasFailed { Haptics.warning() } else { Haptics.success() }
+            if hasFailed || isStopped { Haptics.warning() } else { Haptics.success() }
+            let ids = Set(waiting.map(\.id)), done = entries.count { ids.contains($0.id) && $0.state == .done }
+            VoiceOver.say(
+                counted(done, "document ajouté", "documents ajoutés") + (done < ids.count ? " sur \(ids.count)" : "")
+            )
         }
     }
 
-    private func store(_ file: PickedFile, in home: UUID?) async throws -> UUID {
+    private func stop() {
+        isStopped = true
+        operation.stop()
+    }
+
+    private func store(_ file: PickedFile, in home: UUID?, _ tracker: OperationTracker) async throws -> UUID {
         try await Task.detached { try file.download() }.value
         return try await vault.change { session in
             guard let vault = try home ?? session.vaults().first?.id else { throw KeyForgeError.locked }
             let document = NewDocument(vault: vault, mime: file.mime, fileName: file.name)
-            return try file.access { try session.addDocument(file: $0, document: document) }
+            return try file.access { try session.addDocument(file: $0, document: document, tracker: tracker) }
         }
     }
 

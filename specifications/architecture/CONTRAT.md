@@ -529,7 +529,9 @@ rien refaire.
 - `<clé>.aside-<uuid>` : les clés d'un coffre mis de côté, copiées avec lui, celles d'un renouvellement
   interrompu comprises. L'instantané du remplissage est gardé aussi (`snapshot.aside-<uuid>`) : c'est
   peut-être la dernière copie lisible des mots de passe. Le dossier, les clés et l'instantané d'un même
-  coffre portent le même identifiant. Avec le verrouillage biométrique, ces clés rejoignent elles aussi la
+  coffre portent le même identifiant. La copie du remplissage a sa clé (`autofill.aside-<uuid>`,
+  `autofill.previous.aside-<uuid>`), ses dépôts (`deposit.aside-<uuid>.<id>`) et sa note
+  (`note.aside-<uuid>`). Avec le verrouillage biométrique, ces clés rejoignent elles aussi la
   Secure Enclave.
 - Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
   cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
@@ -557,6 +559,18 @@ rien refaire.
     impossible avant que rien n'ait bougé, il s'oublie, et le coffre en place s'ouvre.
   - Une note illisible à l'instant n'est pas une note absente : c'est une panne passagère.
   - Aucun ne s'efface tant que le coffre en place est en panne.
+- **Identifiants d'une installation précédente** (`LeftCopy`) : une app réinstallée retrouve dans le trousseau
+  l'instantané du remplissage, ses dépôts et leur clé. Ils sont copiés de côté et relus **avant** que le
+  coffre neuf ne prenne leur place ; de même quand on remplace un coffre abîmé, disparu ou sans clés.
+  - L'app dit combien d'identifiants elle a retrouvés, sans rien nommer, et propose de les reprendre, plus
+    tard, ou de les effacer. Reprendre s'authentifie toujours, et suit l'ordre d'`importAutofill` (§ 9) :
+    première fusion iCloud, génération, instantané, dépôts.
+  - L'ancienne copie ne s'efface qu'à la demande, et n'est proposée à l'effacement après une reprise que si
+    tout a été repris et relu.
+  - Elle ne contient ni notes, ni dossiers, ni champs, ni archives : le compte rendu le dit.
+  - Accepter une base plus ancienne met aussi l'instantané de côté : il est seul à garder ce qui a été
+    enregistré depuis. Revenir à un coffre de côté n'efface sa copie que si la base rouverte contient tout ce
+    que la copie remplit ; dans le doute, elle reste et se propose.
 - **Remplacer** un coffre par une sauvegarde propose d'abord une archive complète. L'app ne la dit suffisante
   que si elle contient tout ce que le coffre contient encore.
 - **Effacer le coffre** : d'abord les coffres de côté, l'instantané et les suggestions, puis la base, puis les

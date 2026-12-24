@@ -24,7 +24,7 @@ struct EnvironmentView: View {
 
 private struct EnvironmentSheet: View {
     private enum Errand: String, Identifiable {
-        case adding, importing, exporting
+        case adding, attaching, importing, exporting
         var id: Self { self }
     }
 
@@ -74,6 +74,7 @@ private struct EnvironmentSheet: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                     Button { errand = .importing } label: { Label("Importer un .env", systemImage: "square.and.arrow.down") }
+                    Button { errand = .attaching } label: { Label("Rattacher une clé du coffre", systemImage: "folder.badge.plus") }
                     if !secrets.isEmpty {
                         Button { errand = .exporting } label: { Label("Exporter en .env", systemImage: "square.and.arrow.up") }
                     }
@@ -94,6 +95,7 @@ private struct EnvironmentSheet: View {
         .sheet(item: $errand) { errand in
             switch errand {
             case .adding: AddSecretView(project: project, environment: name)
+            case .attaching: AttachSecretView(place: SecretPlace(project: project, environment: name))
             case .importing: ImportDotenvView(project: project, environment: name)
             case .exporting: ExportDotenvView(project: project, environment: name, count: secrets.count)
             }
@@ -189,6 +191,75 @@ private struct AddSecretView: View {
             value: value, service: service.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         try await vault.change { _ = try $0.addSecret(project: project, secret: secret) }
+    }
+}
+
+// MARK: - Rattacher une clé
+
+/// Les clés d'API du coffre, à ranger dans cet environnement.
+struct AttachSecretView: View {
+    let place: SecretPlace
+
+    var body: some View {
+        VaultReader { [place] in try $0.attachableSecrets(to: place) } content: {
+            AttachSecretList(place: place, secrets: $0)
+        }
+        .toolSheet("Rattacher une clé")
+    }
+}
+
+private struct AttachSecretList: View {
+    let place: SecretPlace
+    let secrets: [AttachableSecret]
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var working: UUID?
+    @State private var problem: String?
+
+    var body: some View {
+        if secrets.isEmpty {
+            ContentUnavailableView {
+                Label("Aucune autre clé d'API", systemImage: "key.slash")
+            } description: {
+                Text("Votre coffre n'a pas de clé d'API en usage en dehors de «\u{A0}\(place.environment)\u{A0}».").formNote()
+            }
+        } else {
+            ToolScroll {
+                RemarkLine("La clé entre dans «\u{A0}\(place.environment)\u{A0}». Si elle était ailleurs, elle quitte cette place. Sa valeur et son historique ne changent pas.")
+                if let problem { ErrorLine(message: problem) }
+                CardGrid {
+                    ForEach(secrets) { secret in
+                        Button { attach(secret) } label: {
+                            ToolCard(
+                                title: secret.item.title.isEmpty ? "Sans titre" : secret.item.title,
+                                detail: secret.place ?? "Dans aucun projet", symbol: "key.fill"
+                            )
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityHint("La rattache à cet environnement")
+                    }
+                }
+                .disabled(working != nil)
+            }
+        }
+    }
+
+    private func attach(_ secret: AttachableSecret) {
+        let place = place
+        (working, problem) = (secret.id, nil)
+        Task {
+            defer { working = nil }
+            do {
+                try await vault.change { try $0.attach(secret.id, to: place) }
+                Haptics.success()
+                toasts.show("Clé rattachée", symbol: "folder.fill")
+                dismiss()
+            } catch {
+                Haptics.warning()
+                problem = error.localizedDescription
+            }
+        }
     }
 }
 

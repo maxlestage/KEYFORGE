@@ -154,6 +154,7 @@ final class ScreenshotTests: XCTestCase {
         let (stage, sample) = try await filledStage()
         let project = sample.project, secret = sample.secret
         let summary = try await stage.vault.read { try $0.project(project) }
+        let developer = try await stage.vault.read { try $0.developerSecret(secret) }
         let compare = CompareEnvironmentsView(project: summary, left: "test", right: "production")
         try await shoot(stage, [
             shot("developpeur", NavigationStack { DeveloperView() }),
@@ -161,6 +162,10 @@ final class ScreenshotTests: XCTestCase {
             shot("environnement", NavigationStack { EnvironmentView(project: project, name: "production") }),
             shot("comparer", NavigationStack { compare }),
             shot("secret", NavigationStack { DeveloperSecretView(id: secret) }),
+            shot("ordre-des-environnements", EnvironmentOrderView(project: summary)),
+            shot("rattacher-un-secret", SecretPlaceView(secret: developer)),
+            shot("rattacher-une-cle", AttachSecretView(place: SecretPlace(project: project, environment: "test"))),
+            shot("ordre-des-environnements", EnvironmentOrderView(project: summary), isLarge: true),
             shot("renouveler", RenewSecretView(id: secret, name: "API_KEY")),
             shot("recuperation", NavigationStack { RecoveryView() }),
             shot("sauvegardes-faites", NavigationStack { BackupHistoryView() }),
@@ -231,16 +236,54 @@ final class ScreenshotTests: XCTestCase {
         ])
     }
 
+    /// L'app réinstallée : la proposition, le compte rendu, et la copie parmi les coffres mis de côté.
+    func testLeftCopies() async throws {
+        let device = try FakeDevice(self)
+        var stage = Stage(device)
+        try await stage.vault.startNew()
+        _ = try await SampleVault.fill(stage.vault, for: self)
+        stage.vault.lock()
+        await stage.vault.refresh()
+        try device.reinstall()
+        stage = Stage(device)
+        stage.settings.onboardingDone = true
+        try await stage.vault.startNew()
+        let vault = stage.vault
+        await eventually("proposé") { vault.leftCopy != nil }
+        let copy = try XCTUnwrap(vault.leftCopy)
+        let unknown = LeftCopy(id: UUID(), hasDatabase: true)
+        let aside = NavigationStack { AsideVaultsView() }
+        try await shoot(stage, [
+            shot("identifiants-retrouves", LeftCopyView(copy: copy) {}),
+            shot("identifiants-ancien-coffre", LeftCopyView(copy: unknown, laterTitle: "Annuler") {}, styles: [.light]),
+            shot("mis-de-cote-reinstallation", aside),
+            shot("identifiants-retrouves", LeftCopyView(copy: copy) {}, size: Self.tall, isLarge: true),
+            shot("ipad-identifiants-retrouves", LeftCopyView(copy: copy) {}, size: Self.pad, styles: [.dark]),
+        ])
+        let report = try await vault.importCopy(copy.id)
+        XCTAssertTrue(report.canErase)
+        var mixed = report
+        (mixed.updated, mixed.conflicts) = ([UUID(), UUID()], Array(report.created.prefix(1)))
+        (mixed.unchanged, mixed.refused, mixed.unreadableDeposits) = (12, 1, 1)
+        try await shoot(stage, [
+            shot("identifiants-repris", CopyReportView(report: report) {}),
+            shot("identifiants-repris-en-partie", CopyReportView(report: mixed) {}, size: Self.tall),
+            shot("identifiants-repris-en-partie", CopyReportView(report: mixed) {}, size: Self.tall, isLarge: true),
+        ])
+    }
+
     func testIdentitiesAndSharing() async throws {
         let (stage, sample) = try await filledStage()
         let id = sample.contact
-        let contact = try await stage.vault.read { try $0.contact(id: id) }
+        let own = sample.identity
+        let (contact, identity) = try await stage.vault.read { (try $0.contact(id: id), try $0.identity(id: own)) }
         func page(_ name: String, _ route: ControlRoute) -> Shot {
             shot(name, NavigationStack { ControlScreen(route: route) { _ in } })
         }
         try await shoot(stage, [
             shot("identites", NavigationStack { IdentitiesView() }),
             page("identite", .identity(sample.identity)),
+            shot("identite-renommer", RenameIdentityView(identity: identity)),
             shot("identite-creer", CreateIdentityView { _ in }),
             shot("partage", NavigationStack { SharingView() }),
             page("contact", .contact(id)),

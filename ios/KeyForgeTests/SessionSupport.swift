@@ -121,6 +121,17 @@ final class FakeDevice: @unchecked Sendable {
     var ring: KeyRing { KeyRing(own: own, shared: shared) }
     var autofill: AutoFillExchange { AutoFillExchange(items: exchange) }
 
+    /// L'app supprimée, puis réinstallée : son dossier et ses réglages sont partis, le trousseau reste.
+    func reinstall() throws {
+        cut.launch()
+        let parent = folder.url.deletingLastPathComponent()
+        for name in try FileManager.default.contentsOfDirectory(atPath: parent.path) {
+            try FileManager.default.removeItem(at: parent.appendingPathComponent(name))
+        }
+        for key in defaults.dictionaryRepresentation().keys { defaults.removeObject(forKey: key) }
+        suggestions.clear()
+    }
+
     /// Les services d'un nouveau lancement.
     func services() -> VaultKeeper.Services {
         var old = KeyForge1Store()

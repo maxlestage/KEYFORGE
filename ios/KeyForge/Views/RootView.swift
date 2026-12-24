@@ -50,6 +50,12 @@ struct RootView: View {
         ]
     }
 
+    /// Des identifiants retrouvés, ou ce que leur reprise a donné, par-dessus l'app. Une feuille ouverte passe
+    /// devant : elle se finit d'abord.
+    private var showsCopy: Bool {
+        !isBooting && settings.onboardingDone && (vault.copyReport != nil || vault.leftCopy != nil)
+    }
+
     /// Au retour dans l'app aussi, le temps que le coffre se rouvre ou se verrouille.
     private var isCovered: Bool {
         vault.phase == .suspended || mustHideScreen(
@@ -68,7 +74,7 @@ struct RootView: View {
                 .zIndex(30)
             } else if settings.onboardingDone {
                 MainShell()
-                    .accessibilityHidden(vault.upgradeReport != nil)
+                    .accessibilityHidden(vault.upgradeReport != nil || showsCopy)
                     .transition(.opacity.combined(with: .scale(scale: 1.04)))
             } else {
                 OnboardingView {
@@ -85,6 +91,18 @@ struct RootView: View {
                 }
                 .transition(.opacity)
                 .zIndex(5)
+            } else if showsCopy, let report = vault.copyReport {
+                CopyReportView(report: report) {
+                    withAnimation(.easeInOut(duration: 0.3)) { vault.dismissCopyReport() }
+                }
+                .transition(.opacity)
+                .zIndex(4)
+            } else if showsCopy, let copy = vault.leftCopy {
+                LeftCopyView(copy: copy) {
+                    withAnimation(.easeInOut(duration: 0.3)) { vault.postponeCopy() }
+                }
+                .transition(.opacity)
+                .zIndex(4)
             }
         }
         .showsToasts()

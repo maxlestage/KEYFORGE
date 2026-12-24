@@ -167,7 +167,8 @@ struct ProgressBlock: View {
     let title: String
     /// L'étape du moment.
     let step: String
-    /// Où elle en est, en toutes lettres. Pas dit par VoiceOver, ou il ne se tairait plus.
+    /// Où en est une suite d'opérations : « Fichier 2 sur 5 ». VoiceOver le dit alors au lieu de chaque étape,
+    /// qui reviendrait à chaque fichier.
     var detail: String?
     /// `nil` : l'étape ne dit pas où elle en est.
     let percent: Int?
@@ -200,7 +201,7 @@ struct ProgressBlock: View {
                 .foregroundStyle(Color.textSecondary)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(step)
+            .accessibilityLabel([detail, step].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(percent.map { "\($0 / 10 * 10)\u{202F}%" } ?? "En cours")
             Text(note)
                 .font(.footnote)
@@ -217,7 +218,7 @@ struct ProgressBlock: View {
             .disabled(isStopping)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onChange(of: step) { _, step in VoiceOver.say(step) }
+        .onChange(of: detail ?? step) { _, said in VoiceOver.say(said) }
     }
 }
 
@@ -226,15 +227,20 @@ struct OperationView: View {
     let title: String
     let note: String
     let operation: LongOperation
+    var subject = OperationSubject.backup
+    /// Où en est une suite d'opérations : « Fichier 2 sur 5 ».
+    var detail: String?
+    /// Ce que fait le bouton, s'il fait plus qu'arrêter cette opération.
+    var stop: (() -> Void)?
 
-    /// Tout est écrit : seule la relecture s'arrête.
-    private var isDone: Bool { operation.progress.step == .verifying }
+    /// Une restauration est écrite : seule sa relecture s'arrête.
+    private var isDone: Bool { subject == .backup && operation.progress.step == .verifying }
 
     var body: some View {
         ProgressBlock(
-            title: title, step: operation.progress.step.label, percent: operation.progress.percent,
+            title: title, step: operation.progress.step.label(for: subject), detail: detail, percent: operation.progress.percent,
             note: isDone ? "Tout est déjà restauré\u{A0}: arrêter la relecture ne défait rien." : note,
-            stopTitle: isDone ? "Arrêter la relecture" : "Annuler", isStopping: operation.isStopped, stop: operation.stop
+            stopTitle: isDone ? "Arrêter la relecture" : "Annuler", isStopping: operation.isStopped, stop: stop ?? operation.stop
         )
     }
 }

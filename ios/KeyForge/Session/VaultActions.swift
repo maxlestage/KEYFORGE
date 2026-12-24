@@ -77,17 +77,15 @@ extension VaultStore {
     /// Coche ou décoche le code de rang `index`. `code` : celui qui est à l'écran à ce rang.
     func setRecoveryCode(_ index: Int, _ code: SecretString, of id: UUID, isUsed: Bool) async throws {
         try await change { session in
-            var item = try session.item(id: id)
-            guard case .recovery(var codes) = item.payload, codes.codes.indices.contains(index),
+            let item = try session.item(id: id)
+            guard case .recovery(let codes) = item.payload, codes.codes.indices.contains(index),
                   codes.codes[index].code == code
             else { throw ItemEditError.codesChanged }
             guard (codes.codes[index].usedAt != nil) != isUsed else { return }
             if isUsed {
                 _ = try session.useRecoveryCode(id: id, index: index)
             } else {
-                codes.codes[index].usedAt = nil
-                item.payload = .recovery(codes)
-                _ = try session.saveItem(item: item)
+                try session.releaseRecoveryCode(id: id, index: index)
             }
         }
     }

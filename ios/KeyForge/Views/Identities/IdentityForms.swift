@@ -62,6 +62,42 @@ struct CreateIdentityView: View {
     }
 }
 
+/// Un autre nom pour une identité. Ni ses clés, ni son empreinte ne changent.
+struct RenameIdentityView: View {
+    let identity: IdentitySummary
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(identity: IdentitySummary) {
+        self.identity = identity
+        _name = State(initialValue: identity.name)
+    }
+
+    private var typed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        ForgeSheet(title: "Renommer") {
+            ForgeSection(title: "Son nom", symbol: "tag.fill") {
+                WellField(title: "Son nom", text: $name)
+                ForgeNote(identity.identityType == .ssh
+                    ? "Il suit la clé publique, en commentaire. Là où elle est déjà installée, l'ancien nom reste, et elle sert comme avant."
+                    : "Vos contacts gardent le nom qu'ils vous ont donné, et ce que vous avez déjà partagé ne change pas.")
+                WorkButton(
+                    title: "Enregistrer", symbol: "checkmark", isEnabled: !typed.isEmpty && typed != identity.name
+                ) {
+                    let id = identity.id, name = typed
+                    try await vault.change(.none) { try $0.renameIdentity(id: id, name: name) }
+                    Haptics.success()
+                    toasts.show("Identité renommée", symbol: "pencil")
+                    dismiss()
+                }
+            }
+        }
+    }
+}
+
 /// Une clé privée OpenSSH, collée ou lue dans un fichier.
 struct ImportSshKeyView: View {
     let onImported: (UUID) -> Void

@@ -49,6 +49,14 @@ l'analyse d'un mot de passe, dans Générer.
   Issues proposées : réessayer, restaurer une sauvegarde, reprendre depuis iCloud.
 - **Première ouverture** : trois choix, commencer, restaurer une sauvegarde, reprendre depuis iCloud.
   Dire une fois, clairement, que supprimer l'app supprime le coffre sans sauvegarde ni iCloud.
+- **App réinstallée** : « KeyForge a retrouvé N identifiants de l'installation précédente ». Trois choix :
+  reprendre, plus tard, effacer. Remise à plus tard, la proposition reste dans Outils → Récupération →
+  Coffres mis de côté. Le compte rendu, montré par-dessus l'app, dit ce qui est repris, déjà là, différent
+  (dans l'historique) ou non repris.
+- **Coffres mis de côté** : regarder dedans, y revenir (l'actuel est gardé), effacer pour de bon.
+- **Remplacer** : proposer d'abord une sauvegarde complète du coffre actuel.
+- **Opération longue** : étape, avancement et « Annuler ». Une relecture arrêtée après une restauration se dit
+  « faite, mais pas confirmée ».
 - **iCloud** : l'activation dit ce qui part et ce qui reste. Couper efface la copie
   iCloud pour tous les appareils du compte, chacun gardant son coffre : c'est dit avant de confirmer.
 - **Fermeture en arrière-plan** : une saisie en cours est gardée le temps de la réouverture, en

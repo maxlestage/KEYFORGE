@@ -274,6 +274,36 @@ final class ScreenLogicTests: XCTestCase {
         XCTAssertEqual(logins[0].username, "ada")
     }
 
+    /// Une entrée reprise du remplissage automatique peut être créée aujourd'hui et modifiée avant : on ne le
+    /// dit nulle part, export compris.
+    func testAModificationBeforeTheCreationIsNotTold() throws {
+        let device = try FakeDevice(self)
+        var keeper = device.launch()
+        try keeper.open(.create, with: .none)
+        try keeper.add("Banque")
+        _ = keeper.settle()
+        keeper.close()
+        try device.reinstall()
+        keeper = device.launch()
+        try keeper.open(.create, with: .none)
+        _ = keeper.settle()
+        let copy = try XCTUnwrap(keeper.leftCopy(except: []))
+        let id = try XCTUnwrap(keeper.importCopy(copy.id, into: nil, with: .none).created.first)
+        let item = try keeper.use(.none) { try $0.item(id: id) }
+        XCTAssertLessThan(item.updatedAt, item.createdAt)
+        XCTAssertNil(item.modifiedAt)
+        let login = try XCTUnwrap(keeper.use(.none) { try $0.loginsToExport() }.first)
+        XCTAssertEqual(login.updatedAt, login.createdAt)
+        // Modifiée depuis, elle le dit de nouveau.
+        try keeper.use(.entries) { session in
+            var item = try session.item(id: id)
+            item.title = "Ma banque"
+            _ = try session.saveItem(item: item)
+        }
+        let changed = try keeper.use(.none) { try $0.item(id: id) }
+        XCTAssertEqual(changed.modifiedAt, changed.updatedAt)
+    }
+
     // MARK: Sauvegarde
 
     /// Restaurer peut affaiblir la confidentialité : il faut s'authentifier, et l'app suit ensuite.

@@ -31,6 +31,7 @@ struct VaultFolder: Sendable {
 
     static let databaseName = "keyforge.redb"
     static let blobsName = "blobs"
+    static let stagingName = "staging"
 
     /// Le dossier à passer au cœur.
     let url: URL
@@ -87,6 +88,27 @@ struct VaultFolder: Sendable {
         guard try Self.type(of: marker) == nil else { return }
         try Data("1\n".utf8).write(to: marker, options: .atomic)
         try secure(marker)
+    }
+
+    // MARK: Copies en clair
+
+    /// Efface les copies de travail en clair (`staging/export-*`) laissées par une app tuée, dans ce coffre et
+    /// dans ceux qui sont mis de côté. Coffre fermé seulement : ouvert, elles servent. Une copie qui résiste ne
+    /// garde pas les autres.
+    func sweepExports() throws {
+        var failure: (any Error)?
+        for folder in [url] + (try aside()) {
+            let staging = folder.appendingPathComponent(Self.stagingName, isDirectory: true)
+            guard try Self.type(of: staging) == .typeDirectory else { continue }
+            for name in try FileManager.default.contentsOfDirectory(atPath: staging.path) where name.hasPrefix("export-") {
+                do {
+                    try FileManager.default.removeItem(at: staging.appendingPathComponent(name))
+                } catch {
+                    failure = failure ?? error
+                }
+            }
+        }
+        if let failure { throw failure }
     }
 
     // MARK: Mettre de côté

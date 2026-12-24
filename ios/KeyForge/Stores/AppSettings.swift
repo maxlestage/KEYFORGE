@@ -42,6 +42,8 @@ final class AppSettings {
         static let policy = "settings.policy"
         /// Les préférences pas encore versées dans le coffre.
         static let pending = "settings.pending"
+        /// Les identifiants retrouvés dont l'utilisateur a déjà vu la proposition.
+        static let seenCopies = "settings.seenCopies"
     }
 
     private let defaults: UserDefaults
@@ -63,6 +65,12 @@ final class AppSettings {
 
     var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+
+    /// Ceux qu'il a remis à plus tard, ou repris. Part avec l'app : réinstallée, elle les propose de nouveau.
+    var seenCopies: Set<UUID> {
+        get { Set((defaults.stringArray(forKey: Keys.seenCopies) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { defaults.set(newValue.map(\.uuidString).sorted(), forKey: Keys.seenCopies) }
     }
 
     // MARK: Partagés

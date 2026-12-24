@@ -18,7 +18,7 @@ struct IdentityDetailView: View {
     }
 
     private enum Sheet: Identifiable {
-        case sign, exportKey, replace, revoke
+        case sign, exportKey, rename, replace, revoke
         var id: Self { self }
     }
 
@@ -66,6 +66,7 @@ struct IdentityDetailView: View {
             switch sheet {
             case .sign: SignView(identity: identity)
             case .exportKey: ExportPrivateKeyView(identity: identity)
+            case .rename: RenameIdentityView(identity: identity)
             case .replace: ReplaceIdentityView(identity: identity, successors: card.successors) { next = $0 }
             case .revoke: RevokeIdentityView(identity: identity)
             }
@@ -226,7 +227,10 @@ struct IdentityDetailView: View {
 
     private func management(_ card: Card) -> some View {
         let identity = card.identity
-        return ForgeSection(title: "Remplacer ou retirer", symbol: "arrow.triangle.2.circlepath") {
+        return ForgeSection(title: "Gérer", symbol: "arrow.triangle.2.circlepath") {
+            ActionRow(
+                title: "Renommer", symbol: "pencil", detail: "Ses clés et son empreinte ne changent pas."
+            ) { sheet = .rename }
             if identity.canRenew {
                 ActionRow(
                     title: "Remplacer par une neuve", symbol: "arrow.triangle.2.circlepath",

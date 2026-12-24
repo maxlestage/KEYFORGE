@@ -504,6 +504,73 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(damaged, [])
     }
 
+    // MARK: Copies en clair
+
+    /// L'app tuée pendant qu'un document était exporté : au lancement suivant, sa copie en clair s'efface avant
+    /// toute authentification, dans un coffre mis de côté aussi. Rien d'autre n'est touché.
+    @MainActor
+    func testPlaintextCopiesDoNotSurviveAKilledApp() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner(), files = FileManager.default
+        let (store, _) = await started(device, owner)
+        let source = device.folder.url.deletingLastPathComponent().appendingPathComponent("bail.txt")
+        try Data("Contrat".utf8).write(to: source)
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        let id = try await store.change {
+            try $0.addDocument(file: source, document: NewDocument(vault: home, mime: "text/plain", title: "Bail"))
+        }
+        let copy = try await store.read { try $0.exportDocument(id: id) }
+        // Le nom que le cœur donne à ses copies, celui que le lancement cherche.
+        XCTAssertTrue(copy.deletingLastPathComponent().lastPathComponent.hasPrefix("export-"), copy.path)
+        XCTAssertEqual(
+            copy.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path,
+            device.folder.url.appendingPathComponent(VaultFolder.stagingName).standardizedFileURL.path
+        )
+        await locked(store)
+        XCTAssertFalse(files.fileExists(atPath: copy.path))
+
+        // Tuée, l'app n'a rien effacé.
+        let aside = device.folder.aside(UUID())
+        let staging = device.folder.url.appendingPathComponent(VaultFolder.stagingName)
+        let left = [staging, aside.appendingPathComponent(VaultFolder.stagingName)].map { $0.appendingPathComponent("export-\(UUID())") }
+        for folder in left {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data("Contrat".utf8).write(to: folder.appendingPathComponent("bail.txt"))
+        }
+        let other = staging.appendingPathComponent("restauration")
+        try files.createDirectory(at: other, withIntermediateDirectories: true)
+        let requests = owner.requests
+        let (next, _) = device.store(owner)
+        await next.refresh()
+        XCTAssertEqual(left.filter { files.fileExists(atPath: $0.path) }, [])
+        XCTAssertTrue(files.fileExists(atPath: other.path))
+        XCTAssertEqual(owner.requests, requests)
+        XCTAssertFalse(next.isOpen)
+        let isOpen = await next.unlock()
+        XCTAssertTrue(isOpen)
+        // Coffre ouvert, une copie sert encore.
+        let kept = try await next.read { try $0.exportDocument(id: id) }
+        await next.refresh()
+        XCTAssertTrue(files.fileExists(atPath: kept.path))
+    }
+
+    /// Plusieurs entrées d'un coup : toutes, ou aucune si une seule est refusée.
+    @MainActor
+    func testAddingSeveralIsAllOrNothing() async throws {
+        let (store, _) = await started(try FakeDevice(self))
+        let login = login()
+        do {
+            try await store.add { home in
+                [newItem(vault: home, title: "Bonne", payload: login), newItem(vault: UUID(), title: "Sans coffre", payload: login)]
+            }
+            XCTFail("la seconde est refusée")
+        } catch {}
+        var items = try await store.items(ItemQuery(filter: ItemFilter(state: .active), sort: .title))
+        XCTAssertEqual(items, [])
+        try await store.add { home in ["Une", "Deux"].map { newItem(vault: home, title: $0, payload: login) } }
+        items = try await store.items(ItemQuery(filter: ItemFilter(state: .active), sort: .title))
+        XCTAssertEqual(items.map(\.title), ["Deux", "Une"])
+    }
+
     // MARK: Coffres mis de côté
 
     @MainActor

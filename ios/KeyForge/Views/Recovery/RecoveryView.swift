@@ -53,7 +53,7 @@ private struct RecoveryHome: View {
                         AsideVaultsView()
                     } label: {
                         ToolCard(
-                            title: "Coffres mis de côté", detail: "Regarder dans un coffre que vous aviez remplacé, y revenir, ou l'effacer.",
+                            title: "Coffres mis de côté", detail: "Regarder dans un coffre que vous aviez remplacé, y revenir, reprendre ses identifiants, ou l'effacer.",
                             symbol: "archivebox.fill", tint: .violet
                         )
                     }

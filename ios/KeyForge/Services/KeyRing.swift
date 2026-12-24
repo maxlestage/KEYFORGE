@@ -11,7 +11,8 @@ import LocalAuthentication
 // - 2 ‖ la clé enveloppée par la Secure Enclave (`VaultEnclaveRecord`).
 //
 // Dans le groupe de l'app aussi : `autofill.previous`, la clé de remplissage d'avant le dernier
-// renouvellement, et `….aside-<uuid>`, les clés d'un coffre mis de côté.
+// renouvellement, et `….aside-<uuid>`, les clés d'un coffre mis de côté, ou la seule clé de remplissage
+// d'une installation précédente, avec son instantané (`AsideShelf.keepLeftovers`).
 //
 // Deux noms de plus par clé, le temps d'un changement : `….new`, la clé neuve d'un
 // renouvellement, et `….copy`, la même clé sous l'autre forme. Une clé n'est remplacée
@@ -378,6 +379,67 @@ struct KeyRing: Sendable {
                 try own.store(data, in: account)
             }
         }
+        try keepPreviousAside(as: id)
+    }
+
+    /// Vrai si une des clés en place n'est pas encore gardée sous ce nom, et qu'aucune autre n'y tient sa
+    /// place : la mise de côté de ce coffre a été interrompue.
+    func isHalfKept(as id: UUID) throws -> Bool {
+        var isMissing = false
+        for slot in [Slot.current, .renewed] {
+            for role in Role.allCases {
+                guard let data = try read(role, slot) else { continue }
+                let kept = try own.read(slot.account(role) + Self.asideMark + id.uuidString)
+                if let kept, kept != data { return false }
+                if kept == nil { isMissing = true }
+            }
+        }
+        return isMissing
+    }
+
+    /// Le même, pour les seules clés de remplissage : la base est partie avec l'app, l'instantané et les
+    /// dépôts sont restés. Les clés maîtresses n'ouvriraient plus rien.
+    func keepAutofillAside(as id: UUID) throws {
+        for slot in [Slot.current, .renewed] {
+            let account = slot.account(.autofill) + Self.asideMark + id.uuidString
+            guard let data = try read(.autofill, slot), try own.read(account) == nil else { continue }
+            try own.store(data, in: account)
+        }
+        try keepPreviousAside(as: id)
+    }
+
+    /// Un dépôt pas encore versé a pu être scellé sous la clé d'avant.
+    private func keepPreviousAside(as id: UUID) throws {
+        let account = Self.previousAutofillAccount + Self.asideMark + id.uuidString
+        guard let data = try own.read(Self.previousAutofillAccount), try own.read(account) == nil else { return }
+        try own.store(data, in: account)
+    }
+
+    /// Les clés de remplissage à essayer sur l'instantané gardé sous ce nom : les siennes, puis toute autre
+    /// que le trousseau garde, sauf si `onlyItsOwn`. `failure` : pourquoi aucune des siennes ne s'est ouverte.
+    func asideAutofillKeys(
+        for id: UUID, with protector: (any KeyProtector)?, onlyItsOwn: Bool = false
+    ) throws -> (keys: [[UInt8]], failure: (any Error)?) {
+        let names = [Slot.current.account(.autofill), Slot.renewed.account(.autofill), Self.previousAutofillAccount]
+        var keys: [[UInt8]] = [], failure: (any Error)?
+        func add(_ data: Data?, isOwn: Bool) {
+            guard let data else { return }
+            do {
+                let key = try Self.open(data, with: protector)
+                if !keys.contains(key) { keys.append(key) }
+            } catch {
+                if isOwn { failure = failure ?? error }
+            }
+        }
+        for name in names { add(try own.read(name + Self.asideMark + id.uuidString), isOwn: true) }
+        if !keys.isEmpty { failure = nil }
+        if onlyItsOwn { return (keys, failure) }
+        for other in try asideIDs().subtracting([id]).sorted(by: { $0.uuidString < $1.uuidString }) {
+            for name in names { add(try own.read(name + Self.asideMark + other.uuidString), isOwn: false) }
+        }
+        for slot in [Slot.current, .renewed] { add(try read(.autofill, slot), isOwn: false) }
+        add(try own.read(Self.previousAutofillAccount), isOwn: false)
+        return (keys, failure)
     }
 
     /// Libère la place pour d'autres clés, une fois celles-ci gardées (`keepAside`). La clé de remplissage
@@ -409,10 +471,12 @@ struct KeyRing: Sendable {
         }
     }
 
-    /// Confie à la Secure Enclave les clés mises de côté avant que le verrouillage biométrique ne soit activé.
+    /// Confie à la Secure Enclave les clés mises de côté avant que le verrouillage biométrique ne soit activé,
+    /// et la clé de remplissage d'avant : elle ouvre l'instantané gardé avec elles.
     /// Chacune est remplacée d'un seul geste, une fois sa nouvelle forme ouverte. Interrompu, se rappelle.
     func protectAside(with protector: any KeyProtector) throws {
-        for account in try own.accounts() where Self.asideID(account) != nil {
+        for account in try own.accounts()
+        where Self.asideID(account) != nil || account == Self.previousAutofillAccount {
             // Une clé abîmée reste telle quelle.
             guard let old = try own.read(account), (try? Self.form(of: old)) == .plain,
                   let key = try? Self.open(old, with: nil)

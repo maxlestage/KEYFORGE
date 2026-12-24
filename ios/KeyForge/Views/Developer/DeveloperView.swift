@@ -198,6 +198,8 @@ struct FormSheet<Content: View>: View {
     let canSave: Bool
     /// La saisie se perdrait : la feuille ne se ferme pas d'un glissement.
     let hasChanged: Bool
+    /// Ses lignes se rangent, poignées montrées.
+    var isSorting = false
     let save: @MainActor () async throws -> Void
     @ViewBuilder let content: Content
     @State private var isSaving = false
@@ -212,6 +214,8 @@ struct FormSheet<Content: View>: View {
                 }
                 content
             }
+            // Ici, et non autour de la pile de navigation : elle donne à son contenu son propre mode.
+            .transformEnvironment(\.editMode) { if isSorting { $0 = .constant(.active) } }
             .scrollContentBackground(.hidden)
             .background(Color.ink)
             .disabled(isSaving)

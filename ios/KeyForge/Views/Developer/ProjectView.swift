@@ -16,6 +16,7 @@ private struct ProjectSheet: View {
     @Environment(ToastCenter.self) private var toasts
     @Environment(\.dismiss) private var dismiss
     @State private var isEditing = false
+    @State private var isReordering = false
     @State private var isAdding = false
     @State private var newName = ""
     @State private var isConfirmingDeletion = false
@@ -67,6 +68,11 @@ private struct ProjectSheet: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { isEditing = true } label: { Label("Modifier", systemImage: "pencil") }
+                    if project.environments.count > 1 {
+                        Button { isReordering = true } label: {
+                            Label("Ordre des environnements", systemImage: "arrow.up.arrow.down")
+                        }
+                    }
                     Button(role: .destructive) { isConfirmingDeletion = true } label: {
                         Label("Supprimer le projet", systemImage: "trash")
                     }
@@ -77,6 +83,7 @@ private struct ProjectSheet: View {
             }
         }
         .sheet(isPresented: $isEditing) { ProjectEditView(project: project) }
+        .sheet(isPresented: $isReordering) { EnvironmentOrderView(project: project) }
         .alert("Nouvel environnement", isPresented: $isAdding) {
             TextField("Nom", text: $newName).textInputAutocapitalization(.never)
             Button("Annuler", role: .cancel) {}
@@ -107,6 +114,55 @@ private struct ProjectSheet: View {
             dismiss()
             try await vault.change { _ = try $0.deleteProject(id: id) }
         }
+    }
+}
+
+// MARK: - Ordonner
+
+/// L'ordre des environnements d'un projet, à changer du doigt, ou par les actions de VoiceOver.
+struct EnvironmentOrderView: View {
+    let project: ProjectSummary
+    @State private var order: [String]
+    @Environment(VaultStore.self) private var vault
+
+    init(project: ProjectSummary) {
+        self.project = project
+        _order = State(initialValue: project.environments.map(\.name))
+    }
+
+    private var hasChanged: Bool { order != project.environments.map(\.name) }
+
+    var body: some View {
+        FormSheet(
+            title: "Ordre des environnements", action: "Enregistrer", canSave: hasChanged, hasChanged: hasChanged,
+            isSorting: true, save: save
+        ) {
+            Section {
+                ForEach(order, id: \.self) { name in
+                    Label(name, systemImage: "square.stack.3d.up.fill")
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityActions {
+                            if name != order.first { Button("Monter") { move(name, by: -1) } }
+                            if name != order.last { Button("Descendre") { move(name, by: 1) } }
+                        }
+                }
+                .onMove { order.move(fromOffsets: $0, toOffset: $1) }
+            } footer: {
+                Text("Faites glisser les poignées. Le projet les montre dans cet ordre, et les compare deux à deux en commençant par les premiers.").formNote()
+            }
+        }
+    }
+
+    private func move(_ name: String, by step: Int) {
+        guard let index = order.firstIndex(of: name), order.indices.contains(index + step) else { return }
+        order.swapAt(index, index + step)
+        VoiceOver.say("\(name), \(index + step + 1) sur \(order.count)")
+    }
+
+    private func save() async throws {
+        let (id, order) = (project.id, order)
+        try await vault.change(.shared) { try $0.reorderEnvironments(project: id, order: order) }
     }
 }
 

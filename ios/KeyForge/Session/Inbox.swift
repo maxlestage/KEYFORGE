@@ -43,9 +43,6 @@ struct InboxOrigin: Codable, Equatable, Sendable {
     /// La clé d'échange de l'expéditeur.
     var sender: String
     var isMine = false
-    /// Le contact qui avait cette clé, et l'empreinte qu'il avait alors.
-    var contact: UUID?
-    var fingerprint: String?
     var isText = false
     var file: File?
 }
@@ -119,8 +116,7 @@ extension Item {
     init(_ message: ReceivedMessage, from contact: ContactSummary?, vault: UUID, at date: Date) {
         let sender = message.sender.exchangeFingerprint
         var origin = InboxOrigin(
-            receivedAt: date, sender: sender, isMine: message.sender.trust == .myself,
-            contact: contact?.id, fingerprint: contact?.fingerprint
+            receivedAt: date, sender: sender, isMine: message.sender.trust == .myself
         )
         let from = origin.isMine ? "Reçu de vous-même" : contact.map { "Reçu de \($0.name)" } ?? "Reçu · \(sender.prefix(9))"
         let note = SecretString("Reçu chiffré en post-quantique (Brocolis v4) de la clé \(sender).")
@@ -214,8 +210,8 @@ extension KeyForgeSession {
             // un champ de trop. L'entrée reçue est alors gardée telle quelle.
             guard case .item(var shared) = message.content else { throw error }
             shared.fields = shared.fieldsFromSender
-            let id = try acceptItem(item: shared, vault: item.vault)
-            _ = try setArchived(ids: [id], archived: true)
+            // Archivée d'emblée : à aucun instant le remplissage automatique ne peut la proposer.
+            let id = try acceptItem(item: shared, vault: item.vault, archived: true)
             _ = try setFolder(ids: [id], folder: Inbox.folder)
             // Le code illisible est maintenant celui de l'entrée : `saveItem` le laisse, et l'expéditeur se
             // note. Une entrée trop pleine n'a pas la place ; l'écran le dit.
@@ -232,8 +228,9 @@ extension KeyForgeSession {
     /// Qui a envoyé cette entrée, d'après les contacts d'aujourd'hui.
     func sender(of origin: InboxOrigin) throws -> InboxSender {
         if origin.isMine { return .myself }
-        // Le contact a pu changer d'identité depuis : ce n'est alors plus lui qui a écrit.
-        guard let contact = try contacts().first(where: { $0.id == origin.contact && $0.fingerprint == origin.fingerprint })
+        // La clé d'échange que portent ses messages. Un contact qui a changé d'identité depuis n'a plus
+        // celle-ci : ce n'est alors plus lui qui a écrit.
+        guard let contact = try contacts().first(where: { $0.exchangeFingerprint == origin.sender })
         else { return .unknown }
         return switch contact.status {
         case .verified: .verified(contact)
@@ -266,20 +263,6 @@ extension KeyForgeSession {
         // Le document est là : sa description n'a plus d'utilité. Restée, elle ne ferait que le proposer encore.
         _ = try? purge(ids: [id])
         return document
-    }
-
-    /// L'expéditeur de messages encore à ranger vient de rejoindre les contacts, ou de changer de paquet.
-    func recognize(_ contact: UUID, bundle: String) throws {
-        let key = try readBundle(text: bundle).exchangeFingerprint
-        let fingerprint = try self.contact(id: contact).fingerprint
-        for summary in try inbox() {
-            var item = try item(id: summary.id)
-            guard var origin = item.origin, origin.sender == key, origin.contact != contact || origin.fingerprint != fingerprint
-            else { continue }
-            (origin.contact, origin.fingerprint) = (contact, fingerprint)
-            item.setOrigin(origin)
-            _ = try saveItem(item: item)
-        }
     }
 }
 

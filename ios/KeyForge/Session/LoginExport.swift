@@ -9,6 +9,7 @@ struct ExportedLogin: Equatable, Sendable {
     var site: URL?
     var isFavorite: Bool
     var createdAt: Date
+    /// Jamais avant la création (`Item.modifiedAt`) : le format d'échange veut une date.
     var updatedAt: Date
 }
 
@@ -22,10 +23,16 @@ extension KeyForgeSession {
             return ExportedLogin(
                 id: item.id, title: item.title, username: login.username, password: login.password,
                 site: login.urls.lazy.compactMap(ExportedLogin.address).first, isFavorite: item.favorite,
-                createdAt: item.createdAt, updatedAt: item.updatedAt
+                createdAt: item.createdAt, updatedAt: item.modifiedAt ?? item.createdAt
             )
         }
     }
+}
+
+extension Item {
+    /// Sa dernière modification. `nil` si elle est antérieure à la création : une entrée reprise du remplissage
+    /// automatique porte la date de sa version d'alors, ou aucune, et la dire serait faux.
+    var modifiedAt: Date? { updatedAt < createdAt ? nil : updatedAt }
 }
 
 extension ExportedLogin {

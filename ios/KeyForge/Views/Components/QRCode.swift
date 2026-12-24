@@ -23,7 +23,9 @@ struct QRCodeImage: View {
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             } else {
-                Rectangle().fill(Color.clear).accessibilityHidden(true)
+                Rectangle().fill(Color.clear)
+                    .overlay { ProgressView().controlSize(.large) }
+                    .accessibilityHidden(true)
             }
         }
         .aspectRatio(isTooLong ? nil : 1, contentMode: .fit)

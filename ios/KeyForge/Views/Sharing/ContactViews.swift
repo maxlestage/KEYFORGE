@@ -115,6 +115,9 @@ struct ContactDetailView: View {
     private func facts(_ contact: ContactSummary) -> some View {
         VStack(spacing: 14) {
             FactRow(title: "Empreinte", value: contact.fingerprint, symbol: "touchid", isCode: true)
+            if let key = contact.exchangeFingerprint {
+                FactRow(title: "Clé d'échange", value: key, symbol: "key.horizontal.fill", isCode: true)
+            }
             if let date = contact.verifiedAt { fact("Vérifiée le", date, "checkmark.seal.fill") }
             fact("Paquet reçu le", contact.bundleAt, "shippingbox.fill")
             if let date = contact.lastMessageAt { fact("Dernier message", date, "envelope.fill") }
@@ -314,12 +317,7 @@ struct AddContactView: View {
 
     private func add() async throws {
         let name = name, text = text
-        let id = try await vault.change { session in
-            let id = try session.addContact(name: name, bundle: text)
-            // Un message qu'il aurait déjà envoyé porte maintenant son nom. S'il ne le peut pas, rien n'est perdu.
-            try? session.recognize(id, bundle: text)
-            return id
-        }
+        let id = try await vault.change(.none) { try $0.addContact(name: name, bundle: text) }
         Haptics.success()
         toasts.show("Contact ajouté", symbol: "person.badge.plus")
         dismiss()
@@ -378,11 +376,7 @@ struct UpdateBundleView: View {
 
     private func update(_ change: IdentityChange) async throws {
         let id = contact.id, text = text
-        let isNew = try await vault.change { session in
-            let isNew = try session.updateContactBundle(id: id, bundle: text, change: change)
-            try? session.recognize(id, bundle: text)
-            return isNew
-        }
+        let isNew = try await vault.change(.none) { try $0.updateContactBundle(id: id, bundle: text, change: change) }
         Haptics.success()
         toasts.show(isNew ? "Nouvelle identité, à vérifier" : "Paquet de clés remplacé", symbol: "shippingbox.fill")
         dismiss()

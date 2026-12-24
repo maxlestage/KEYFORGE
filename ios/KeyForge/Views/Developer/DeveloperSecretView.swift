@@ -16,6 +16,7 @@ private struct DeveloperSecretSheet: View {
     @Environment(ToastCenter.self) private var toasts
     @Environment(\.dismiss) private var dismiss
     @State private var isRenewing = false
+    @State private var isAttaching = false
 
     private var place: String {
         [secret.projectName, secret.secret.environment].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -54,6 +55,9 @@ private struct DeveloperSecretSheet: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { isRenewing = true } label: { Label("Renouveler", systemImage: "arrow.triangle.2.circlepath") }
+                    Button { isAttaching = true } label: {
+                        Label(secret.secret.project == nil ? "Rattacher à un projet" : "Changer de projet", systemImage: "folder")
+                    }
                     Button(role: .destructive, action: trash) { Label("Supprimer", systemImage: "trash") }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -62,6 +66,7 @@ private struct DeveloperSecretSheet: View {
             }
         }
         .sheet(isPresented: $isRenewing) { RenewSecretView(id: secret.id, name: secret.secret.name) }
+        .sheet(isPresented: $isAttaching) { SecretPlaceView(secret: secret) }
     }
 
     private var rotation: some View {
@@ -104,6 +109,97 @@ private struct DeveloperSecretSheet: View {
             dismiss()
             try await vault.trash([id])
         }
+    }
+}
+
+// MARK: - Rattacher
+
+/// Le projet et l'environnement d'une clé d'API, ou aucun.
+struct SecretPlaceView: View {
+    let secret: DeveloperSecret
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    /// `nil` : pas encore lus.
+    @State private var projects: [ProjectSummary]?
+    @State private var problem: String?
+    @State private var attempt = 0
+    @State private var place: SecretPlace?
+
+    init(secret: DeveloperSecret) {
+        self.secret = secret
+        _place = State(initialValue: Self.place(of: secret))
+    }
+
+    private var current: SecretPlace? { Self.place(of: secret) }
+
+    private static func place(of secret: DeveloperSecret) -> SecretPlace? {
+        secret.secret.project.map { SecretPlace(project: $0, environment: secret.secret.environment) }
+    }
+
+    var body: some View {
+        FormSheet(
+            title: "Projet", action: "Enregistrer", canSave: projects != nil && place != current, hasChanged: place != current,
+            save: save
+        ) {
+            Section {
+                CodeName(name: secret.secret.name)
+                row("Aucun projet", nil)
+            } footer: {
+                Text("Sa valeur, son échéance et son historique ne changent pas.").formNote()
+            }
+            if let projects {
+                ForEach(projects) { project in
+                    Section {
+                        ForEach(project.environments, id: \.name) { environment in
+                            row(environment.name, SecretPlace(project: project.id, environment: environment.name))
+                        }
+                    } header: {
+                        Text(project.name).formNote()
+                    }
+                }
+            } else if let problem {
+                Section {
+                    ErrorLine(message: problem)
+                    Button("Réessayer") { attempt += 1 }.frame(minHeight: 44)
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .task(id: attempt) { await load() }
+    }
+
+    private func load() async {
+        problem = nil
+        do {
+            projects = try await vault.read { try $0.projects() }
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func row(_ title: String, _ choice: SecretPlace?) -> some View {
+        Button {
+            Haptics.selection()
+            place = choice
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(Color.textPrimary)
+                Spacer(minLength: 12)
+                if place == choice {
+                    Image(systemName: "checkmark").foregroundStyle(Color.ember).accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(place == choice ? .isSelected : [])
+    }
+
+    private func save() async throws {
+        let (id, place) = (secret.id, place)
+        try await vault.change { try $0.attach(id, to: place) }
+        toasts.show(place == nil ? "Clé détachée de son projet" : "Clé rattachée", symbol: "folder.fill")
     }
 }
 

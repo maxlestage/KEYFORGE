@@ -55,6 +55,12 @@ final class VaultStore {
     /// le dire.
     private(set) var unseenRestore: String?
 
+    /// Des identifiants retrouvés sans leur coffre, à proposer : `importCopy`, `postponeCopy` ou `eraseCopy`.
+    private(set) var leftCopy: LeftCopy?
+    /// Le compte rendu de leur reprise, à montrer une fois (`dismissCopyReport`). Il ne nomme rien : il reste
+    /// quand le coffre se ferme.
+    private(set) var copyReport: CopyReport?
+
     var isOpen: Bool { phase == .open }
     /// Vrai tant que ce qui vient du coffre reste à l'écran : ouvert, ou un instant en arrière-plan.
     var showsContent: Bool { phase == .open || phase == .suspended }
@@ -75,9 +81,6 @@ final class VaultStore {
     @ObservationIgnored private var isInBackground = false
     @ObservationIgnored private var catchUpTask: Task<Void, Never>?
     @ObservationIgnored private var lockTask: Task<Void, Never>?
-    /// Arrête un travail qui tient la file du cœur pendant des minutes (la comparaison à une liste de
-    /// fuites). Appelé dès que le coffre se ferme, qui attendrait sinon la fin.
-    @ObservationIgnored var stopLongWork: (@Sendable () -> Void)?
 
     init(
         settings: AppSettings, services: VaultKeeper.Services = VaultKeeper.Services(),
@@ -87,6 +90,8 @@ final class VaultStore {
         self.owner = owner
         self.groupingDelay = groupingDelay
         keeper = VaultKeeper(services)
+        // Avant toute ouverture : une copie en clair ne survit pas à une app tuée.
+        queue.submit { [keeper] in keeper.sweepExports() }
         settings.onSharedChange = { [weak self] in self?.scheduleCatchUp() }
     }
 
@@ -243,7 +248,7 @@ final class VaultStore {
 
     private func leave() {
         epoch += 1
-        stopLongWork?()
+        leftCopy = nil
         catchUpTask?.cancel()
         catchUpTask = nil
         lockTask?.cancel()
@@ -407,6 +412,7 @@ final class VaultStore {
         await apply(changes)
         // Après la fusion : ce que le compte a déjà l'emporte sur ce qu'un appareil neuf y verserait.
         await adoptSettings()
+        await lookForCopies()
     }
 
     private func apply(_ changes: VaultKeeper.Changes) async {
@@ -703,8 +709,7 @@ final class VaultStore {
         return id
     }
 
-    /// Ajoute les entrées que `make` rend pour ce coffre, jusqu'à la première refusée ; rend leurs
-    /// identifiants. Fermé, le coffre le reste : seules des clés gardées par la Secure Enclave demandent de
+    /// Ajoute les entrées que `make` rend pour ce coffre, toutes ou aucune ; rend leurs identifiants. Fermé, le coffre le reste : seules des clés gardées par la Secure Enclave demandent de
     /// s'authentifier.
     @discardableResult
     func add(to vault: UUID? = nil, _ make: @escaping @Sendable (UUID) throws -> [Item]) async throws -> [UUID] {
@@ -712,7 +717,7 @@ final class VaultStore {
             let vaults = try session.vaults()
             guard let home = vaults.first(where: { $0.id == vault }) ?? vaults.first else { throw KeyForgeError.locked }
             let items = try make(home.id)
-            for item in items { _ = try session.saveItem(item: item) }
+            _ = try session.saveItems(items: items)
             return items.map(\.id)
         }
         if phase == .open { return try await change(.entries, body) }
@@ -886,6 +891,61 @@ final class VaultStore {
         return left != .returning
     }
 
+    // MARK: Identifiants retrouvés
+
+    /// Une seule proposition à la fois : les autres attendent l'ouverture suivante, et « Coffres mis de côté ».
+    private func lookForCopies() async {
+        guard phase == .open, copyReport == nil else { return }
+        let keeper = keeper, seen = settings.seenCopies, epoch = epoch
+        let found = try? await queue.run { try keeper.leftCopy(except: seen) }
+        // Reprise ou effacée pendant cette recherche, elle n'est plus à proposer.
+        guard phase == .open, epoch == self.epoch, let found, copyReport == nil,
+              !settings.seenCopies.contains(found.id)
+        else { return }
+        if found != leftCopy { leftCopy = found }
+    }
+
+    /// Reprend ces identifiants dans le coffre ouvert, toujours après authentification, et après la première
+    /// fusion avec iCloud. Rien n'est effacé. En cas d'échec, l'erreur le dit et rien n'a changé.
+    @discardableResult
+    func importCopy(_ id: UUID, into vault: UUID? = nil) async throws -> CopyReport {
+        guard phase == .open else { throw KeyForgeError.locked }
+        let grant = try await asideGrant(reason: "Reprenez vos identifiants")
+        try await prepareToRestore()
+        guard phase == .open else { throw KeyForgeError.locked }
+        let epoch = epoch, keeper = keeper
+        do {
+            let report = try await keepingOpen {
+                try await queue.runToTheEnd { try keeper.importCopy(id, into: vault, with: grant) }
+            }
+            (copyReport, leftCopy) = (report, nil)
+            settings.seenCopies.insert(id)
+            await contentChanged()
+            scheduleCatchUp()
+            return report
+        } catch let error as KeyForgeError where [.needsReopen, .locked, .internal].contains(error.code) {
+            if epoch == self.epoch { lock() }
+            throw error
+        }
+    }
+
+    /// Plus tard : la proposition ne revient pas d'elle-même. « Coffres mis de côté » la garde.
+    func postponeCopy() {
+        guard let copy = leftCopy else { return }
+        settings.seenCopies.insert(copy.id)
+        leftCopy = nil
+    }
+
+    /// Efface pour de bon ces identifiants retrouvés, leurs dépôts et leur clé, après confirmation et
+    /// `authorize(.delete)`. Refusé pour un coffre qui a encore sa base : il s'efface en entier, depuis
+    /// « Coffres mis de côté ».
+    func eraseCopy(_ id: UUID) async throws {
+        guard try await asideVaults().contains(where: { $0.id == id && !$0.hasDatabase }) else { throw CopyTrouble.gone }
+        try await eraseAside(id)
+    }
+
+    func dismissCopyReport() { copyReport = nil }
+
     private func asideGrant(reason: String) async throws -> OwnerGrant {
         guard phase == .open || phase == .closed else { throw VaultStoreError.busy }
         let protector = try await authenticate(reason: reason)
@@ -899,6 +959,10 @@ final class VaultStore {
         let keeper = keeper
         defer { Task { await refresh() } }
         try await queue.run { try keeper.eraseAside(id) }
+        // Ce qui la cherchait encore ne la propose pas.
+        settings.seenCopies.insert(id)
+        if leftCopy?.id == id { leftCopy = nil }
+        if copyReport?.id == id { copyReport = nil }
     }
 
     /// Efface le coffre, ses clés et les restes de KeyForge 1 de cet appareil, après confirmation et
@@ -912,7 +976,7 @@ final class VaultStore {
         grant = .none
         times = nil
         lastAuthenticatedAt = nil
-        upgradeReport = nil
+        (upgradeReport, copyReport) = (nil, nil)
         let keeper = keeper
         keeper.prepareToClose()
         defer { phase = .closed }

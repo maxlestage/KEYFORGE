@@ -254,7 +254,7 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(outcome.report.passwords, 2)
         XCTAssertEqual(outcome.report.exposed, [LeakedPassword(item: id, seen: 12)])
         XCTAssertEqual(outcome.names[id]?.name, "Forum")
-        XCTAssertNil(store.stopLongWork)
+        XCTAssertFalse(check.isRunning || check.operation.isRunning)
 
         await check.start(try list("ce n'est pas une liste"), in: store)
         guard case .stopped(let message) = check.phase else { return XCTFail("\(check.phase)") }
@@ -269,17 +269,17 @@ final class ControlTests: XCTestCase {
         let file = try list("")
         let handle = try FileHandle(forWritingTo: file)
         let block = Data(String(repeating: "00000000000000000000000000000000000000AA:1\n", count: 100_000).utf8)
-        for _ in 0..<40 { try handle.write(contentsOf: block) }
+        // Un demi-gigaoctet : le cœur optimisé en lit des centaines de mégaoctets par seconde.
+        for _ in 0..<120 { try handle.write(contentsOf: block) }
         try handle.close()
         let check = LeakCheck()
         let work = Task { await check.start(file, in: store) }
         await eventually("avancement") {
-            if case .reading(let progress) = check.phase { progress.read > 0 } else { false }
+            let progress = check.operation.progress
+            return progress.step == .reading && progress.percent ?? 0 > 0 || !check.isRunning && check.phase != .idle
         }
-        guard case .reading(let progress) = check.phase else { throw XCTSkip("trop rapide sur ce banc") }
-        XCTAssertEqual(progress.total, UInt64(block.count * 40))
-        XCTAssertGreaterThan(progress.fraction, 0)
-        XCTAssertLessThanOrEqual(progress.fraction, 1)
+        guard check.isRunning else { throw XCTSkip("trop rapide sur ce banc") }
+        XCTAssertLessThanOrEqual(try XCTUnwrap(check.operation.progress.percent), 100)
         return (check, work)
     }
 
@@ -315,8 +315,16 @@ final class ControlTests: XCTestCase {
     func testStoppingEarly() async throws {
         let (store, _) = await started(try FakeDevice(self))
         let check = LeakCheck()
-        await check.start(try list(leaked), in: store) { _, stopper in stopper.stop(byUser: true) }
+        await check.start(try list(leaked), in: store) { _ in await check.cancel() }
         XCTAssertEqual(check.phase, .cancelled)
+        // La liste arrive encore d'iCloud Drive : l'attente s'arrête aussi.
+        await check.start(try list(leaked), in: store) { _ in
+            Task { await check.cancel() }
+            try await Task.sleep(for: .seconds(60))
+        }
+        XCTAssertEqual(check.phase, .cancelled)
+        await check.start(try list(leaked), in: store)
+        guard case .done = check.phase else { return XCTFail("elle se refait\u{A0}: \(check.phase)") }
     }
 
     // MARK: Confidentialité

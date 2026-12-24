@@ -254,14 +254,17 @@ private struct EntryRow: View {
     let entry: AutofillEntry
     let isSuggested: Bool
 
+    private var title: String { entry.title.isEmpty ? entry.site ?? "Sans titre" : entry.title }
+    private var subtitle: String { entry.username.isEmpty ? entry.site ?? "" : entry.username }
+
     var body: some View {
         Button {
             Task { await model.choose(entry) }
         } label: {
-            RowLabel(
-                title: entry.title.isEmpty ? entry.site ?? "Sans titre" : entry.title,
-                subtitle: entry.username.isEmpty ? entry.site ?? "" : entry.username
-            ) {
+            RowLabel(title: title, subtitle: subtitle) {
+                if entry.favorite {
+                    Image(systemName: "star.fill").foregroundStyle(Color.gold)
+                }
                 if model.wantsCode && isSuggested {
                     LiveCode(model: model, entry: entry)
                 } else {
@@ -271,7 +274,9 @@ private struct EntryRow: View {
             }
         }
         .listRowBackground(Color.surface)
-        .accessibilityLabel([entry.title, entry.username].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel(
+            [title, subtitle == title ? "" : subtitle, entry.favorite ? "favori" : ""].filter { !$0.isEmpty }.joined(separator: ", ")
+        )
         .accessibilityHint(model.wantsCode ? "Remplit le code de validation" : "Remplit cet identifiant et son mot de passe")
     }
 }
@@ -287,7 +292,7 @@ private struct PasskeyRow: View {
             }
         }
         .listRowBackground(Color.surface)
-        .accessibilityLabel("Passkey, \(passkey.username), \(passkey.title)")
+        .accessibilityLabel(["Passkey", passkey.username, passkey.title].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHint("Se connecte avec cette passkey")
     }
 }
@@ -299,12 +304,19 @@ private struct RowLabel<Accessory: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 14) {
-            Text(title.trimmingCharacters(in: .whitespaces).prefix(1).uppercased())
-                .font(.headline)
-                .foregroundStyle(Color.onAccent)
-                .frame(width: 40, height: 40)
-                .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // En très grand texte, l'étoile et le code passent dessous, et la pastille laisse sa place au texte.
+        let isLarge = typeSize.isAccessibilitySize
+        let layout = isLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 14))
+        layout {
+            if !isLarge {
+                Text(title.trimmingCharacters(in: .whitespaces).prefix(1).uppercased())
+                    .font(.headline)
+                    .foregroundStyle(Color.onAccent)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.body.weight(.semibold))
@@ -315,10 +327,12 @@ private struct RowLabel<Accessory: View>: View {
                         .foregroundStyle(Color.textSecondary)
                 }
             }
-            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
-            Spacer()
-            accessory
+            .lineLimit(isLarge ? 3 : 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Un code ne se coupe pas : c'est au titre de passer à la ligne.
+            HStack(spacing: isLarge ? 14 : 8) { accessory }.fixedSize(horizontal: !isLarge, vertical: false)
         }
+        .multilineTextAlignment(.leading)
         .contentShape(Rectangle())
     }
 }
@@ -336,6 +350,9 @@ private struct LiveCode: View {
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                     .foregroundStyle(Color.gold)
                     .contentTransition(.numericText())
+                    // Seul sur sa ligne en très grand texte, il rétrécit plutôt que de se couper.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             } else {
                 Image(systemName: "number").foregroundStyle(Color.ember)
             }

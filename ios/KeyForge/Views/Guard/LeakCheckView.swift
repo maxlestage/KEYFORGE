@@ -28,8 +28,7 @@ private struct LeakCheckPane: View {
         ControlPage {
             switch check.phase {
             case .idle: introduction
-            case .preparing: running(nil)
-            case .reading(let progress): running(progress)
+            case .running: running
             case .done(let outcome): result(outcome)
             case .cancelled:
                 again("Comparaison arrêtée", "Rien n'a été gardé. Vous pouvez la reprendre du début.", "stop.circle.fill", .gold)
@@ -109,21 +108,13 @@ private struct LeakCheckPane: View {
 
     // MARK: Pendant
 
-    /// `nil` : la liste n'est pas encore ouverte.
-    private func running(_ progress: LeakProgress?) -> some View {
-        ProgressBlock(
+    private var running: some View {
+        OperationView(
             title: "Comparaison à la liste",
-            step: progress == nil ? "Ouverture de la liste" : "Lecture de la liste",
-            detail: progress.map { "\(size($0.read)) sur \(size($0.total))" },
-            percent: progress.map { Int($0.fraction * 100) },
             note: "Restez sur cet écran\u{A0}: le coffre est occupé, et quitter KeyForge arrête la comparaison.",
-            stopTitle: "Arrêter", stop: check.cancel
+            operation: check.operation, subject: .leaks, stop: check.cancel
         )
         .forgeCard()
-    }
-
-    private func size(_ bytes: UInt64) -> String {
-        Int64(clamping: bytes).formatted(.byteCount(style: .file))
     }
 
     // MARK: Après
@@ -137,14 +128,19 @@ private struct LeakCheckPane: View {
         .forgeCard()
     }
 
+    private func headline(_ outcome: LeakOutcome) -> String {
+        let count = outcome.report.exposed.count
+        return count == 0
+            ? "Aucun de vos mots de passe dans cette liste"
+            : counted(count, "mot de passe a déjà circulé", "mots de passe ont déjà circulé")
+    }
+
     @ViewBuilder
     private func result(_ outcome: LeakOutcome) -> some View {
         let exposed = outcome.report.exposed.sorted { $0.seen > $1.seen }
         VStack(alignment: .leading, spacing: 14) {
             ControlLabel(
-                title: exposed.isEmpty
-                    ? "Aucun de vos mots de passe dans cette liste"
-                    : counted(exposed.count, "mot de passe a déjà circulé", "mots de passe ont déjà circulé"),
+                title: headline(outcome),
                 detail: "\(counted(outcome.report.passwords, "mot de passe comparé", "mots de passe comparés")) à \(counted(Int(clamping: outcome.report.hashes), "empreinte", "empreintes")). \(exposed.isEmpty ? "Cela ne vaut que pour cette liste." : "Changez-les sur chaque site où ils servent.")",
                 symbol: exposed.isEmpty ? "checkmark.seal.fill" : "exclamationmark.octagon.fill",
                 color: exposed.isEmpty ? .success : .danger
@@ -169,17 +165,28 @@ private struct LeakCheckPane: View {
         Task {
             let isScoped = list.startAccessingSecurityScopedResource()
             defer { if isScoped { list.stopAccessingSecurityScopedResource() } }
-            await check.start(list, in: vault) { list, stopper in try Self.bringHere(list, stopper) }
+            await check.start(list, in: vault) { try await Self.bringHere($0) }
             if case .done(let outcome) = check.phase, outcome.report.exposed.isEmpty { Haptics.success() } else { Haptics.warning() }
+            // La fin d'une longue attente : VoiceOver était sur un bouton qui vient de disparaître.
+            switch check.phase {
+            case .done(let outcome): VoiceOver.say(headline(outcome))
+            case .stopped(let message): VoiceOver.say(message)
+            case .cancelled: VoiceOver.say("Comparaison arrêtée")
+            case .idle, .running: break
+            }
         }
     }
 
     /// Attend que la liste soit sur l'appareil, si elle est dans iCloud Drive.
-    private nonisolated static func bringHere(_ list: URL, _ stopper: LeakStopper) throws {
+    private nonisolated static func bringHere(_ list: URL) async throws {
         let coordinator = NSFileCoordinator(filePresenter: nil)
-        stopper.whenStopped { coordinator.cancel() }
-        var error: NSError?
-        coordinator.coordinate(readingItemAt: list, options: .withoutChanges, error: &error) { _ in }
-        if let error { throw error }
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            var error: NSError?
+            coordinator.coordinate(readingItemAt: list, options: .withoutChanges, error: &error) { _ in }
+            if let error { throw error }
+        } onCancel: {
+            coordinator.cancel()
+        }
     }
 }

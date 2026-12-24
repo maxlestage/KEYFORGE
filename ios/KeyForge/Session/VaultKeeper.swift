@@ -240,6 +240,15 @@ final class VaultKeeper: @unchecked Sendable {
         return lines.joined(separator: "\n")
     }
 
+    // MARK: Au lancement
+
+    /// Efface les copies de travail en clair d'une app tuée, sans rien ouvrir ni demander. Au mieux : le cœur
+    /// les efface aussi à l'ouverture.
+    func sweepExports() {
+        guard session == nil, (try? services.gate()) != nil else { return }
+        try? services.folder().sweepExports()
+    }
+
     // MARK: Ouvrir
 
     /// Ouvre le coffre, et termine ce qui avait été interrompu. En cas d'échec, rien n'est effacé,
@@ -353,12 +362,16 @@ final class VaultKeeper: @unchecked Sendable {
         switch (request, state) {
         case (.create, .fresh), (.unlock, .upgrade), (.skipping, .upgrade):
             sources = try readOldData(facts.old, progress)
-            // Des clés sans base : l'app a été réinstallée, ou la création coupée avant la base.
+            // L'app a été réinstallée : ce que le remplissage automatique gardait est mis à l'abri d'abord,
+            // clé comprise. C'est peut-être tout ce qui reste de l'ancien coffre.
+            try shelf().keepLeftovers()
+            // Des clés sans base : celles de l'installation précédente, ou d'une création coupée avant la base.
             if facts.keys != .absent { try ring.erase() }
             try create(in: folder, with: try ring.create(with: grant.wrapper))
         case (.replace, _) where canReplace(state):
             try replace(folder, progress)
         case (.unlock, .closed), (.skipping, .closed), (.acceptOlder, .closed):
+            if request == .acceptOlder { try shelf().keepNewerLogins() }
             try openExisting(folder, facts, acceptingOlder: request == .acceptOlder)
         case (_, .blocked(let trouble)):
             throw StartupError(trouble: trouble, message: trouble.explanation)
@@ -381,11 +394,26 @@ final class VaultKeeper: @unchecked Sendable {
             opening.upgrade = try upgrade(sources, progress, in: folder)
             saveGeneration()
         }
-        _ = try? ingestDeposits()
+        if let returned {
+            // Ses dépôts ont pu être scellés sous une clé gardée avec lui seulement : elle ne s'efface qu'une
+            // fois qu'ils sont versés. Sinon, le retour se termine à la prochaine ouverture.
+            if let keys = try? ring.asideAutofillKeys(for: returned, with: grant.protector, onlyItsOwn: true).keys,
+               (try? ingestDeposits(alsoUnder: keys)) != nil {
+                // Remise à la place d'une plus récente, cette base n'a peut-être pas tout ce que son instantané
+                // remplissait encore. Dans le doute, il reste.
+                try? shelf().endReturn(to: returned, keepingCopy: (try? isCovered(returned)) != true)
+            }
+        } else {
+            _ = try? ingestDeposits()
+        }
         needsSnapshot = true
         needsSync = true
-        if let returned { try? shelf().endReturn(to: returned) }
         return opening
+    }
+
+    private func isCovered(_ id: UUID) throws -> Bool {
+        let snapshot = try step(requireOpen().autofillSnapshot)
+        return try shelf().isCovered(id, by: snapshot, key: ring.current(with: grant.protector).autofill, with: grant)
     }
 
     /// La reprise de KeyForge 1 est à rejouer dans le coffre remis en place : il n'a peut-être pas ce que
@@ -479,7 +507,9 @@ final class VaultKeeper: @unchecked Sendable {
 
     private func replace(_ folder: VaultFolder, _ progress: UpgradeProgress) throws {
         // Avec lui, de quoi l'ouvrir un jour, et la dernière copie lisible de ses mots de passe.
-        try shelf().setAside(wasReadable: false)
+        let aside = try shelf().setAside(wasReadable: false)
+        // Au mieux : sans la clé, ces dépôts ne se liraient pas non plus.
+        try? shelf().holdCounters(of: aside, with: grant)
         var keys: KeyRing.Keys
         do {
             keys = try ring.current(with: grant.protector)
@@ -618,8 +648,9 @@ final class VaultKeeper: @unchecked Sendable {
 
     // MARK: Remplissage automatique
 
-    /// Verse les dépôts de l'extension. Rend ceux qui le sont, maintenant ou auparavant.
-    private func ingestDeposits() throws -> [UUID] {
+    /// Verse les dépôts de l'extension. Rend ceux qui le sont, maintenant ou auparavant. `keys` : d'autres clés
+    /// à essayer.
+    private func ingestDeposits(alsoUnder keys: [[UInt8]] = []) throws -> [UUID] {
         let session = try requireOpen()
         let deposits = try exchange.deposits()
         guard !deposits.isEmpty else {
@@ -630,6 +661,7 @@ final class VaultKeeper: @unchecked Sendable {
         var previous: [[UInt8]?] = []
         if case .promote(let key) = renewal { previous.append(key) }
         previous.append(try? ring.previousAutofill(with: grant.protector))
+        previous += keys
         var ingested = IngestedDeposits(done: [], refused: [])
         for key in previous {
             ingested = try step {
@@ -1042,6 +1074,90 @@ final class VaultKeeper: @unchecked Sendable {
             )
         }
         try shelf().erase(id)
+    }
+
+    // MARK: Identifiants retrouvés
+
+    /// Les instantanés gardés dont les identifiants ne peuvent que se reprendre, celui de l'installation
+    /// précédente d'abord, sauf ceux que l'utilisateur a déjà vus. Coffre ouvert, donc après
+    /// authentification s'il en fallait une ; aucun nom n'est rendu.
+    func leftCopy(except seen: Set<UUID>) throws -> LeftCopy? {
+        _ = try requireOpen()
+        let copies = try shelf().list().filter { $0.needsImport && !seen.contains($0.id) }
+        for copy in copies.filter(\.isReinstall) + copies.filter({ !$0.isReinstall }) {
+            let count = try? countLogins(copy.id)
+            // Un coffre vide avait aussi un instantané : il n'y a rien à proposer.
+            if count != 0 { return LeftCopy(id: copy.id, count: count, isReinstall: copy.isReinstall, hasDatabase: copy.hasDatabase) }
+        }
+        return nil
+    }
+
+    private func countLogins(_ id: UUID) throws -> Int {
+        let copy = try shelf().copy(id, with: grant)
+        for key in copy.keys {
+            guard let reader = try? step({
+                try AutofillReader.open(key: SecretBytes(Data(key)), snapshot: copy.snapshot, deposits: copy.deposits)
+            }) else { continue }
+            var found = Set(try reader.identities().map(\.item))
+            for wanted in AutofillWanted.allCases {
+                let list = try reader.list(wanted: wanted, services: [], text: "")
+                found.formUnion((list.suggested + list.others).map(\.id))
+            }
+            return found.count
+        }
+        throw copy.refusal
+    }
+
+    /// Reprend dans le coffre ouvert les identifiants d'un instantané gardé, et ses dépôts. `home` reçoit ce
+    /// qui est neuf ; `nil`, ou disparu depuis : le premier coffre. Avant : `checkReadyToRestore`.
+    ///
+    /// La refaire ne change rien. L'instantané repris reste : l'effacer est un choix (`eraseAside`).
+    func importCopy(_ id: UUID, into home: UUID?, with grant: OwnerGrant) throws -> CopyReport {
+        let copy = try shelf().copy(id, with: grant)
+        let isLast = try !step(services.folder().asideIDs).contains(id)
+        // Un dépôt scellé sous l'ancienne clé a pu arriver après la mise de côté : l'extension était ouverte.
+        let own = Set(copy.deposits.map(\.id))
+        let late = try exchange.deposits().filter { !own.contains($0.id) }.map { Deposit(id: $0.id, data: $0.data) }
+        var result: AutofillImport?
+        for key in copy.keys where result == nil {
+            do {
+                result = try use(.entries) { session in
+                    let vaults = try session.vaults()
+                    guard let vault = vaults.first(where: { $0.id == home }) ?? vaults.first else { throw KeyForgeError.locked }
+                    return try session.importAutofill(
+                        key: SecretBytes(Data(key)), snapshot: copy.snapshot, deposits: copy.deposits + late, vault: vault.id
+                    )
+                }
+            } catch let error as KeyForgeError where error.code == .wrongKey {
+                continue
+            } catch let error as KeyForgeError {
+                throw CopyTrouble(error) ?? error
+            }
+        }
+        guard var found = result else { throw copy.refusal }
+        // Scellés sous une autre clé que l'instantané : celle d'avant un renouvellement.
+        for key in copy.keys where !found.deposits.refused.isEmpty {
+            let refused = Set(found.deposits.refused)
+            let rest = try use(.entries) {
+                try $0.ingest(
+                    deposits: (copy.deposits + late).filter { refused.contains($0.id) }, previousKey: SecretBytes(Data(key))
+                )
+            }
+            found.deposits.done += rest.done
+            found.deposits.refused = rest.refused
+        }
+        // La génération est rangée (`use`). Le nouvel instantané ensuite, et les dépôts versés s'effacent en
+        // dernier. En cas d'échec ici, rien n'est perdu : ils restent, et l'instantané sera refait.
+        needsSnapshot = true
+        let isPublished = (try? refreshAutofill()) != nil
+        if isPublished, found.verified {
+            try? exchange.remove(found.deposits.done)
+            // Son coffre est encore là, en panne : si l'on y revient, il attend toujours les siens.
+            if isLast { try? exchange.removeAside(found.deposits.done, of: id) }
+        }
+        return CopyReport(
+            id: id, found: found, unreadableDeposits: found.deposits.refused.count { own.contains($0) }, isLast: isLast
+        )
     }
 
     // MARK: Effacer

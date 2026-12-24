@@ -282,6 +282,8 @@ final class VaultModuleTests: XCTestCase {
         try await store.setRecoveryCode(0, "aaaa", of: id, isUsed: false)
         state = try await used()
         XCTAssertEqual(state, [false, false, true])
+        let versions = try await store.revisions(of: id)
+        XCTAssertEqual(versions, [], "cocher et décocher ne prennent pas de place dans l'historique")
         do {
             try await store.setRecoveryCode(1, "autre", of: id, isUsed: true)
             XCTFail("ce n'est plus le même code")

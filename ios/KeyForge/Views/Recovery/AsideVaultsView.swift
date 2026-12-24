@@ -29,6 +29,14 @@ private struct AsideVaults: View {
     @State private var shown: AsideContents?
     @State private var returning: AsideVault?
     @State private var erasing: AsideVault?
+    /// Celui dont on reprend les identifiants.
+    @State private var taking: LeftCopy?
+
+    /// Ce qui a pu changer la liste. Le compte rendu d'une reprise, par-dessus cet écran, efface aussi une copie.
+    private struct Moment: Equatable {
+        var status: VaultStatus?
+        var report: UUID?
+    }
 
     /// Un autre coffre est en place : effacer celui-ci ne laisse pas l'appareil sans rien.
     private var canErase: Bool {
@@ -47,19 +55,25 @@ private struct AsideVaults: View {
                 ToolScroll {
                     if let problem { ErrorLine(message: problem) }
                     if let vaults {
-                        RemarkLine("Ces coffres sont entiers et chiffrés, avec leurs clés, sur cet appareil seulement. Ils ne sont ni synchronisés, ni proposés au remplissage automatique.")
-                        CardGrid(minimum: 320) { ForEach(vaults) { card($0) } }
+                        RemarkLine("Ce qui est ici est chiffré, avec ses clés, sur cet appareil seulement. Rien n'en est synchronisé, ni proposé au remplissage automatique.")
+                        CardGrid { ForEach(vaults) { card($0) } }
                     } else if problem == nil {
                         ProgressView().frame(maxWidth: .infinity)
                     }
                 }
             }
         }
-        .task(id: vault.status) { await load() }
+        .task(id: Moment(status: vault.status, report: vault.copyReport?.id)) { await load() }
         .sheet(item: $shown) { AsideContentsView(contents: $0) }
+        .sheet(item: $taking) { copy in
+            CopySheet(copy: copy) {
+                taking = nil
+                Task { await load() }
+            }
+        }
         // Ces titres viennent d'un coffre fermé : rien ne les garde à l'écran.
         .onChange(of: scenePhase) { _, phase in if phase == .background { shown = nil } }
-        .onChange(of: vault.showsContent) { _, isShown in if !isShown { shown = nil } }
+        .onChange(of: vault.showsContent) { _, isShown in if !isShown { (shown, taking) = (nil, nil) } }
         .confirmationDialog(
             "Revenir à ce coffre\u{202F}?", isPresented: asks($returning), titleVisibility: .visible, presenting: returning
         ) { aside in
@@ -113,6 +127,15 @@ private struct AsideVaults: View {
                     }
                     .buttonStyle(.bordered)
                     .tint(.ember)
+                }
+                if aside.needsImport {
+                    Button { taking = aside.leftCopy } label: {
+                        Label("Reprendre ses identifiants", systemImage: "key.fill").wideLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.ember)
+                    .disabled(!vault.isOpen)
+                    if !vault.isOpen { ForgeNote("Ouvrez d'abord votre coffre\u{A0}: ils y entreront.") }
                 }
                 Button(role: .destructive) { erasing = aside } label: { Label("Effacer", systemImage: "trash").wideLabel() }
                     .buttonStyle(.bordered)
@@ -180,15 +203,34 @@ private struct AsideVaults: View {
     }
 }
 
+/// La proposition. Elle se ferme sur le compte rendu, que `RootView` montre par-dessus l'app : il reste ainsi
+/// quand le coffre se verrouille, qui emporte cet écran.
+private struct CopySheet: View {
+    let copy: LeftCopy
+    let close: () -> Void
+    @Environment(VaultStore.self) private var vault
+
+    var body: some View {
+        LeftCopyView(copy: copy, laterTitle: "Annuler", onLater: close)
+            .presentationDragIndicator(.visible)
+            .showsToasts()
+            .onChange(of: vault.copyReport?.id) { _, id in if id == copy.id { close() } }
+    }
+}
+
 extension AsideVault {
     var title: String {
+        if isReinstall { return "Installation précédente" }
         if !hasDatabase { return "Coffre disparu" }
         return wasReadable ? "Ancien coffre" : "Coffre qui ne s'ouvrait plus"
     }
 
     var details: [String] {
         guard hasDatabase else {
-            return ["Sa base avait disparu. Il en reste la copie chiffrée du remplissage automatique, gardée au cas où."]
+            let date = setAsideAt.map { ["Trouvé le \($0.formatted(date: .long, time: .shortened))"] } ?? []
+            return date + [isReinstall
+                ? "Son coffre est parti avec l'app. Il en reste la copie chiffrée du remplissage automatique."
+                : "Sa base avait disparu. Il en reste la copie chiffrée du remplissage automatique."]
         }
         var lines: [String] = []
         if let setAsideAt { lines.append("Mis de côté le \(setAsideAt.formatted(date: .long, time: .shortened))") }

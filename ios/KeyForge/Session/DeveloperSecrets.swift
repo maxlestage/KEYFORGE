@@ -10,6 +10,20 @@ struct DeveloperSecret: Equatable, Sendable {
     var projectName: String?
 }
 
+/// Où ranger une clé d'API : un environnement d'un projet.
+struct SecretPlace: Hashable, Sendable {
+    var project: UUID
+    var environment: String
+}
+
+/// Une clé d'API du coffre que l'on peut rattacher à un environnement. Sans sa valeur.
+struct AttachableSecret: Identifiable, Equatable, Sendable {
+    var item: ItemSummary
+    /// Où elle est maintenant : « Boutique · test ». `nil` : dans aucun projet.
+    var place: String?
+    var id: UUID { item.id }
+}
+
 /// Ce que l'accueil du module montre.
 struct DeveloperOverview: Equatable, Sendable {
     var projects: [ProjectSummary]
@@ -32,6 +46,30 @@ extension KeyForgeSession {
             throw KeyForgeError.Core(code: .notFound, message: "Ce projet n'existe plus.")
         }
         return project
+    }
+
+    /// Les clés d'API en usage qui ne sont pas dans cet environnement, celles sans projet d'abord. Aucune
+    /// valeur n'est lue.
+    func attachableSecrets(to destination: SecretPlace) throws -> [AttachableSecret] {
+        var places: [UUID: SecretPlace] = [:], names: [UUID: String] = [:]
+        for project in try projects() {
+            names[project.id] = project.name
+            for environment in project.environments where environment.secrets > 0 {
+                for secret in try environmentSecrets(project: project.id, environment: environment.name) {
+                    places[secret.item.id] = SecretPlace(project: project.id, environment: environment.name)
+                }
+            }
+        }
+        let query = ItemQuery(filter: ItemFilter(state: .active, kinds: [.apiSecret]), sort: .title)
+        let others = try items(query: query).filter { places[$0.id] != destination }.map { item in
+            AttachableSecret(item: item, place: places[item.id].map { "\(names[$0.project] ?? "") · \($0.environment)" })
+        }
+        return others.filter { $0.place == nil } + others.filter { $0.place != nil }
+    }
+
+    /// Rattache une clé à un environnement, ou l'en détache. Ni sa valeur ni son historique ne changent.
+    func attach(_ id: UUID, to place: SecretPlace?) throws {
+        _ = try assignSecret(id: id, project: place?.project, environment: place?.environment ?? "")
     }
 
     func developerSecret(_ id: UUID, now: Date = Date()) throws -> DeveloperSecret {

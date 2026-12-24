@@ -93,6 +93,8 @@ private struct RevisionView: View {
     @State private var isConfirming = false
     @State private var isRestoring = false
     @State private var copy: URL?
+    @State private var operation = LongOperation()
+    @State private var halt: String?
     @State private var presence = ScreenPresence()
 
     var body: some View {
@@ -114,9 +116,19 @@ private struct RevisionView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .forgeCard()
                     if case .document = past.payload {
-                        Button { preview() } label: { Label("Voir le fichier de cette version", systemImage: "eye").wideLabel() }
-                            .buttonStyle(.bordered)
-                            .tint(.ember)
+                        if let halt { HaltLine(halt) }
+                        if operation.isLasting {
+                            OperationView(
+                                title: "Ouverture du document", note: "Il est déchiffré dans une copie, effacée dès qu'elle a servi.",
+                                operation: operation, subject: .document
+                            )
+                            .forgeCard()
+                        } else {
+                            Button { preview() } label: { Label("Voir le fichier de cette version", systemImage: "eye").wideLabel() }
+                                .buttonStyle(.bordered)
+                                .tint(.ember)
+                                .disabled(operation.isRunning)
+                        }
                     }
                     Button { isConfirming = true } label: {
                         Label("Revenir à cette version", systemImage: "arrow.uturn.backward").frame(maxWidth: .infinity)
@@ -137,6 +149,8 @@ private struct RevisionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .previewsWorkingCopy($copy)
         .tracksPresence(presence)
+        // Personne n'attend plus la copie.
+        .onDisappear(perform: operation.stop)
         .task(id: vault.revision) { await load() }
         .confirmationDialog("Revenir à cette version\u{202F}?", isPresented: $isConfirming, titleVisibility: .visible) {
             Button("Revenir à cette version") { restore() }
@@ -205,7 +219,15 @@ private struct RevisionView: View {
         let revision = revision
         ItemActions(vault, toasts).run {
             guard await vault.authorizePreview(settings.policy) else { return }
-            copy = try await vault.writeCopy(for: presence) { try $0.exportDocumentVersion(revision: revision) }
+            halt = nil
+            do {
+                copy = try await operation.run { trackers in
+                    try await vault.writeCopy(for: presence) { try $0.exportDocumentVersion(revision: revision, tracker: trackers[0]) }
+                }
+            } catch {
+                guard let stopped = OperationHalt(error) else { throw error }
+                halt = stopped.message("L'ouverture", "Aucune copie n'est restée.")
+            }
         }
     }
 

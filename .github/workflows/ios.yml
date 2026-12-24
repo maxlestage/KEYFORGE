@@ -38,7 +38,8 @@ on:
 
 concurrency:
   group: ios-${{ github.ref }}-${{ inputs.runner || 'xcode-27' }}
-  cancel-in-progress: true
+  # Une machine macOS s'attend parfois des heures : la version suivante patiente, elle n'interrompt pas.
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
@@ -139,6 +140,7 @@ jobs:
 
       # Marges, barre latérale et colonnes ne sont justes que sur un iPad.
       - name: Draw the iPad screens on an iPad simulator
+        if: ${{ !cancelled() && steps.sim.outputs.udid != '' }}
         timeout-minutes: 25
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '

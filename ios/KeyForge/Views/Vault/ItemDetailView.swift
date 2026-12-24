@@ -222,7 +222,7 @@ struct VaultDetailView: View {
                 Label("Coffre «\u{A0}\(home.details.name)\u{A0}»", systemImage: home.details.symbol)
             }
             Text("Créée le \(item.createdAt.formatted(date: .long, time: .omitted))")
-            Text("Modifiée le \(item.updatedAt.formatted(date: .long, time: .shortened))")
+            if let date = item.modifiedAt { Text("Modifiée le \(date.formatted(date: .long, time: .shortened))") }
         }
         .font(.caption)
         .multilineTextAlignment(.center)

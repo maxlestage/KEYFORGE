@@ -19,6 +19,14 @@ struct AsideVault: Identifiable, Equatable, Sendable {
     var wasReadable = false
     /// Faux : sa base avait disparu. Il n'en reste que ce qui servait au remplissage automatique.
     var hasDatabase = true
+    /// L'instantané du remplissage automatique est gardé : ses identifiants peuvent se reprendre.
+    var hasCopy = false
+    /// Il vient d'une installation précédente de l'app.
+    var isReinstall = false
+
+    /// Vrai si reprendre ses identifiants est la seule façon de s'en servir. À un coffre qui s'ouvrait, on
+    /// revient.
+    var needsImport: Bool { hasCopy && !(hasDatabase && wasReadable) }
 }
 
 /// Ce qu'un coffre mis de côté contient, sans aucun secret.
@@ -48,7 +56,7 @@ struct AsideShelf {
     // MARK: Lister
 
     func list() throws -> [AsideVault] {
-        let folders = try step(folder.asideIDs)
+        let folders = try step(folder.asideIDs), kept = try exchange.asideIDs()
         let vaults = folders.map { id in
             let note = folder.asideNote(id), (size, date) = VaultFolder.measure(folder.aside(id))
             let hasDatabase = FileManager.default.fileExists(
@@ -56,30 +64,158 @@ struct AsideShelf {
             )
             return AsideVault(
                 id: id, setAsideAt: note?.date, changedAt: date, size: size, wasReadable: note?.wasReadable ?? false,
-                hasDatabase: hasDatabase
+                hasDatabase: hasDatabase, hasCopy: kept.contains(id)
             )
         }
-        let copies = try exchange.asideIDs().subtracting(folders).map { AsideVault(id: $0, size: 0, hasDatabase: false) }
-        return vaults.sorted { ($0.setAsideAt ?? $0.changedAt ?? .distantPast) > ($1.setAsideAt ?? $1.changedAt ?? .distantPast) }
-            + copies.sorted { $0.id.uuidString < $1.id.uuidString }
+        let copies = try kept.subtracting(folders).map { id in
+            let note = try exchange.note(id)
+            return AsideVault(
+                id: id, setAsideAt: note?.date, size: 0, hasDatabase: false, hasCopy: true,
+                isReinstall: note?.isReinstall ?? false
+            )
+        }
+        func date(_ vault: AsideVault) -> Date { vault.setAsideAt ?? vault.changedAt ?? .distantPast }
+        return vaults.sorted { date($0) > date($1) }
+            + copies.sorted { (date($0), $0.id.uuidString) > (date($1), $1.id.uuidString) }
     }
 
     func isEmpty() throws -> Bool { try step(folder.asideIDs).isEmpty && !exchange.hasAside() }
 
     // MARK: Mettre de côté
 
-    /// Met de côté le coffre en place, ses clés et la copie du remplissage automatique, sous un même nom.
-    func setAside(wasReadable: Bool) throws {
+    /// Met de côté le coffre en place, ses clés et la copie du remplissage automatique, sous un même nom, qu'il
+    /// rend.
+    @discardableResult
+    func setAside(wasReadable: Bool) throws -> UUID {
         let new = UUID()
         let note = VaultFolder.AsideNote(date: Date(), wasReadable: wasReadable)
         var id = new
         if try !step({ try folder.setAside(as: new, note) }) {
-            // Le dossier est déjà parti lors d'un essai interrompu : ses clés le rejoignent.
-            let kept = try ring.asideIDs().union(exchange.asideIDs())
-            id = try folder.asideIDs().first { !kept.contains($0) } ?? new
+            // Le dossier est déjà parti lors d'un essai interrompu : ses clés le rejoignent. C'est celui qui
+            // n'a pas encore les siennes ; à défaut, celui qui porte déjà l'instantané. L'instantané seul ne
+            // suffit pas : un coffre qui n'a pas eu le temps d'écrire le sien a gardé celui du coffre d'avant.
+            let kept = try ring.asideIDs().union(exchange.asideIDs()), snapshot = try exchange.snapshot()
+            id = try folder.asideIDs().first { id in
+                let other = try exchange.asideSnapshot(id)
+                return try (other == nil || other == snapshot) && ring.isHalfKept(as: id)
+            } ?? snapshot.flatMap(exchange.asideID(holding:))
+                ?? folder.asideIDs().first { !kept.contains($0) } ?? new
         }
+        try exchange.keepAside(as: id, .init(date: note.date, isReinstall: false))
         try ring.keepAside(as: id)
-        try exchange.keepAside(as: id)
+        return id
+    }
+
+    /// Un code à compteur consommé n'a de sens qu'avec son générateur : versé dans le coffre neuf, qui ne
+    /// l'a pas, il serait tenu pour reçu, et le compteur repartirait en arrière à la reprise. Ces dépôts-là
+    /// n'attendent donc plus qu'avec la copie. Les autres entrent dans le coffre neuf.
+    func holdCounters(of id: UUID, with grant: OwnerGrant) throws {
+        let copy = try self.copy(id, with: grant)
+        for key in copy.keys {
+            func passwords(_ deposits: [Deposit]) throws -> [AutofillEntry: SecretString] {
+                let reader = try AutofillReader.open(key: SecretBytes(Data(key)), snapshot: copy.snapshot, deposits: deposits)
+                guard try reader.unreadable().isEmpty else { throw CopyTrouble.unreadable }
+                let list = try reader.list(wanted: .password, services: [], text: "")
+                return (list.suggested + list.others).reduce(into: [:]) {
+                    $0[$1] = try? reader.credential(id: $1.id, destination: .chosenByUser).password
+                }
+            }
+            guard let before = try? passwords([]) else { continue }
+            let known = try copy.deposits.filter { deposit in
+                guard let after = try? passwords([deposit]), after == before else { return false }
+                let readers = try [[], [deposit]].map {
+                    try AutofillReader.open(key: SecretBytes(Data(key)), snapshot: copy.snapshot, deposits: $0).identities()
+                }
+                return readers[0] == readers[1]
+            }
+            // Relu sous son nom de copie juste avant : rien ne s'efface qui ne soit gardé.
+            let kept = try exchange.asideDeposits(id)
+            for deposit in known where try exchange.deposit(deposit.id).map(kept.contains) == true {
+                try exchange.remove([deposit.id])
+            }
+            return
+        }
+    }
+
+    /// L'app a été réinstallée : la base est partie avec elle, l'instantané, ses dépôts et leur clé sont restés
+    /// dans le trousseau. Les met à l'abri sous un même nom, avant que le coffre neuf ne prenne leur place.
+    /// Rien n'est retiré avant d'avoir été relu ailleurs ; coupé, se rappelle, et retrouve le même nom.
+    func keepLeftovers() throws {
+        if let id = try keepSnapshot(isReinstall: true) { try exchange.removeKept(id) }
+    }
+
+    /// Une base plus ancienne va s'ouvrir, et réécrire l'instantané : ce qu'il est seul à avoir encore, les
+    /// identifiants enregistrés depuis, se garde d'abord. Coupé, se rappelle.
+    func keepNewerLogins() throws { try keepSnapshot(isReinstall: false) }
+
+    @discardableResult
+    private func keepSnapshot(isReinstall: Bool) throws -> UUID? {
+        guard let snapshot = try exchange.snapshot() else { return nil }
+        let id = try exchange.asideID(holding: snapshot) ?? UUID()
+        try exchange.keepAside(as: id, .init(date: Date(), isReinstall: isReinstall))
+        try ring.keepAutofillAside(as: id)
+        return id
+    }
+
+    // MARK: Reprendre l'instantané
+
+    /// De quoi reprendre les identifiants gardés sous ce nom. Les octets sont scellés ; les clés, non.
+    struct Copy {
+        var snapshot: Data
+        var deposits: [Deposit]
+        /// À essayer dans l'ordre.
+        var keys: [[UInt8]]
+        /// Ce que veut dire l'échec de toutes.
+        var refusal: CopyTrouble
+    }
+
+    func copy(_ id: UUID, with grant: OwnerGrant) throws -> Copy {
+        guard let snapshot = try exchange.asideSnapshot(id) else { throw CopyTrouble.gone }
+        let (keys, failure) = try ring.asideAutofillKeys(for: id, with: grant.protector)
+        let refusal = failure.map(CopyTrouble.init) ?? (keys.isEmpty ? .keyMissing : .unreadable)
+        guard !keys.isEmpty else { throw refusal }
+        return Copy(
+            snapshot: snapshot, deposits: try exchange.asideDeposits(id).map { Deposit(id: $0.id, data: $0.data) },
+            keys: keys, refusal: refusal
+        )
+    }
+
+    /// Vrai si `snapshot`, scellé par `key`, a tout ce que celui qui est gardé sous ce nom sait remplir, ou s'il n'y
+    /// en a pas. Faux si rien n'ouvre cette copie : on ne sait pas ce qu'elle a.
+    func isCovered(_ id: UUID, by snapshot: Data, key: [UInt8], with grant: OwnerGrant) throws -> Bool {
+        struct Content {
+            var secrets: [UUID: [SecretString?]] = [:]
+            var identities: Set<AutofillIdentity>
+
+            init(_ reader: AutofillReader) throws {
+                identities = Set(try reader.identities())
+                for wanted in AutofillWanted.allCases {
+                    let list = try reader.list(wanted: wanted, services: [], text: "")
+                    for entry in list.suggested + list.others {
+                        // Un compteur ne se compare pas : son générateur est là, ou non.
+                        let code: SecretString? = switch try? reader.code(id: entry.id, destination: .chosenByUser) {
+                        case .timed(let code, _, _): code
+                        case .onDemand: ""
+                        case nil: nil
+                        }
+                        secrets[entry.id] = [
+                            try? reader.credential(id: entry.id, destination: .chosenByUser).password, code,
+                        ]
+                    }
+                }
+            }
+        }
+        func open(_ snapshot: Data, _ key: [UInt8]) throws -> Content {
+            try step { try Content(AutofillReader.open(key: SecretBytes(Data(key)), snapshot: snapshot, deposits: [])) }
+        }
+        let copy: Copy
+        do { copy = try self.copy(id, with: grant) } catch CopyTrouble.gone { return true }
+        let now = try open(snapshot, key)
+        for key in copy.keys {
+            guard let old = try? open(copy.snapshot, key) else { continue }
+            return old.identities.isSubset(of: now.identities) && old.secrets.allSatisfy { now.secrets[$0.key] == $0.value }
+        }
+        return false
     }
 
     // MARK: Ouvrir
@@ -201,7 +337,10 @@ struct AsideShelf {
             return nil
         }
         guard try step(folder.asideIDs).contains(note.target) else {
-            if try step(folder.status) == .present { return note.target }
+            if try step(folder.status) == .present {
+                try exchange.bringBackDeposits(note.target)
+                return note.target
+            }
             // Disparu : le coffre qu'il remplaçait est de côté, à reprendre.
             try dropReturn()
             return nil
@@ -227,6 +366,7 @@ struct AsideShelf {
             try ring.replace(with: keys, protector: grant.wrapper)
         }
         try step { try folder.bringBack(note.target) }
+        try exchange.bringBackDeposits(note.target)
         return note.target
     }
 
@@ -236,11 +376,14 @@ struct AsideShelf {
         try step { try FileManager.default.removeItem(at: returnFile) }
     }
 
-    /// Ce coffre est de nouveau en place, et rouvert : la copie de ses clés mise de côté ne sert plus.
-    func endReturn(to id: UUID) throws {
+    /// Ce coffre est de nouveau en place et rouvert, ses dépôts versés : la copie de ses clés mise de côté ne
+    /// sert plus. `keepingCopy` : son instantané en sait plus que lui, et reste à reprendre.
+    func endReturn(to id: UUID, keepingCopy: Bool) throws {
         guard try !step(folder.asideIDs).contains(id) else { return }
-        try exchange.eraseAside(id)
-        try eraseKeys(of: id)
+        if !keepingCopy {
+            try exchange.eraseAside(id)
+            try eraseKeys(of: id)
+        }
         try dropReturn()
     }
 
@@ -254,10 +397,11 @@ struct AsideShelf {
     }
 
     /// Des clés ont pu être rangées sous un autre nom que leur coffre, après une interruption : elles ne
-    /// s'effacent que si chaque coffre encore de côté a les siennes. Le dernier parti emporte tout.
+    /// s'effacent que si chaque coffre et chaque copie encore de côté a les siennes. Le dernier parti emporte
+    /// tout.
     private func eraseKeys(of id: UUID) throws {
-        let left = Set(try step(folder.asideIDs))
-        if try left.isEmpty && exchange.asideIDs().isEmpty { return try ring.eraseAside() }
+        let left = try Set(step(folder.asideIDs)).union(exchange.asideIDs())
+        if left.isEmpty { return try ring.eraseAside() }
         if left.isSubset(of: try ring.asideIDs().subtracting([id])) { try ring.eraseAside(id) }
     }
 

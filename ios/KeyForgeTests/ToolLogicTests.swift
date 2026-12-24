@@ -170,6 +170,110 @@ final class ToolLogicTests: XCTestCase {
         } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .notFound) }
     }
 
+    /// L'ordre des environnements, et une clé d'API qui change de projet sans changer de valeur.
+    @MainActor
+    func testEnvironmentOrderAndAttachedSecrets() async throws {
+        let (store, _, _) = try await started()
+        let (shop, blog) = try await store.change(.shared) {
+            (try $0.createProject(name: "Boutique"), try $0.createProject(name: "Blog"))
+        }
+        func names() async throws -> [String] {
+            try await store.read { try $0.project(shop).environments.map(\.name) }
+        }
+        let order = Array(try await names().reversed())
+        try await store.change(.shared) { try $0.reorderEnvironments(project: shop, order: order) }
+        var found = try await names()
+        XCTAssertEqual(found, order)
+        // Une liste périmée est refusée, et ne supprime rien.
+        do {
+            try await store.change(.shared) { try $0.reorderEnvironments(project: shop, order: Array(order.dropLast())) }
+            XCTFail("liste incomplète")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .invalid) }
+        found = try await names()
+        XCTAssertEqual(found, order)
+
+        let key = try await store.add(title: "Clé", payload: .apiSecret(ApiSecret(name: "API_KEY", value: "valeur")))
+        let test = SecretPlace(project: shop, environment: "test"), other = SecretPlace(project: blog, environment: "production")
+        func attachable(_ place: SecretPlace) async throws -> [AttachableSecret] {
+            try await store.read { try $0.attachableSecrets(to: place) }
+        }
+        var choices = try await attachable(test)
+        XCTAssertEqual(choices.map(\.id), [key])
+        XCTAssertNil(choices[0].place)
+        try await store.change { try $0.attach(key, to: test) }
+        choices = try await attachable(test)
+        XCTAssertEqual(choices, [])
+        choices = try await attachable(other)
+        XCTAssertEqual(choices.map(\.place), ["Boutique · test"])
+        try await store.change { try $0.attach(key, to: other) }
+        var secret = try await store.read { try $0.developerSecret(key) }
+        XCTAssertEqual([secret.projectName, secret.secret.environment, secret.secret.value.value], ["Blog", "production", "valeur"])
+        // Le nom est pris là-bas : refusée, elle reste où elle est.
+        try await store.change {
+            _ = try $0.addSecret(project: shop, secret: NewSecret(vault: $0.firstVault(), environment: "test", name: "API_KEY", value: "autre"))
+        }
+        do {
+            try await store.change { try $0.attach(key, to: test) }
+            XCTFail("nom déjà pris")
+        } catch {}
+        try await store.change { try $0.attach(key, to: nil) }
+        secret = try await store.read { try $0.developerSecret(key) }
+        XCTAssertNil(secret.projectName)
+        XCTAssertEqual(secret.secret.value, "valeur")
+        let versions = try await store.revisions(of: key)
+        XCTAssertEqual(versions, [], "aucun contenu n'a été remplacé")
+    }
+
+    /// Ajouter, remplacer et copier un document : l'étape se lit, et l'arrêt ne laisse rien.
+    @MainActor
+    func testDocumentsAreTrackedAndStopped() async throws {
+        let (store, _, _) = try await started(), home = try XCTUnwrap(store.vaults.first?.id)
+        let source = try file("film.bin")
+        try Data(repeating: 7, count: 40_000_000).write(to: source)
+        let operation = LongOperation()
+        func halted(_ work: @escaping @MainActor (OperationTracker) async throws -> Void) async -> OperationHalt? {
+            do {
+                try await operation.run { trackers in
+                    // Demandé avant le premier bloc : l'arrêt est sûr, quelle que soit la vitesse du banc.
+                    operation.stop()
+                    try await work(trackers[0])
+                }
+                XCTFail("allée à son terme")
+                return nil
+            } catch { return OperationHalt(error) }
+        }
+        let new = NewDocument(vault: home, mime: "video/mp4", title: "Film")
+        var halt = await halted { tracker in try await store.change { _ = try $0.addDocument(file: source, document: new, tracker: tracker) } }
+        XCTAssertEqual(halt, .stopped)
+        var titles = try await store.read { try $0.titles() }
+        XCTAssertEqual(titles, [])
+
+        var steps: Set<OperationStep> = []
+        let id = try await operation.run { trackers in
+            let watch = Task { while !Task.isCancelled { steps.insert(trackers[0].progress().step); try? await Task.sleep(for: .milliseconds(1)) } }
+            defer { watch.cancel() }
+            return try await store.change { try $0.addDocument(file: source, document: new, tracker: trackers[0]) }
+        }
+        XCTAssertTrue(steps.isSubset(of: [.waiting, .installing, .finished]), "\(steps)")
+        titles = try await store.read { try $0.titles() }
+        XCTAssertEqual(titles, ["Film"])
+
+        let other = try file("autre.bin")
+        try Data(repeating: 9, count: 3_000_000).write(to: other)
+        halt = await halted { tracker in
+            try await store.change { _ = try $0.replaceDocument(id: id, file: other, fileName: "autre.bin", mime: "video/mp4", tracker: tracker) }
+        }
+        XCTAssertEqual(halt, .stopped)
+        let presence = ScreenPresence()
+        halt = await halted { tracker in _ = try await store.writeCopy(for: presence) { try $0.exportDocument(id: id, tracker: tracker) } }
+        XCTAssertEqual(halt, .stopped)
+        let copy = try await store.writeCopy(for: presence) { try $0.exportDocument(id: id) }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(copy)).count, 40_000_000, "le document n'a pas été remplacé")
+        for subject in [OperationSubject.backup, .document, .leaks] {
+            XCTAssertFalse(OperationStep.allCases.contains { $0.label(for: subject).isEmpty })
+        }
+    }
+
     func testRotationChoices() {
         XCTAssertEqual(RotationPeriod.choices(current: nil), [nil, 30, 60, 90, 180, 365])
         XCTAssertEqual(RotationPeriod.choices(current: 45), [nil, 30, 45, 60, 90, 180, 365])
@@ -206,9 +310,9 @@ final class ToolLogicTests: XCTestCase {
         let info = try inspectBackup(file: copy)
         XCTAssertFalse(info.isCostly)
         let found = try await store.change(.none) {
-            try $0.checkBackup(copy, phrase: phrase, format: info.format, limit: nil)
+            try $0.verifyBackup(file: copy, phrase: phrase, limit: nil)
         }
-        XCTAssertTrue(found.isKnown)
+        XCTAssertTrue(found.known)
         XCTAssertTrue(found.preview.lines.contains { $0.label == "1 entrée" })
         XCTAssertTrue(found.preview.lines.contains { $0.label == "Les réglages" })
 
@@ -217,7 +321,7 @@ final class ToolLogicTests: XCTestCase {
             try await store.change(.none) { _ = try $0.createBackup(file: whole, phrase: phrase, request: request) }
             state = try await need()
             XCTAssertEqual(state, .unverified)
-            try await store.change(.none) { _ = try $0.checkBackup(whole, phrase: phrase, format: .keyForge, limit: nil) }
+            try await store.change(.none) { _ = try $0.verifyBackup(file: whole, phrase: phrase, limit: nil) }
             state = try await need()
             XCTAssertEqual(state, .none)
         }
@@ -225,9 +329,10 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertEqual(records.map(\.mode.label), ["Archive", "Sauvegarde complète", "Sauvegarde choisie"])
     }
 
-    /// Relire une sauvegarde de KeyForge 1 n'écrit rien.
+    /// Relire une sauvegarde de KeyForge 1 ne change rien au coffre : le journal note la vérification, comme
+    /// pour toute autre, et elle seule.
     @MainActor
-    func testOldBackupIsReadWithoutWriting() async throws {
+    func testOldBackupIsReadWithoutRestoring() async throws {
         let (store, _, _) = try await started()
         let old = try file("ancienne.txt")
         try Vectors.data("backup-v4.txt").write(to: old)
@@ -235,12 +340,17 @@ final class ToolLogicTests: XCTestCase {
         let phrase = SecretString(try XCTUnwrap(secrets["phrase"]))
         let format = try inspectBackup(file: old).format
         XCTAssertEqual(format, .keyForge1)
-        let before = try await store.read { try $0.generation() }
-        let found = try await store.read { try $0.checkBackup(old, phrase: phrase, format: format, limit: nil) }
+        try await store.add(title: "Banque", payload: .login(Login(password: "x")))
+        let before = try await store.read { (try $0.backupInventory(), try $0.journalPage(JournalChoice()).entries) }
+        let found = try await store.change(.none) { try $0.verifyBackup(file: old, phrase: phrase, limit: nil) }
         XCTAssertGreaterThan(found.preview.items, 0)
-        XCTAssertFalse(found.isKnown)
-        let after = try await store.read { try $0.generation() }
-        XCTAssertEqual(before, after)
+        XCTAssertFalse(found.known)
+        let after = try await store.read { (try $0.backupInventory(), try $0.journalPage(JournalChoice()).entries) }
+        XCTAssertEqual(after.0, before.0)
+        XCTAssertEqual(after.1.count, before.1.count + 1)
+        XCTAssertEqual(after.1.first?.kind, .backupVerified)
+        let backups = try await store.read { try $0.backups() }
+        XCTAssertEqual(backups, [])
     }
 
     @MainActor
@@ -405,7 +515,7 @@ final class ToolLogicTests: XCTestCase {
         _ = try await store.change(.none) { try $0.createBackup(file: target, phrase: phrase, request: request) }
         halt = await stopped(at: .reading) { trackers in
             try await store.change(.none) {
-                try $0.checkBackup(target, phrase: phrase, format: .keyForge, limit: nil, tracker: trackers[0]).isKnown
+                try $0.verifyBackup(file: target, phrase: phrase, limit: nil, tracker: trackers[0]).known
             }
         }
         XCTAssertEqual(halt, .stopped)
@@ -419,7 +529,7 @@ final class ToolLogicTests: XCTestCase {
         // Rien ne reste en travers : la même opération refaite aboutit.
         let isKnown = try await operation.run { trackers in
             try await store.change(.none) {
-                try $0.checkBackup(target, phrase: phrase, format: .keyForge, limit: nil, tracker: trackers[0]).isKnown
+                try $0.verifyBackup(file: target, phrase: phrase, limit: nil, tracker: trackers[0]).known
             }
         }
         XCTAssertTrue(isKnown && !operation.isStopped)

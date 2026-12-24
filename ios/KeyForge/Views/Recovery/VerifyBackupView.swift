@@ -9,11 +9,6 @@ struct VerifyBackupView: View {
 }
 
 private struct VerifyBackup: View {
-    private struct Found {
-        var preview: BackupPreview
-        var isKnown: Bool
-    }
-
     @Environment(VaultStore.self) private var vault
     @State private var isPicking = false
     @State private var file: PickedFile?
@@ -21,7 +16,7 @@ private struct VerifyBackup: View {
     @State private var phrase: SecretString = ""
     @State private var reveals = false
     @State private var operation = LongOperation()
-    @State private var found: Found?
+    @State private var found: BackupVerification?
     @State private var problem: String?
     /// La dernière vérification n'est pas allée à son terme.
     @State private var halt: OperationHalt?
@@ -87,7 +82,7 @@ private struct VerifyBackup: View {
         .forgeCard()
     }
 
-    private func result(_ found: Found) -> some View {
+    private func result(_ found: BackupVerification) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             AnimatedCheck(checked: true, size: 64)
                 .frame(maxWidth: .infinity)
@@ -106,7 +101,7 @@ private struct VerifyBackup: View {
             ForEach(found.preview.lines, id: \.label) { line in
                 Label(line.label, systemImage: line.symbol).font(.subheadline)
             }
-            if found.isKnown {
+            if found.known {
                 RemarkLine("Faite depuis cet appareil\u{A0}: elle est maintenant notée comme vérifiée.", symbol: "checkmark.seal.fill", color: .success)
             }
             Button {
@@ -146,19 +141,16 @@ private struct VerifyBackup: View {
         (problem, isBad, halt) = (nil, false, nil)
         Task {
             do {
-                let (preview, isKnown) = try await operation.run { trackers in
+                found = try await operation.run { trackers in
                     try await vault.keepingOpen {
                         // `change` : une sauvegarde faite ici est notée comme vérifiée.
                         try await vault.change(.none) { session in
                             try file.access {
-                                try session.checkBackup(
-                                    $0, phrase: phrase, format: info.format, limit: limit, tracker: trackers[0]
-                                )
+                                try session.verifyBackup(file: $0, phrase: phrase, limit: limit, tracker: trackers[0])
                             }
                         }
                     }
                 }
-                found = Found(preview: preview, isKnown: isKnown)
                 self.phrase = ""
                 Haptics.success()
             } catch {

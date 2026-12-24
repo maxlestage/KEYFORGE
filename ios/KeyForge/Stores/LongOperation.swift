@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// Une opération du cœur qui peut durer, pour l'écran qui l'attend : son étape, la part faite, et de quoi
-/// l'arrêter. Elle sert pour une sauvegarde, une vérification, une ouverture, un aperçu, une restauration et
-/// la relecture des documents.
+/// l'arrêter. Elle sert pour une sauvegarde, une vérification, une ouverture, un aperçu, une restauration, la
+/// relecture des documents, l'ajout, le remplacement ou la copie de l'un d'eux, et une recherche de fuites.
 ///
 /// Arrêtée, elle échoue avec `cancelled` et ne laisse rien ; seule une restauration déjà écrite reste, et
 /// c'est alors sa relecture qui manque.
@@ -25,6 +25,8 @@ final class LongOperation {
 
     private(set) var progress = Progress()
     private(set) var isRunning = false
+    /// Vrai passé un instant : un petit fichier se range sans faire clignoter l'écran.
+    private(set) var isLasting = false
     /// L'utilisateur a demandé l'arrêt de l'opération en cours, ou de la dernière.
     private(set) var isStopped = false
     /// Un suivi par appel au cœur, dans l'ordre : il ne ressert pas.
@@ -36,14 +38,17 @@ final class LongOperation {
         trackers = (0..<calls).map { _ in OperationTracker() }
         (progress, isRunning, isStopped) = (Progress(), true, false)
         let watch = Task { [weak self] in
+            var looks = 0
             while !Task.isCancelled {
                 self?.look()
+                looks += 1
+                if looks == 3 { self?.isLasting = true }
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
         defer {
             watch.cancel()
-            (trackers, isRunning) = ([], false)
+            (trackers, isRunning, isLasting) = ([], false, false)
         }
         return try await work(trackers)
     }
@@ -65,7 +70,26 @@ final class LongOperation {
     }
 }
 
+/// Ce que traite une opération longue : la même étape n'a pas le même nom pour chacun.
+enum OperationSubject: Sendable {
+    case backup
+    case document
+    case leaks
+}
+
 extension OperationStep {
+    func label(for subject: OperationSubject) -> String {
+        switch (subject, self) {
+        case (.document, .checking), (.document, .reading): "Lecture du fichier"
+        case (.document, .installing): "Chiffrement dans le coffre"
+        case (.document, .writing): "Écriture de la copie"
+        case (.document, .verifying): "Relecture"
+        case (.leaks, .waiting): "Ouverture de la liste"
+        case (.leaks, .reading): "Lecture de la liste"
+        default: label
+        }
+    }
+
     fileprivate var isMeasured: Bool {
         switch self {
         case .waiting, .finished: false

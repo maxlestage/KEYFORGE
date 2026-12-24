@@ -26,6 +26,10 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 6 bis. CI : fuzzing, pont Swift et logique de l'app contre le vrai cœur sous Linux ; cœur lié dans Xcode.
 - [x] 9. Cryptographie Swift en double retirée : il ne reste de CryptoKit que l'enveloppe des clés par la
       Secure Enclave (`Services/VaultEnclave.swift`).
+- [x] 7 bis. Filets : coffres mis de côté (les voir, y revenir, les effacer) ; sauvegarde proposée avant
+      « Remplacer » ; avancement et arrêt des opérations longues ; identifiants repris depuis l'instantané resté
+      dans le trousseau (app réinstallée, coffre abîmé, base plus ancienne) ; favoris en tête dans l'extension.
+      Relus en adversaire ; 270 tests de l'app sous Linux, app tuée après chaque geste.
 
 896 tests passent dans l'espace de travail le 24 décembre.
 
@@ -33,12 +37,6 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite,
       relue, compilée par Xcode ; tous les tests passent sur simulateur (iOS 26.5, commit 07aee4a). Reste la CI
       sur Xcode 27 et le simulateur d'iPad.
-- [ ] 7 bis. Filets. Faits et relus : coffres mis de côté (les voir, y revenir, les effacer), sauvegarde proposée
-      avant « Remplacer », avancement et arrêt des opérations longues, fermeture du coffre toujours après son
-      ouverture. 229 tests de l'app sous Linux, app tuée à chaque geste. Faits et relus dans le cœur :
-      reprise des identifiants depuis l'instantané resté dans le trousseau (app réinstallée, coffre abîmé),
-      favoris de l'extension, écritures par lots, suivi des documents et des fuites. Reste à les brancher
-      dans l'app.
 - [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Écrits, relus, et regardés une première fois en captures (défauts corrigés). Reste à revoir les captures
       suivantes, dont celles d'un vrai simulateur d'iPad.
@@ -56,4 +54,6 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
   passées de chacune environ. Au-delà, elle est refusée à l'écriture, et le message propose la
   sauvegarde complète, sans l'historique, qui passe.
 - Un message en attente n'entre pas dans une sauvegarde ; le rapport en donne le nombre.
+- La reprise depuis l'instantané ne rend ni notes, ni dossiers, ni champs libres, ni archives. Un coffre mis de
+  côté en bon état, puis abîmé, n'a pas encore d'écran pour reprendre ses identifiants.
 - Une version passée d'une entrée peut renvoyer à une identité effacée depuis.
