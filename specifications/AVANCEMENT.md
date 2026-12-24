@@ -31,7 +31,8 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       dans le trousseau (app réinstallée, coffre abîmé, base plus ancienne) ; favoris en tête dans l'extension.
       Relus en adversaire ; 270 tests de l'app sous Linux, app tuée après chaque geste.
 - [x] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Relue ; CI iOS
-      entièrement verte sur Xcode 27 (iOS 27.2) au commit 05dc03f. Rien n'a tourné sur un vrai appareil.
+      entièrement verte sur Xcode 27 (iOS 27.2) au commit 05dc03f. Sur un vrai
+      iPhone, le build 115 a repris le coffre de KeyForge 1 en entier (constaté par le propriétaire).
 - [x] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Relus, et regardés en captures : iPhone, très grand texte, vrai simulateur d'iPad.
 - [x] 10. Build TestFlight 115 (version 1.0, commit 05dc03f) reçu par App Store Connect le 24 décembre ; site,
@@ -44,7 +45,7 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 Rien d'autre que ce qui revient au propriétaire.
 
 ## Revient au propriétaire
-- Essais sur un vrai iPhone et un vrai iPad (Secure Enclave, Face ID, remplissage automatique).
+- Suite des essais sur un vrai iPhone (Face ID, remplissage automatique, passkeys, iCloud) et sur un vrai iPad.
 - Audit de sécurité externe.
 - Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
 
