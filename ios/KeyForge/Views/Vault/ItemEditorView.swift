@@ -78,6 +78,7 @@ struct ItemEditorView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .showsToasts()
         .interactiveDismissDisabled(draft != initial || isSaving)
         .onAppear { home = home ?? vault.vaults.first?.id }
         .task(id: vault.isOpen) {

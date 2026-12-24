@@ -133,7 +133,7 @@ pub enum FindingKind {
     BackupMissing,
     /// La dernière sauvegarde complète est ancienne.
     BackupStale,
-    /// La dernière sauvegarde complète n'a jamais été relue.
+    /// La dernière sauvegarde complète n'a pas été relue depuis son écriture.
     BackupUnverified,
     /// Des éléments ont changé depuis la dernière sauvegarde complète.
     BackupOutdated,

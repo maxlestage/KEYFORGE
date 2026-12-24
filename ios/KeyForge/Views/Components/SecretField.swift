@@ -15,7 +15,7 @@ struct SecretField: View {
     private var isSecret: Bool { field.kind == .secret || field.kind == .password }
     /// Une clé privée ou une note : pas de lettres animées une à une.
     private var isLong: Bool { field.value.value.count > 140 }
-    private var isShown: Bool { !isSecret || revealedAt != nil || !settings.policy.maskSecrets }
+    private var isShown: Bool { !isSecret || revealedAt != nil || settings.policy.showsSecretsAtOnce }
 
     var body: some View {
         if isSecret { secret } else { plain }
@@ -72,7 +72,7 @@ struct SecretField: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if field.kind == .password { StrengthBar(strength: .of(field.value), height: 6) }
             AdaptiveRow {
-                if settings.policy.maskSecrets {
+                if !settings.policy.showsSecretsAtOnce {
                     Button(action: toggle) {
                         Label(isShown ? "Masquer" : "Afficher", systemImage: isShown ? "eye.slash" : "eye")
                             .contentTransition(.symbolEffect(.replace))

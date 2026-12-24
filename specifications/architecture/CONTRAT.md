@@ -615,6 +615,11 @@ l'utilisateur cherche lui-même, et confirme.
 - **Toujours une authentification** avant de donner un secret ou d'utiliser une passkey, même si le
   verrouillage de l'app est coupé. Sur un appareil sans code, une passkey n'annonce pas de vérification
   (drapeau UV), et se refuse au site qui l'exige.
+- **Insérer un texte** dans un champ quelconque : le générateur, sans authentification ni coffre, avec des
+  réglages propres à l'extension (des options, jamais un secret). Un secret du coffre demande une
+  authentification, puis l'avertissement (`ChosenByUser`) ; seuls l'identifiant, le mot de passe et le code
+  peuvent s'insérer.
+- Le coffre se ferme et la liste s'efface quand l'écran part ou que l'app qui demande passe en arrière-plan.
 - Lire les dépôts **avant** l'instantané : l'app n'efface un dépôt qu'après avoir écrit l'instantané qui
   le contient.
 - Une passkey n'est rendue au site, un code à compteur n'est montré, qu'une fois le dépôt rangé et relu.

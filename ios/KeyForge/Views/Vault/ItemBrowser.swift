@@ -349,7 +349,9 @@ private struct FilterChips: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip("Tout", "square.grid.2x2.fill", facets.count, isOn: !listing.isFiltered) { listing.showAll() }
+                chip("Tout", "square.grid.2x2.fill", facets.count, isOn: listing == listing.everything) {
+                    listing = listing.everything
+                }
                 if facets.favorites > 0 {
                     chip("Favoris", "star.fill", facets.favorites, isOn: listing.favorites) { listing.favorites.toggle() }
                 }
@@ -439,15 +441,15 @@ private struct RowActions: ViewModifier {
 
     @ViewBuilder
     private var menu: some View {
-        if item.kind == .login {
-            Button { copyPassword() } label: { Label("Copier le mot de passe", systemImage: "doc.on.doc") }
-            if !item.subtitle.isEmpty {
-                Button {
-                    Clipboard.copyPublic(item.subtitle)
-                    toasts.show("Identifiant copié", symbol: "person.fill")
-                } label: {
-                    Label("Copier l'identifiant", systemImage: "person")
-                }
+        if let copying = item.kind.copying {
+            Button { copySecret(orSay: copying.missing) } label: { Label(copying.label, systemImage: "doc.on.doc") }
+        }
+        if item.kind == .login, !item.subtitle.isEmpty {
+            Button {
+                Clipboard.copyPublic(item.subtitle)
+                toasts.show("Identifiant copié", symbol: "person.fill")
+            } label: {
+                Label("Copier l'identifiant", systemImage: "person")
             }
         }
         if item.hasOtp {
@@ -457,12 +459,12 @@ private struct RowActions: ViewModifier {
         MoveMenu(ids: [item.id], home: item.vault)
     }
 
-    private func copyPassword() {
+    private func copySecret(orSay missing: String) {
         actions.run {
-            guard case .login(let login) = try await vault.item(item.id).payload, !login.password.isEmpty else {
-                return toasts.show("Cette entrée n'a pas de mot de passe", symbol: "key.slash")
+            guard let secret = try await vault.item(item.id).payload.copied else {
+                return toasts.show(missing, symbol: "key.slash")
             }
-            await vault.copySecret(login.password, of: item.id, settings, toasts)
+            await vault.copySecret(secret, of: item.id, settings, toasts)
         }
     }
 

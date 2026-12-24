@@ -19355,7 +19355,7 @@ public enum FindingKind: Equatable, Hashable, CaseIterable {
      */
     case backupStale
     /**
-     * La dernière sauvegarde complète n'a jamais été relue.
+     * La dernière sauvegarde complète n'a pas été relue depuis son écriture.
      */
     case backupUnverified
     /**

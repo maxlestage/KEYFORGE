@@ -418,6 +418,8 @@ struct NameList: View {
 /// Un champ secret, masqué ou montré.
 struct SecretInput: View {
     let title: String
+    /// Ce que montre le champ vide, quand le titre n'y tiendrait pas.
+    let hint: String
     @Binding var text: String
     let keyboard: UIKeyboardType
     /// Accepte plusieurs lignes. Sinon la touche Retour en ajouterait une au mot de passe, sans se voir.
@@ -428,10 +430,10 @@ struct SecretInput: View {
     private let chosen: Bool?
 
     init(
-        title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
+        title: String, hint: String? = nil, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
         isShown: Bool = false, reveals: Binding<Bool>? = nil
     ) {
-        (self.title, self.keyboard, self.allowsLines) = (title, keyboard, allowsLines)
+        (self.title, self.hint, self.keyboard, self.allowsLines) = (title, hint ?? title, keyboard, allowsLines)
         _text = text
         _ownChoice = State(initialValue: isShown)
         (choice, chosen) = (reveals, reveals?.wrappedValue)
@@ -447,15 +449,15 @@ struct SecretInput: View {
         HStack {
             Group {
                 if isShown, allowsLines {
-                    TextField(title, text: $text, prompt: .hint(title), axis: .vertical).lineLimit(1...6)
+                    TextField(title, text: $text, prompt: .hint(hint), axis: .vertical).lineLimit(1...6)
                 } else if isShown {
-                    TextField(title, text: $text, prompt: .hint(title))
+                    TextField(title, text: $text, prompt: .hint(hint))
                 } else if text.contains("\n") {
                     // Un champ masqué n'a qu'une ligne : y taper effacerait les autres.
                     Text("Plusieurs lignes, masquées").foregroundStyle(Color.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    SecureField(title, text: $text, prompt: .hint(title))
+                    SecureField(title, text: $text, prompt: .hint(hint))
                 }
             }
             .font(.system(.body, design: .monospaced))
@@ -483,7 +485,7 @@ struct PhraseField: View {
             Image(systemName: "key.fill")
                 .foregroundStyle(Color.ember)
                 .accessibilityHidden(true)
-            SecretInput(title: "Phrase de la sauvegarde", text: $phrase.value, reveals: $reveals)
+            SecretInput(title: "Phrase de la sauvegarde", hint: "Phrase", text: $phrase.value, reveals: $reveals)
         }
         .padding(14)
         .background(Color.well, in: RoundedRectangle(cornerRadius: 14))

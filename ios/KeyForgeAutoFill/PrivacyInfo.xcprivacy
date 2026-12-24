@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<!-- L'extension de remplissage automatique : aucun suivi, aucune donnée collectée,
-	     aucun réglage lu. Le cœur lit la taille des fichiers de son propre dossier temporaire
+	     les réglages de son générateur restent chez elle. Le cœur lit la taille des fichiers de son propre dossier temporaire
 	     (coffre de KeyForge 1, avant la première ouverture de l'app). -->
 	<key>NSPrivacyTracking</key>
 	<false/>
@@ -13,6 +13,14 @@
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>

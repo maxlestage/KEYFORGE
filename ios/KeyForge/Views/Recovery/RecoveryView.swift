@@ -88,7 +88,8 @@ private struct RecoveryHome: View {
                 .buttonStyle(EmberButtonStyle())
         }
         .task(id: vault.version) {
-            guard vault.isOpen, let found = try? await vault.read({ try $0.backupStanding() }), !Task.isCancelled else { return }
+            let isSynced = vault.status?.sync.mode == .on
+            guard vault.isOpen, let found = try? await vault.read({ try $0.backupStanding(isSynced: isSynced) }), !Task.isCancelled else { return }
             standing = found
         }
     }

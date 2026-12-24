@@ -182,15 +182,18 @@ struct CompareEnvironmentsView: View {
 
     var body: some View {
         ToolScroll {
-            AdaptiveRow {
-                picker("Premier environnement", $left)
+            // L'un sous l'autre : côte à côte, « développement » ne tient pas en grand texte.
+            VStack(spacing: 8) {
+                picker("Premier", $left)
+                picker("Second", $right)
                 Button {
                     withAnimation(.snappy) { (left, right) = (right, left) }
                 } label: {
-                    Image(systemName: "arrow.left.arrow.right").frame(width: 44, height: 44)
+                    Label("Échanger", systemImage: "arrow.up.arrow.down").wideLabel()
                 }
+                .buttonStyle(.bordered)
+                .tint(.ember)
                 .accessibilityLabel("Échanger les deux environnements")
-                picker("Second environnement", $right)
             }
             .forgeCard(padding: 12)
             if left == right {
@@ -208,12 +211,10 @@ struct CompareEnvironmentsView: View {
     }
 
     private func picker(_ title: String, _ selection: Binding<String>) -> some View {
-        Picker(title, selection: selection) {
+        CardPicker(title: title, selection: selection) {
             ForEach(project.environments, id: \.name) { Text($0.name).tag($0.name) }
         }
-        .pickerStyle(.menu)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .accessibilityLabel(title)
+        .accessibilityLabel("\(title) environnement")
     }
 }
 

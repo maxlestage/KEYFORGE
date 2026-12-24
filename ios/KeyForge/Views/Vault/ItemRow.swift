@@ -37,7 +37,8 @@ struct ItemRow: View {
                     Label(note.text, systemImage: note.symbol)
                         .font(.caption)
                         .foregroundStyle(note.color)
-                        .lineLimit(lines)
+                        // Un avertissement coupé ne dirait plus rien.
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 }
             }
             Spacer(minLength: 0)

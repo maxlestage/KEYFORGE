@@ -32,17 +32,19 @@ struct BackupStanding: Equatable, Sendable {
         case stale
         /// Des éléments ont changé depuis.
         case outdated(Int)
-        /// Jamais relue.
+        /// Pas relue depuis qu'elle a été écrite.
         case unverified
         case none
     }
 
     var last: BackupRecord?
     var need: Need
+    /// iCloud garde aussi le coffre, mais pas tout.
+    var isSynced: Bool
 
     /// Les constats viennent du cœur : l'accueil et l'audit disent la même chose.
-    init(last: BackupRecord?, findings: [SecurityFinding]) {
-        self.last = last
+    init(last: BackupRecord?, findings: [SecurityFinding], isSynced: Bool = false) {
+        (self.last, self.isSynced) = (last, isSynced)
         func finding(_ kind: FindingKind) -> SecurityFinding? { findings.first { $0.kind == kind } }
         if last == nil {
             need = .missing
@@ -68,6 +70,8 @@ struct BackupStanding: Equatable, Sendable {
 
     var explanation: String {
         switch need {
+        case .missing where isSynced:
+            "iCloud ne garde ni les fichiers joints, ni les identités, ni les contacts\u{A0}: seule une sauvegarde chiffrée les garde, où vous voulez."
         case .missing:
             "Ce coffre n'est que sur cet appareil. Perdu ou cassé, il emporterait tout\u{A0}: une sauvegarde chiffrée se garde où vous voulez."
         case .stale:
@@ -75,7 +79,7 @@ struct BackupStanding: Equatable, Sendable {
         case .outdated(let count):
             "\(counted(count, "élément a changé", "éléments ont changé")) depuis\u{A0}: cette sauvegarde ne les contient pas."
         case .unverified:
-            "Elle n'a jamais été relue. La vérifier prouve que le fichier et votre phrase rendraient bien le coffre."
+            "Elle était bonne à l'écriture. Vérifiez le fichier que vous avez gardé\u{A0}: cela prouve que lui et votre phrase rendraient bien le coffre."
         case .none:
             "Elle contient tout, et a été relue en entier."
         }
@@ -84,8 +88,8 @@ struct BackupStanding: Equatable, Sendable {
 
 extension KeyForgeSession {
     /// Demande un audit entier : le reste de l'écran ne l'attend pas.
-    func backupStanding() throws -> BackupStanding {
-        BackupStanding(last: try overview().lastBackup, findings: try securityReport().findings)
+    func backupStanding(isSynced: Bool = false) throws -> BackupStanding {
+        BackupStanding(last: try overview().lastBackup, findings: try securityReport().findings, isSynced: isSynced)
     }
 }
 

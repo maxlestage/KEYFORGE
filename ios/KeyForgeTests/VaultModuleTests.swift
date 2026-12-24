@@ -93,6 +93,65 @@ final class VaultModuleTests: XCTestCase {
         }
     }
 
+    /// Une entrée neuve suit les réglages du générateur, et l'éditeur part des mêmes.
+    func testNewLoginFollowsTheGenerator() throws {
+        let key = AppSettings.Keys.passwordOptions, before = UserDefaults.standard.data(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        let options = PasswordOptions(length: 33, uppercase: false, symbols: false)
+        UserDefaults.standard.set(try JSONEncoder().encode(options), forKey: key)
+        guard case .login(let login) = try draft(.login).content else { return XCTFail("un identifiant") }
+        XCTAssertEqual(login.password.value.count, 33)
+        XCTAssertTrue(login.password.value.allSatisfy { $0.isLowercase || $0.isNumber })
+        let forge = PasswordForge(login)
+        XCTAssertEqual(forge.options, options)
+        XCTAssertEqual(forge.summary(of: login.password), "33 caractères, minuscules et chiffres.")
+        XCTAssertEqual(PasswordForge(LoginDraft(password: "ancien")).options, options)
+    }
+
+    /// Tirer ne perd jamais le mot de passe d'avant, et la note ne parle que de ce qui vient d'être tiré.
+    func testForgingKeepsThePrevious() {
+        var password: SecretString = "ancien"
+        var forge = PasswordForge(LoginDraft(password: password))
+        forge.options = PasswordOptions(length: 12)
+        XCTAssertNil(forge.summary(of: password))
+        XCTAssertFalse(forge.canRestore(over: password))
+        forge.draw(replacing: &password)
+        forge.options.length = 16
+        forge.draw(replacing: &password)
+        let drawn = password
+        XCTAssertEqual(drawn.value.count, 16)
+        XCTAssertEqual(forge.summary(of: password), "16 caractères, majuscules, minuscules, chiffres et symboles.")
+        XCTAssertTrue(forge.canRestore(over: password))
+        forge.restore(over: &password)
+        XCTAssertEqual(password, "ancien")
+        XCTAssertNil(forge.summary(of: password))
+        // Et l'inverse.
+        forge.restore(over: &password)
+        XCTAssertEqual(password, drawn)
+        // Un mot de passe retouché à la main se retrouve aussi.
+        password = "retouché"
+        XCTAssertNil(forge.summary(of: password))
+        forge.draw(replacing: &password)
+        forge.restore(over: &password)
+        XCTAssertEqual(password, "retouché")
+
+        // Celui d'une entrée neuve vient d'être forgé : rien à remettre.
+        let new = LoginDraft.forged(PasswordOptions(length: 12))
+        (password, forge) = (new.password, PasswordForge(new))
+        forge.draw(replacing: &password)
+        XCTAssertFalse(forge.canRestore(over: password))
+    }
+
+    func testPasswordSummary() throws {
+        var options = PasswordOptions(uppercase: false, lowercase: false, symbols: false, excludeAmbiguous: true)
+        XCTAssertEqual(options.summary(length: 20), "20 caractères, chiffres, sans les caractères ambigus.")
+        // Tout coupé, le cœur prend les minuscules : la note le dit.
+        (options.digits, options.excludeAmbiguous) = (false, false)
+        XCTAssertEqual(options.summary(length: 20), "20 caractères, minuscules, faute d'autre choix.")
+        let password = try XCTUnwrap(LoginDraft.newPassword(options))
+        XCTAssertTrue(password.value.allSatisfy(\.isLowercase))
+    }
+
     func testWhatIsMissing() throws {
         for kind in ContentDraft.kinds where kind != .login {
             let empty = try draft(kind)
@@ -360,6 +419,32 @@ final class VaultModuleTests: XCTestCase {
         XCTAssertEqual(ItemListing().query(" ban ").text, "ban")
         XCTAssertEqual(ItemListing(sort: .expiry).query("ban").sort, .expiry)
         XCTAssertFalse(ItemListing(state: .trashed, sort: .updated).isFiltered)
+    }
+
+    /// La puce « Tout » garde le coffre, dont elle affiche le compte, et l'ordre.
+    func testEverythingKeepsTheVault() {
+        let vault = UUID()
+        let listing = ItemListing(state: .archived, vault: vault, kind: .login, tag: "a", folder: "b", favorites: true, codes: true, sort: .updated)
+        XCTAssertEqual(listing.everything, ItemListing(state: .archived, vault: vault, sort: .updated))
+        XCTAssertEqual(listing.everything.everything, listing.everything)
+    }
+
+    /// Ce que la liste copie : le secret annoncé, et rien s'il est vide.
+    func testCopyFromTheList() throws {
+        let filled: [Payload] = [
+            .login(Login(password: "p")), .payment(Payment(number: "4242")),
+            .apiSecret(ApiSecret(name: "A", value: "v")), .secureNote(SecureNote(content: "n")),
+        ]
+        XCTAssertEqual(filled.map(\.copied), ["p", "4242", "v", "n"])
+        XCTAssertTrue(filled.allSatisfy { $0.kind.copying != nil })
+        let empty: [Payload] = [
+            .login(Login()), .payment(Payment()), .apiSecret(ApiSecret(name: "A", value: "")), .secureNote(SecureNote(content: "")),
+        ]
+        XCTAssertTrue(empty.allSatisfy { $0.copied == nil })
+        // Un code de secours copié d'ici ne serait pas coché.
+        let codes = Payload.recovery(RecoveryCodes(service: "", codes: [RecoveryCode(code: "a")]))
+        XCTAssertNil(codes.copied)
+        XCTAssertNil(codes.kind.copying)
     }
 
     // MARK: Documents

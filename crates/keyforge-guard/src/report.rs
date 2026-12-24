@@ -51,7 +51,7 @@ pub enum FindingKind {
     BackupMissing,
     /// La dernière sauvegarde complète est ancienne.
     BackupStale,
-    /// La dernière sauvegarde complète n'a jamais été relue.
+    /// La dernière sauvegarde complète n'a pas été relue depuis son écriture.
     BackupUnverified,
     /// Des éléments ont changé depuis la dernière sauvegarde complète.
     BackupOutdated,
@@ -75,7 +75,7 @@ impl FindingKind {
             FindingKind::UnverifiedContact => "Contact jamais vérifié",
             FindingKind::BackupMissing => "Aucune sauvegarde complète",
             FindingKind::BackupStale => "Sauvegarde ancienne",
-            FindingKind::BackupUnverified => "Sauvegarde jamais vérifiée",
+            FindingKind::BackupUnverified => "Sauvegarde à vérifier",
             FindingKind::BackupOutdated => "Changements non sauvegardés",
         }
     }
@@ -110,11 +110,11 @@ impl FindingKind {
                 "Comparez son empreinte de vive voix : sans cela, rien ne prouve que cette clé est la sienne."
             }
             FindingKind::BackupMissing => {
-                "KeyForge ne garde rien ailleurs que sur cet appareil. S'il est perdu, tout l'est."
+                "Sans elle, ce qui n'est que sur cet appareil serait perdu avec lui."
             }
             FindingKind::BackupStale => "La dernière date de plus de 30 jours. Faites-en une nouvelle.",
             FindingKind::BackupUnverified => {
-                "Seule une sauvegarde relue est une sauvegarde sûre. Vérifiez-la."
+                "Elle était bonne à l'écriture. Vérifiez que le fichier que vous avez gardé l'est encore."
             }
             FindingKind::BackupOutdated => "Ces éléments ne sont pas dans la dernière sauvegarde.",
         }

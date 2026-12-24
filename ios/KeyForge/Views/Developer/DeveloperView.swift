@@ -243,8 +243,8 @@ struct FormSheet<Content: View>: View {
                 try await save()
                 Haptics.success()
                 dismiss()
-            } catch VaultStoreError.authenticationRefused {
-                // La saisie reste là.
+            } catch VaultStoreError.authenticationRefused, is CancellationError {
+                // La saisie reste là. Annulé : l'écran pose lui-même une question avant de poursuivre.
             } catch {
                 Haptics.warning()
                 problem = error.localizedDescription

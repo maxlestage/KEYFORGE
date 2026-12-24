@@ -129,6 +129,7 @@ final class ScreenshotTests: XCTestCase {
             shot("coffres", VaultView()) { $0.vaultPath = [.vaults] },
             shot("coffre-neuf", VaultEditorView(edited: nil)),
             shot("editeur", LoginEditView(item: login) {}),
+            shot("editeur-reglages", Form { Section { PasswordControls(options: .constant(PasswordOptions())) } }),
             shot("historique", ItemHistoryView(id: bank)),
             shot("ajouter-document", AddDocumentsView()),
             shot("code-a-ranger", OneTimeCodeSetupView(details: try readOtp(text: SampleVault.link))),

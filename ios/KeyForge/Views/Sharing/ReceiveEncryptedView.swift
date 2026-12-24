@@ -135,6 +135,8 @@ private struct ReceivedCard: View {
     @State private var sheet: Sheet?
     @State private var isPicking = false
     @State private var isKeeping = false
+    /// Le coffre d'arrivée d'un fichier.
+    @State private var home: UUID?
     @State private var problem: String?
 
     var body: some View {
@@ -220,6 +222,7 @@ private struct ReceivedCard: View {
     private func fileActions(_ file: InboxOrigin.File) -> some View {
         FactRow(title: "Taille", value: Int64(clamping: file.size).formatted(.byteCount(style: .file)), symbol: "internaldrive.fill")
         ForgeNote("Le fichier chiffré accompagne le message, sous le nom \(file.blobName). Enregistrez-le dans Fichiers, puis choisissez-le ici.")
+        VaultPicker(isInCard: true, selection: $home)
         Button { isPicking = true } label: {
             if isKeeping {
                 ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Déchiffrement en cours")
@@ -255,6 +258,8 @@ private struct ReceivedCard: View {
 
     private func keep(_ url: URL) {
         let id = id
+        // Celui que montre le menu, s'il existe encore.
+        let chosen = vault.vaults.first { $0.id == home }, target = chosen?.id
         problem = nil
         isKeeping = true
         Task {
@@ -264,11 +269,12 @@ private struct ReceivedCard: View {
                 try await Task.detached { try picked.download() }.value
                 try await vault.keepingOpen {
                     try await vault.change { session in
-                        _ = try picked.access { try session.keepFile(id, blob: $0, vault: session.firstVault()) }
+                        _ = try picked.access { try session.keepFile(id, blob: $0, vault: target ?? session.firstVault()) }
                     }
                 }
                 Haptics.success()
-                toasts.show("Document rangé dans le coffre", symbol: "tray.and.arrow.down.fill")
+                let place = vault.vaults.count > 1 ? chosen.map { "«\u{A0}\($0.details.name)\u{A0}»" } : nil
+                toasts.show("Document rangé dans \(place ?? "le coffre")", symbol: "tray.and.arrow.down.fill")
             } catch {
                 Haptics.warning()
                 withAnimation(.snappy) { problem = error.localizedDescription }

@@ -103,7 +103,7 @@ fn price(kind: FindingKind, severity: Severity) -> Option<(Category, u8, &'stati
         ),
         (FindingKind::BackupMissing, _) => (Category::Backup, 20, "sauvegarde complète absente", ""),
         (FindingKind::BackupStale, _) => (Category::Backup, 10, "sauvegarde de plus de 30 jours", ""),
-        (FindingKind::BackupUnverified, _) => (Category::Backup, 6, "sauvegarde jamais vérifiée", ""),
+        (FindingKind::BackupUnverified, _) => (Category::Backup, 6, "sauvegarde à vérifier", ""),
         (FindingKind::BackupOutdated, _) => {
             (Category::Backup, 4, "sauvegarde antérieure aux derniers changements", "")
         }
@@ -228,9 +228,10 @@ mod tests {
         findings.extend(vec![finding(FindingKind::WeakPassword, Severity::High, 1); 3]);
         findings.push(finding(FindingKind::ReusedPassword, Severity::High, 3));
         findings.push(finding(FindingKind::SimilarPassword, Severity::Medium, 2));
+        findings.push(finding(FindingKind::BackupUnverified, Severity::Medium, 1));
         findings.push(finding(FindingKind::OldPassword, Severity::Low, 1));
         let score = score(&findings);
-        assert_eq!(score.value, 100 - 30 - 12 - 1);
+        assert_eq!(score.value, 100 - 30 - 12 - 6 - 1);
         assert_eq!(
             score.deductions.iter().map(|d| (d.points, d.explanation.as_str())).collect::<Vec<_>>(),
             [
@@ -244,6 +245,7 @@ mod tests {
                     "2 entrées qui reprennent le mot de passe d'une autre : 5 points chacun, soit 10 points."
                 ),
                 (2, "1 entrée au mot de passe presque identique à un autre : 2 points."),
+                (6, "1 sauvegarde à vérifier : 6 points."),
                 (1, "1 mot de passe de plus d'un an : 1 point."),
             ]
         );

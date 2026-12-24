@@ -10,6 +10,8 @@ struct BackupView: View {
     }
 
     let mode: Mode
+    /// La sauvegarde à restaurer, déjà choisie ailleurs.
+    var file: URL? = nil
 
     var body: some View {
         VaultGate(opensAtOnce: true, isRestoreScreen: mode == .importing) {
@@ -17,7 +19,7 @@ struct BackupView: View {
                 Group {
                     switch mode {
                     case .exporting: CreateBackupPane()
-                    case .importing: RestorePane()
+                    case .importing: RestorePane(initial: file)
                     }
                 }
                 .padding(20)
@@ -57,6 +59,8 @@ private struct RestorePane: View {
         var changes: RestoreChanges
     }
 
+    /// Le fichier que l'écran d'avant connaît déjà.
+    let initial: URL?
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
     @State private var phase = Phase.form
@@ -148,6 +152,10 @@ private struct RestorePane: View {
             }
         }
         .tracksPresence(presence)
+        .onAppear {
+            guard let initial, file == nil else { return }
+            take(initial.lastPathComponent) { try WorkFolder.copy(initial) }
+        }
         .onDisappear {
             // Une restauration se finit ; le reste ne sert plus à personne.
             if phase == .opening { operation.stop() }
@@ -172,7 +180,7 @@ private struct RestorePane: View {
             Text("Un fichier .keyforge, ou une sauvegarde texte de KeyForge 1, à ouvrir ou à coller.")
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
-            AdaptiveRow {
+            VStack(spacing: 12) {
                 Button {
                     isPicking = true
                 } label: {

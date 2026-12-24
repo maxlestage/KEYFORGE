@@ -78,6 +78,16 @@ private struct DeveloperSecretSheet: View {
                     .font(.footnote)
                     .foregroundStyle(Color.textSecondary)
             }
+            if let date = secret.expiresAt {
+                AdaptiveRow {
+                    Text("Cette valeur \(date > .now ? "expire" : "a expiré") le \(date.formatted(date: .long, time: .omitted))")
+                        .font(.footnote)
+                        .foregroundStyle(Color.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button(action: removeExpiry) { Text("Retirer").linkLabel() }
+                        .accessibilityLabel("Retirer l'échéance de cette valeur")
+                }
+            }
             CardPicker(
                 title: "Rythme", selection: Binding(get: { secret.secret.rotateEveryDays }, set: setRotation)
             ) {
@@ -97,9 +107,14 @@ private struct DeveloperSecretSheet: View {
     private func setRotation(_ days: UInt32?) {
         let id = secret.id
         guard days != secret.secret.rotateEveryDays else { return }
-        toasts.perform(days == nil ? "Plus de rappel" : "Rythme enregistré") {
+        toasts.perform(RotationPeriod.confirmation(days, expiresAt: secret.expiresAt)) {
             try await vault.change { _ = try $0.setRotation(id: id, everyDays: days) }
         }
+    }
+
+    private func removeExpiry() {
+        let id = secret.id
+        toasts.perform("Échéance retirée") { try await vault.change { try $0.removeExpiry(of: id) } }
     }
 
     private func trash() {
@@ -124,6 +139,12 @@ struct SecretPlaceView: View {
     @State private var problem: String?
     @State private var attempt = 0
     @State private var place: SecretPlace?
+    @State private var isCreating = false
+    @State private var isNaming = false
+    @State private var name = ""
+    /// L'échec d'un rattachement repris sous un autre nom.
+    @State private var refusal: String?
+    @Environment(\.dismiss) private var dismiss
 
     init(secret: DeveloperSecret) {
         self.secret = secret
@@ -142,12 +163,19 @@ struct SecretPlaceView: View {
             save: save
         ) {
             Section {
+                if let refusal { ErrorLine(message: refusal) }
                 CodeName(name: secret.secret.name)
                 row("Aucun projet", nil)
             } footer: {
                 Text("Sa valeur, son échéance et son historique ne changent pas.").formNote()
             }
-            if let projects {
+            if let projects, projects.isEmpty {
+                Section {
+                    Text("Aucun projet pour l'instant.").foregroundStyle(Color.textSecondary)
+                    Button { isCreating = true } label: { Label("Créer un projet", systemImage: "plus") }
+                        .frame(minHeight: 44)
+                }
+            } else if let projects {
                 ForEach(projects) { project in
                     Section {
                         ForEach(project.environments, id: \.name) { environment in
@@ -167,10 +195,12 @@ struct SecretPlaceView: View {
             }
         }
         .task(id: attempt) { await load() }
+        .sheet(isPresented: $isCreating, onDismiss: { attempt += 1 }) { ProjectEditView(project: nil) }
+        .asksVariableName($name, isPresented: $isNaming) { attachNamed() }
     }
 
     private func load() async {
-        problem = nil
+        (projects, problem) = (nil, nil)
         do {
             projects = try await vault.read { try $0.projects() }
         } catch {
@@ -197,9 +227,40 @@ struct SecretPlaceView: View {
     }
 
     private func save() async throws {
+        refusal = nil
+        do {
+            try await attach()
+        } catch {
+            guard await asksName(typed: nil, after: error) else { throw error }
+            throw CancellationError()
+        }
+    }
+
+    private func attach(named name: String? = nil) async throws {
         let (id, place) = (secret.id, place)
-        try await vault.change { try $0.attach(id, to: place) }
+        try await vault.change { try $0.attach(id, to: place, named: name) }
         toasts.show(place == nil ? "Clé détachée de son projet" : "Clé rattachée", symbol: "folder.fill")
+    }
+
+    /// Vrai si le nom de la clé est en cause : l'alerte en demande un autre.
+    private func asksName(typed: String?, after error: any Error) async -> Bool {
+        guard let asked = await vault.nameToAsk(for: secret.id, typed: typed, after: error) else { return false }
+        (name, isNaming) = (asked, true)
+        return true
+    }
+
+    private func attachNamed() {
+        let name = name
+        Task {
+            do {
+                try await attach(named: name)
+                Haptics.success()
+                dismiss()
+            } catch {
+                Haptics.warning()
+                if await !asksName(typed: name, after: error) { refusal = error.localizedDescription }
+            }
+        }
     }
 }
 
@@ -216,7 +277,7 @@ struct RenewSecretView: View {
     let name: String
     @State private var source = Source.issued
     @State private var value: SecretString = ""
-    @State private var format = ForgedValueFormat.token
+    @State private var forge = ForgedValue()
     @State private var expires = false
     @State private var expiry = Date().addingTimeInterval(90 * 86_400)
     @Environment(VaultStore.self) private var vault
@@ -224,8 +285,8 @@ struct RenewSecretView: View {
 
     var body: some View {
         FormSheet(
-            title: "Renouveler", action: "Renouveler", canSave: source == .forged || !value.isEmpty,
-            hasChanged: !value.isEmpty, save: save
+            title: "Renouveler", action: "Renouveler", canSave: source == .forged ? forge.isReady : !value.isEmpty,
+            hasChanged: source == .forged || !value.isEmpty, save: save
         ) {
             Section {
                 CodeName(name: name)
@@ -242,9 +303,18 @@ struct RenewSecretView: View {
                 switch source {
                 case .issued: SecretInput(title: "Nouvelle valeur", text: $value.value, allowsLines: true)
                 case .forged:
-                    Picker("Format", selection: $format) {
+                    Picker("Format", selection: $forge.format) {
                         ForEach(ForgedValueFormat.allCases) { Text($0.label).tag($0) }
                     }
+                    // Au-dessus des réglages, qui vont et viennent, et de la valeur, dont la hauteur change.
+                    Button {
+                        Haptics.tap(.medium)
+                        forge.draw()
+                    } label: {
+                        Label("Tirer une autre valeur", systemImage: "arrow.clockwise")
+                    }
+                    ForgedValueControls(forge: $forge)
+                    SecretInput(title: "Nouvelle valeur", text: $forge.value.value, allowsLines: true, isShown: true)
                 }
             }
             Section {
@@ -257,19 +327,14 @@ struct RenewSecretView: View {
                 Text("L'ancienne valeur reste dans l'historique de l'entrée.").formNote()
             }
         }
+        // Montrée avant de remplacer quoi que ce soit.
+        .onChange(of: source) { if source == .forged, forge.value.isEmpty { forge.draw() } }
     }
 
     private func save() async throws {
-        let (id, value, date) = (id, value, expires ? expiry : nil)
-        let recipe = source == .forged ? format.recipe : nil
-        try await vault.change { session in
-            if let recipe {
-                _ = try session.renewSecretWith(id: id, recipe: recipe, expiresAt: date)
-            } else {
-                _ = try session.renewSecret(id: id, value: value, expiresAt: date)
-            }
-        }
-        self.value = ""
+        let (id, value, date) = (id, source == .forged ? forge.value : value, expires ? expiry : nil)
+        try await vault.change { _ = try $0.renewSecret(id: id, value: value, expiresAt: date) }
+        (self.value, forge) = ("", ForgedValue())
         toasts.show("Secret renouvelé", symbol: "arrow.triangle.2.circlepath")
     }
 }

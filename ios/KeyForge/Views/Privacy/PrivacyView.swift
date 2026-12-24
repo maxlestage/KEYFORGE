@@ -19,13 +19,15 @@ struct PrivacyView: View {
             if !vault.isOpen {
                 Section {
                     RemarkLine(
-                        "Le coffre est fermé. Ces réglages y sont rangés\u{A0}: en changer un demandera de l'ouvrir.",
+                        vault.isMissing
+                            ? "Créez d'abord votre coffre, dans Accueil\u{A0}: ces réglages y seront rangés."
+                            : "Le coffre est fermé. Ces réglages y sont rangés\u{A0}: en changer un demandera de l'ouvrir.",
                         symbol: "lock.fill", color: .gold
                     )
                 }
                 .listRowBackground(Color.surface)
             }
-            levelSection(policy)
+            levelSection(policy).disabled(vault.isMissing)
             lockSection
             ForEach(PrivacySetting.Family.allCases) { family in
                 Section {
@@ -33,11 +35,16 @@ struct PrivacyView: View {
                 } header: {
                     Text(family.label).formNote()
                 } footer: {
+                    // Une note toujours là : montrée selon les réglages, elle déplacerait ceux du dessous sous le doigt.
+                    if family == .screen {
+                        Text("Même sans «\u{A0}Secrets masqués\u{A0}», les secrets restent masqués tant que «\u{A0}S'authentifier pour révéler\u{A0}» est activé.").formNote()
+                    }
                     if family == .authentication {
                         Text("Affaiblir un réglage demande toujours de s'authentifier. Le durcir ne le demande que si «\u{A0}S'authentifier pour changer ces réglages\u{A0}» est activé.").formNote()
                     }
                 }
                 .listRowBackground(Color.surface)
+                .disabled(vault.isMissing)
             }
         }
         .disabled(isChanging)

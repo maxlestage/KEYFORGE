@@ -117,6 +117,10 @@ extension PrivacyLevel {
 }
 
 extension PrivacyPolicy {
+    /// Vrai si un secret se lit sans rien demander. S'authentifier pour révéler suffit à le masquer : le
+    /// montrer d'office passerait outre.
+    var showsSecretsAtOnce: Bool { !maskSecrets && !authToReveal }
+
     /// Vrai si ce réglage protège moins ici que dans `other` : une durée plus longue, une protection
     /// coupée.
     func isWeaker(than other: PrivacyPolicy, _ setting: PrivacySetting) -> Bool {

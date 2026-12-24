@@ -330,7 +330,7 @@ struct RecoveryCodesCard: View {
     /// Quand les codes ont été montrés. `nil` : ils sont masqués.
     @State private var revealedAt: Date?
 
-    private var isShown: Bool { revealedAt != nil || !settings.policy.maskSecrets }
+    private var isShown: Bool { revealedAt != nil || settings.policy.showsSecretsAtOnce }
     private var left: Int { codes.codes.filter { $0.usedAt == nil }.count }
     private var actions: ItemActions { ItemActions(vault, toasts) }
 
@@ -356,7 +356,7 @@ struct RecoveryCodesCard: View {
                 }
             }
             AdaptiveRow {
-                if settings.policy.maskSecrets {
+                if !settings.policy.showsSecretsAtOnce {
                     Button(action: toggle) {
                         Label(isShown ? "Masquer" : "Afficher", systemImage: isShown ? "eye.slash" : "eye").wideLabel()
                     }

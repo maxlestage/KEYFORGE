@@ -68,6 +68,7 @@
 				Session/AutofillSuggestions.swift,
 				Stores/GeneratorOptions.swift,
 				Theme/Theme.swift,
+				Views/Components/OptionControls.swift,
 			);
 			target = 4B0F00000000000000000022 /* KeyForgeAutoFill */;
 		};

@@ -145,17 +145,17 @@ private struct AddSecretView: View {
     let project: UUID
     let environment: String
     @State private var name = ""
-    @State private var value: SecretString = ""
+    @State private var forge = ForgedValue()
     /// Tirée au hasard, la valeur se montre.
-    @State private var draws = 0
+    @State private var isShown = false
     @State private var service = ""
     @State private var home: UUID?
     @Environment(VaultStore.self) private var vault
 
     var body: some View {
         FormSheet(
-            title: "Nouveau secret", action: "Ajouter", canSave: !name.isEmpty && !value.isEmpty && home != nil,
-            hasChanged: !name.isEmpty || !value.isEmpty || !service.isEmpty, save: save
+            title: "Nouveau secret", action: "Ajouter", canSave: !name.isEmpty && forge.isReady && home != nil,
+            hasChanged: !name.isEmpty || !forge.value.isEmpty || !service.isEmpty, save: save
         ) {
             Section {
                 TextField("NOM_DE_VARIABLE", text: $name, prompt: .hint("NOM_DE_VARIABLE"))
@@ -169,8 +169,13 @@ private struct AddSecretView: View {
                 Text("Lettres, chiffres et «\u{A0}_\u{A0}», sans chiffre au début.").formNote()
             }
             Section {
-                SecretInput(title: "Valeur", text: $value.value, allowsLines: true, isShown: draws > 0).id(draws)
-                ForgeValueMenu { forged in (value, draws) = (forged, draws + 1) }
+                // Le menu, puis les réglages, au-dessus de la valeur : sa hauteur change à chaque tirage.
+                ForgeValueMenu { format in
+                    forge.draw(format)
+                    isShown = true
+                }
+                ForgedValueControls(forge: $forge)
+                SecretInput(title: "Valeur", text: $forge.value.value, allowsLines: true, reveals: $isShown)
             } header: {
                 Text("Valeur").formNote()
             }
@@ -188,7 +193,7 @@ private struct AddSecretView: View {
         let project = project
         let secret = NewSecret(
             vault: home, environment: environment, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            value: value, service: service.trimmingCharacters(in: .whitespacesAndNewlines)
+            value: forge.value, service: service.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         try await vault.change { _ = try $0.addSecret(project: project, secret: secret) }
     }
@@ -216,6 +221,10 @@ private struct AttachSecretList: View {
     @Environment(\.dismiss) private var dismiss
     @State private var working: UUID?
     @State private var problem: String?
+    /// La clé à qui il manque un nom de variable.
+    @State private var unnamed: AttachableSecret?
+    @State private var isNaming = false
+    @State private var name = ""
 
     var body: some View {
         if secrets.isEmpty {
@@ -242,42 +251,80 @@ private struct AttachSecretList: View {
                 }
                 .disabled(working != nil)
             }
+            .asksVariableName($name, isPresented: $isNaming) {
+                if let unnamed { attach(unnamed, named: name) }
+            }
         }
     }
 
-    private func attach(_ secret: AttachableSecret) {
+    private func attach(_ secret: AttachableSecret, named name: String? = nil) {
         let place = place
         (working, problem) = (secret.id, nil)
         Task {
             defer { working = nil }
             do {
-                try await vault.change { try $0.attach(secret.id, to: place) }
+                try await vault.change { try $0.attach(secret.id, to: place, named: name) }
                 Haptics.success()
                 toasts.show("Clé rattachée", symbol: "folder.fill")
                 dismiss()
             } catch {
                 Haptics.warning()
-                problem = error.localizedDescription
+                if let asked = await vault.nameToAsk(for: secret.id, typed: name, after: error) {
+                    (self.name, unnamed, isNaming) = (asked, secret, true)
+                } else {
+                    problem = error.localizedDescription
+                }
             }
         }
     }
 }
 
+extension View {
+    /// Demande le nom de variable d'une clé que le sien empêche de rattacher.
+    func asksVariableName(_ name: Binding<String>, isPresented: Binding<Bool>, attach: @escaping () -> Void) -> some View {
+        alert("Nom de la variable", isPresented: isPresented) {
+            TextField("NOM_DE_VARIABLE", text: name).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            Button("Annuler", role: .cancel) {}
+            Button("Rattacher", action: attach)
+        } message: {
+            Text("Lettres, chiffres et «\u{A0}_\u{A0}», sans chiffre au début. La clé gardera ce nom.")
+        }
+    }
+}
+
+// MARK: - Tirer une valeur
+
 /// Tirer une valeur au hasard, selon un format sans caractère à échapper.
 struct ForgeValueMenu: View {
-    let use: (SecretString) -> Void
+    let use: (ForgedValueFormat) -> Void
 
     var body: some View {
         Menu {
             ForEach(ForgedValueFormat.allCases) { format in
                 Button(format.label) {
-                    guard let forged = try? forgeSecret(recipe: format.recipe) else { return }
                     Haptics.tap(.medium)
-                    use(forged.value)
+                    use(format)
                 }
             }
         } label: {
             Label("Générer une valeur", systemImage: "wand.and.stars")
+        }
+    }
+}
+
+/// Les réglages de la valeur tirée, en lignes de formulaire. Ils s'effacent dès qu'on la modifie à la main.
+struct ForgedValueControls: View {
+    @Binding var forge: ForgedValue
+
+    var body: some View {
+        if forge.isDrawn {
+            if let size = forge.format.size {
+                LengthSlider(title: size.title, value: $forge.size, range: size.range, unit: size.unit)
+            }
+            if forge.format == .apiKey {
+                TextOption(title: "Préfixe", text: $forge.prefix, hint: "key_")
+            }
+            if let problem = forge.problem { ErrorLine(message: problem) }
         }
     }
 }

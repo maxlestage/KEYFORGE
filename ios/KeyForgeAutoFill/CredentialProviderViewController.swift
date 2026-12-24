@@ -27,6 +27,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         host.didMove(toParent: self)
+
+        // L'app qui demande passe en arrière-plan : le coffre se ferme, sans attendre que l'écran parte.
+        NotificationCenter.default.addObserver(
+            forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.close() }
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -110,7 +117,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: Insérer, configurer
 
     /// « Remplissage automatique → Mots de passe » dans n'importe quel champ : insérer un secret forgé
-    /// par KeyForge (iOS 18 et plus récent).
+    /// par KeyForge, ou ce que l'utilisateur prend dans son coffre (iOS 18 et plus récent).
     @available(iOS 18.0, *)
     override func prepareInterfaceForUserChoosingTextToInsert() {
         model.start(.insertText)

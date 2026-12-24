@@ -31,6 +31,9 @@ struct ItemListing: Equatable, Hashable, Sendable {
     /// Tout remontrer, dans le même ordre.
     mutating func showAll() { self = ItemListing(state: state, sort: sort) }
 
+    /// Tout ce que compte `ItemFacets` : le même coffre, sans autre filtre.
+    var everything: ItemListing { ItemListing(state: state, vault: vault, sort: sort) }
+
     /// Oublie ce qui n'existe plus : un coffre supprimé, la dernière entrée d'une étiquette…
     mutating func forgetMissing(in facets: ItemFacets, vaults: [UUID]) {
         if let vault, !vaults.contains(vault) { self.vault = nil }
@@ -124,5 +127,35 @@ extension ItemKind {
         case .payment: "Cartes"
         case .passkey: "Passkeys"
         }
+    }
+}
+
+// MARK: - Copier depuis la liste
+
+extension ItemKind {
+    /// Le secret qui se copie sans ouvrir la fiche, et ce qu'en dire s'il manque. `nil` : la fiche seule en
+    /// décide. Un code de secours se copie là-bas, où il se coche.
+    var copying: (label: String, missing: String)? {
+        switch self {
+        case .login: ("Copier le mot de passe", "Cette entrée n'a pas de mot de passe")
+        case .payment: ("Copier le numéro", "Cette carte n'a pas de numéro")
+        case .apiSecret: ("Copier la valeur", "Cette clé n'a pas de valeur")
+        case .secureNote: ("Copier la note", "Cette note est vide")
+        case .sshKey, .certificate, .otp, .recovery, .identity, .document, .passkey: nil
+        }
+    }
+}
+
+extension Payload {
+    /// Le secret que `ItemKind.copying` annonce. `nil` : aucun, ou vide.
+    var copied: SecretString? {
+        let found: SecretString? = switch self {
+        case .login(let login): login.password
+        case .payment(let card): card.number
+        case .apiSecret(let secret): secret.value
+        case .secureNote(let note): note.content
+        default: nil
+        }
+        return found?.isEmpty == false ? found : nil
     }
 }

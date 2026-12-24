@@ -64,6 +64,12 @@ final class ControlTests: XCTestCase {
         let standing = BackupStanding(last: nil, findings: security.report.findings)
         XCTAssertEqual(standing.need, .missing)
         XCTAssertEqual(standing.title(), "Jamais sauvegardé")
+        XCTAssertTrue(standing.explanation.contains("que sur cet appareil"))
+        // Synchronisé, il est aussi dans iCloud : seul le reste serait perdu.
+        let synced = BackupStanding(last: nil, findings: security.report.findings, isSynced: true)
+        XCTAssertEqual(synced.need, .missing)
+        XCTAssertFalse(synced.explanation.contains("que sur cet appareil"))
+        XCTAssertTrue(synced.explanation.contains("fichiers joints"))
     }
 
     @MainActor
@@ -96,7 +102,9 @@ final class ControlTests: XCTestCase {
         let fresh = BackupStanding(last: record(0, verified: true), findings: [])
         XCTAssertEqual(fresh.need, .none)
         XCTAssertEqual(fresh.title(now: now), "Dernière sauvegarde aujourd'hui")
-        XCTAssertEqual(BackupStanding(last: record(0, verified: false), findings: [finding(.backupUnverified)]).need, .unverified)
+        let unread = BackupStanding(last: record(0, verified: false), findings: [finding(.backupUnverified)])
+        XCTAssertEqual(unread.need, .unverified)
+        XCTAssertFalse(unread.explanation.contains("jamais"), "KeyForge l'a relue en l'écrivant")
         let changed = BackupStanding(last: record(1, verified: true), findings: [finding(.backupOutdated, 3)])
         XCTAssertEqual(changed.need, .outdated(3))
         XCTAssertTrue(changed.explanation.hasPrefix("3 éléments"))

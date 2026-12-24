@@ -68,8 +68,49 @@ extension KeyForgeSession {
     }
 
     /// Rattache une clé à un environnement, ou l'en détache. Ni sa valeur ni son historique ne changent.
-    func attach(_ id: UUID, to place: SecretPlace?) throws {
+    /// `name` : le nom de variable à lui donner d'abord.
+    func attach(_ id: UUID, to place: SecretPlace?, named name: String? = nil) throws {
+        if let place, let name { try rename(id, name, for: place) }
         _ = try assignSecret(id: id, project: place?.project, environment: place?.environment ?? "")
+    }
+
+    /// Un nom refusé, ou déjà pris là-bas, ne change rien : tout est vérifié avant d'écrire.
+    private func rename(_ id: UUID, _ name: String, for place: SecretPlace) throws {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard VariableName.isValid(name) else {
+            throw KeyForgeError.Core(
+                code: .invalid,
+                message: "Nom de variable invalide\u{A0}: lettres, chiffres et «\u{A0}_\u{A0}», sans chiffre au début."
+            )
+        }
+        let others = try environmentSecrets(project: place.project, environment: place.environment)
+        guard !others.contains(where: { $0.name == name && $0.item.id != id }) else {
+            throw KeyForgeError.Core(
+                code: .alreadyExists, message: "«\u{A0}\(name)\u{A0}» existe déjà dans «\u{A0}\(place.environment)\u{A0}»."
+            )
+        }
+        var item = try self.item(id: id)
+        guard case .apiSecret(var secret) = item.payload else {
+            throw KeyForgeError.Core(code: .notFound, message: "Ce secret n'est plus en usage.")
+        }
+        secret.name = name
+        item.payload = .apiSecret(secret)
+        _ = try saveItem(item: item)
+    }
+
+    /// Le nom de variable à proposer pour une clé : le sien, sinon son titre, rendu possible.
+    func suggestedVariableName(for id: UUID) throws -> String {
+        let item = try self.item(id: id)
+        guard case .apiSecret(let secret) = item.payload else { return "" }
+        let name = VariableName.suggestion(from: secret.name)
+        return name.isEmpty ? VariableName.suggestion(from: item.title) : name
+    }
+
+    /// Oublie l'échéance de la valeur ; le rythme de renouvellement reste.
+    func removeExpiry(of id: UUID) throws {
+        var item = try self.item(id: id)
+        item.expiresAt = nil
+        _ = try saveItem(item: item)
     }
 
     func developerSecret(_ id: UUID, now: Date = Date()) throws -> DeveloperSecret {
@@ -90,5 +131,15 @@ extension KeyForgeSession {
         let query = ItemQuery(filter: ItemFilter(state: .all, kinds: [.apiSecret]), sort: .title)
         guard let due = try items(query: query).first(where: { $0.id == id })?.expiresAt else { return .unscheduled }
         return due > now ? .upToDate(due: due) : .overdue(due: due)
+    }
+}
+
+extension VaultStore {
+    /// Le nom à demander quand une clé n'a pas pu être rattachée à cause du sien. `nil` : l'échec est autre.
+    /// `typed` : le nom qui vient d'être saisi, et refusé.
+    func nameToAsk(for id: UUID, typed: String?, after error: any Error) async -> String? {
+        guard (error as? KeyForgeError)?.code == .invalid else { return nil }
+        if let typed { return typed }
+        return (try? await read { try $0.suggestedVariableName(for: id) }) ?? ""
     }
 }

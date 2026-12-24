@@ -174,15 +174,6 @@ struct RoundAction: View {
     }
 }
 
-/// Shrinks a little while pressed.
-struct PressableStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.92 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
-    }
-}
-
 // MARK: - Strength
 
 /// Une barre qui se remplit et change de couleur avec l'entropie.

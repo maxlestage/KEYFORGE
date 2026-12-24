@@ -69,13 +69,15 @@ private struct SyncSection: View {
     var body: some View {
         Section {
             asking(toggle, aboutOldCopy: false)
-            if sync.mode == .on {
+            if sync.mode == .on, !vault.isMissing {
                 Button {
-                    work("Coffre à jour", "checkmark.icloud.fill") { await vault.syncNow() }
+                    work("Coffre à jour", "checkmark.icloud.fill") {
+                        guard await vault.unlock() else { throw KeyForgeError.locked }
+                        await vault.syncNow()
+                    }
                 } label: {
                     Label("Synchroniser maintenant", systemImage: "arrow.triangle.2.circlepath")
                 }
-                .disabled(!vault.isOpen)
             }
             if let problem = sync.problem {
                 RemarkLine(problem, symbol: "exclamationmark.icloud.fill", color: .warning)

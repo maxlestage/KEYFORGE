@@ -8,8 +8,11 @@ struct AutofillPlace: Equatable, Sendable {
     /// L'app qui demande, si iOS n'a nommé qu'elle.
     var app: String?
 
-    /// Ce qui s'affiche : `exemple.fr`.
-    var name: String? { sites.lazy.compactMap(Self.host).first ?? app }
+    /// Le site qui demande : `exemple.fr`. `nil` : iOS n'en a pas nommé.
+    var site: String? { sites.lazy.compactMap(Self.host).first }
+
+    /// Ce qui s'affiche.
+    var name: String? { site ?? app }
 
     static func host(of site: String) -> String? {
         let host = site.contains("://") ? URLComponents(string: site)?.host : site
@@ -50,6 +53,50 @@ enum AutofillAnswer: Equatable, Sendable {
     case passkeyGone
 }
 
+/// Ce qu'une entrée du coffre peut mettre dans un champ quelconque.
+enum VaultText: CaseIterable {
+    case username
+    case password
+    case code
+
+    var title: String {
+        switch self {
+        case .username: "Insérer l'identifiant"
+        case .password: "Insérer le mot de passe"
+        case .code: "Insérer le code"
+        }
+    }
+}
+
+/// Les réglages des secrets forgés dans l'extension. Elle ne voit pas ceux de l'app, et garde les siens
+/// chez elle, d'une fois à l'autre : des options seulement, jamais un secret.
+struct ForgeOptions: Codable, Equatable, Sendable {
+    private static let key = "forge.options"
+
+    var mode = GeneratorMode.password
+    var password = PasswordOptions()
+    var passphrase = PassphraseOptions()
+    var pin = PinOptions()
+    var gibberish = GibberishOptions()
+
+    var recipe: SecretRecipe {
+        switch mode {
+        case .password: password.recipe
+        case .passphrase: passphrase.recipe
+        case .pin: pin.recipe
+        case .gibberish: gibberish.recipe
+        }
+    }
+
+    static func load(from defaults: UserDefaults = .standard) -> ForgeOptions {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ForgeOptions.self, from: $0) } ?? ForgeOptions()
+    }
+
+    func store(in defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: Self.key)
+    }
+}
+
 /// L'état de l'extension : ce qu'iOS a demandé, le verrou, ce qu'il y a à proposer.
 @MainActor
 @Observable
@@ -70,6 +117,9 @@ final class AutoFillModel {
         case save(SaveRequest, AutofillPlace)
         /// Insérer un secret forgé dans le champ (iOS 18).
         case insertText
+        /// Du même champ, l'utilisateur est passé au coffre : y prendre un identifiant, un mot de passe ou
+        /// un code.
+        case insertFromVault
         /// KeyForge vient d'être activé comme fournisseur de remplissage automatique.
         case configuration
     }
@@ -98,6 +148,9 @@ final class AutoFillModel {
     @ObservationIgnored var onAnswer: (@MainActor (AutofillAnswer) -> Void)?
     @ObservationIgnored private let desk: AutofillDesk
     @ObservationIgnored private var isVerified = false
+    /// Les entrées de la liste qui ont un mot de passe, et celles qui ont un code.
+    @ObservationIgnored private var withPassword: Set<UUID> = []
+    @ObservationIgnored private var withCode: Set<UUID> = []
 
     init(desk: AutofillDesk = AutofillDesk()) {
         self.desk = desk
@@ -119,7 +172,7 @@ final class AutoFillModel {
              .save(_, let place): place
         case .signIn(_, let demand): AutofillPlace(sites: [demand.relyingParty])
         case .create(let creation): AutofillPlace(sites: [creation.request.relyingParty])
-        case .insertText, .configuration: AutofillPlace()
+        case .insertText, .insertFromVault, .configuration: AutofillPlace()
         }
     }
 
@@ -132,6 +185,24 @@ final class AutoFillModel {
         }
     }
 
+    /// Ce que cette entrée peut mettre dans le champ, au choix de l'utilisateur.
+    func texts(of entry: AutofillEntry) -> [VaultText] {
+        VaultText.allCases.filter {
+            switch $0 {
+            case .username: !entry.username.isEmpty
+            case .password: withPassword.contains(entry.id)
+            case .code: withCode.contains(entry.id)
+            }
+        }
+    }
+
+    /// Sans site d'un côté ou de l'autre, KeyForge ne sait pas si l'entrée est au bon endroit : il ne dit
+    /// pas qu'elle n'y est pas.
+    var warningTitle: String {
+        place.site == nil || chosenElsewhere?.site == nil
+            ? "Vérifiez la destination" : "Ce n'est pas le site de cette entrée"
+    }
+
     /// Pourquoi une entrée d'un autre site ne part pas sans confirmation.
     func warning(for entry: AutofillEntry) -> String {
         let title = entry.title.isEmpty ? "Cette entrée" : "«\u{A0}\(entry.title)\u{A0}»"
@@ -140,6 +211,9 @@ final class AutoFillModel {
         }
         guard let site = entry.site else {
             return "\(title) n'a pas de site dans KeyForge. Ne continuez que si \(asked) est bien le bon endroit."
+        }
+        guard place.site != nil else {
+            return "\(title) est enregistré pour \(site). KeyForge ne peut pas vérifier que \(asked) est le bon endroit."
         }
         return "\(title) est enregistré pour \(site), pas pour \(asked). Un site qui en imite un autre s'y prend ainsi\u{A0}: vérifiez l'adresse avant de continuer."
     }
@@ -151,6 +225,10 @@ final class AutoFillModel {
         switch request {
         case .insertText: phase = .ready
         case .configuration: Task { await configure() }
+        case .insertFromVault:
+            // Le générateur était affiché : sa place est à l'écran verrouillé dès maintenant.
+            phase = .locked
+            Task { await unlock() }
         default: Task { await unlock() }
         }
     }
@@ -210,10 +288,12 @@ final class AutoFillModel {
             savePlan = try await desk.plan(draft)
             // Déjà dans KeyForge avec ce mot de passe : rien à confirmer.
             if savePlan == .unchanged { return answer(.saved) }
-        case .list, .codes, .insertText, .configuration:
+        case .list, .codes, .insertText, .insertFromVault, .configuration:
             break
         }
         try await loadList()
+        // Annulée pendant la lecture : la demande a déjà sa réponse.
+        guard phase == .unlocking else { return }
         phase = .ready
     }
 
@@ -224,6 +304,20 @@ final class AutoFillModel {
             list = try await desk.list(.password, for: place.sites, matching: search)
         case .codes(let place):
             list = try await desk.list(.code, for: place.sites, matching: search)
+        case .insertFromVault:
+            let text = search
+            let passwords = try await desk.list(.password, for: [], matching: text).others
+            let codes = try await desk.list(.code, for: [], matching: text).others
+            // Revenu au générateur, ou parti, pendant la lecture : la liste ne revient pas.
+            guard request == .insertFromVault, phase == .ready || phase == .unlocking else { return }
+            withPassword = Set(passwords.map(\.id))
+            withCode = Set(codes.map(\.id))
+            // Les favorites d'abord, puis par titre, qu'une entrée ait un mot de passe ou seulement un code.
+            let entries = passwords + codes.filter { !withPassword.contains($0.id) }
+            list = AutofillList(suggested: [], others: entries.sorted {
+                $0.favorite == $1.favorite
+                    ? $0.title.localizedStandardCompare($1.title) == .orderedAscending : $0.favorite
+            })
         default:
             break
         }
@@ -232,7 +326,15 @@ final class AutoFillModel {
     /// La recherche a changé.
     func refresh() async {
         guard phase == .ready else { return }
-        await attempt { try await loadList() }
+        let asked = request
+        await attempt {
+            do {
+                try await loadList()
+            } catch {
+                // Le coffre s'est fermé parce que l'écran a changé : ce n'est pas une panne.
+                if phase == .ready, request == asked { throw error }
+            }
+        }
     }
 
     // MARK: Choisir
@@ -260,6 +362,30 @@ final class AutoFillModel {
                 answer(.password(try await desk.credential(entry.id, for: destination)))
             }
         }
+    }
+
+    /// L'utilisateur, averti, choisit ce que cette entrée met dans le champ.
+    func insert(_ text: VaultText, of entry: AutofillEntry) async {
+        chosenElsewhere = nil
+        guard phase == .ready, request == .insertFromVault else { return }
+        await attempt {
+            switch text {
+            case .username:
+                // Sans les espaces autour, comme le remplissage.
+                answer(.text(SecretString(entry.username.trimmingCharacters(in: .whitespacesAndNewlines))))
+            case .password:
+                answer(.text(try await desk.credential(entry.id, for: .chosenByUser).password))
+            case .code:
+                answer(.text(try await desk.code(entry.id, for: .chosenByUser)))
+            }
+        }
+    }
+
+    /// Du coffre au générateur, qui n'en a pas besoin : rien n'en reste ouvert.
+    func backToForge() {
+        guard request == .insertFromVault, phase != .unlocking, phase != .answered else { return }
+        (request, phase) = (.insertText, .ready)
+        close()
     }
 
     func choose(_ passkey: PasskeyChoice) async {
@@ -360,6 +486,7 @@ final class AutoFillModel {
     /// L'écran est parti : plus rien ne reste en mémoire.
     func close() {
         (list, passkeys, chosenElsewhere, search) = (AutofillList(suggested: [], others: []), [], nil, "")
+        (withPassword, withCode) = ([], [])
         if phase == .ready, request != .insertText, request != .configuration { phase = .locked }
         Task { await desk.close() }
     }

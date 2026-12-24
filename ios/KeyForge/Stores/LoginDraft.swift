@@ -15,6 +15,8 @@ struct LoginDraft: Equatable, Sendable {
     var otp: SecretString = ""
     var notes: SecretString = ""
     var isFavorite = false
+    /// Les réglages du mot de passe d'une entrée neuve, s'il vient d'être forgé.
+    private(set) var forgedWith: PasswordOptions?
 
     /// `nil` : cette entrée n'est pas un identifiant, l'éditeur ne sait pas la modifier.
     init?(_ item: Item) {
@@ -36,13 +38,16 @@ struct LoginDraft: Equatable, Sendable {
     }
 
     /// Une entrée neuve, avec un mot de passe déjà forgé.
-    static func forged() -> LoginDraft {
-        LoginDraft(password: newPassword())
+    static func forged(_ options: PasswordOptions = PasswordOptions()) -> LoginDraft {
+        guard let password = newPassword(options) else { return LoginDraft() }
+        var draft = LoginDraft(password: password)
+        draft.forgedWith = options
+        return draft
     }
 
-    /// Vingt caractères de toutes les familles.
-    static func newPassword() -> SecretString {
-        (try? forgeSecret(recipe: PasswordOptions().recipe).value) ?? ""
+    /// `nil` : le cœur refuse ces réglages.
+    static func newPassword(_ options: PasswordOptions) -> SecretString? {
+        try? forgeSecret(recipe: options.recipe).value
     }
 
     /// Prend le QR code scanné : un lien, ou l'export d'un seul code de Google Authenticator.
@@ -109,6 +114,62 @@ struct LoginDraft: Equatable, Sendable {
         return otpNamed(
             otp, issuer: title.trimmingCharacters(in: .whitespacesAndNewlines), account: username
         )
+    }
+}
+
+/// Les tirages d'un éditeur d'identifiant : leurs réglages, et de quoi revenir au mot de passe d'avant.
+struct PasswordForge: Equatable, Sendable {
+    /// Ceux du générateur, au départ. Les changer ici ne change rien là-bas.
+    var options: PasswordOptions
+    /// Le dernier mot de passe tiré avec ces réglages.
+    private(set) var drawn: SecretString?
+    /// Celui qu'un tirage a remplacé.
+    private(set) var previous: SecretString?
+
+    init(_ draft: LoginDraft) {
+        options = draft.forgedWith ?? .saved
+        drawn = draft.forgedWith == nil ? nil : draft.password
+    }
+
+    /// Remplace `password`, et le garde s'il ne venait pas d'ici. Réglages refusés : il reste en place.
+    mutating func draw(replacing password: inout SecretString) {
+        guard let new = LoginDraft.newPassword(options) else { return drawn = nil }
+        if !password.isEmpty, password != drawn { previous = password }
+        (password, drawn) = (new, new)
+    }
+
+    func canRestore(over password: SecretString) -> Bool { previous != nil && previous != password }
+
+    /// Échange les deux : celui qui était là peut revenir aussi.
+    mutating func restore(over password: inout SecretString) {
+        guard let old = previous else { return }
+        previous = password.isEmpty ? nil : password
+        password = old
+    }
+
+    /// Ce dont `password` est fait. `nil` : il a été saisi, ou était déjà là.
+    func summary(of password: SecretString) -> String? {
+        password == drawn ? options.summary(length: password.value.count) : nil
+    }
+}
+
+extension PasswordOptions {
+    /// Les derniers réglages choisis dans le générateur.
+    static var saved: PasswordOptions {
+        UserDefaults.standard.data(forKey: AppSettings.Keys.passwordOptions)
+            .flatMap { try? JSONDecoder().decode(PasswordOptions.self, from: $0) } ?? PasswordOptions()
+    }
+
+    /// « 20 caractères, majuscules, minuscules, chiffres et symboles. »
+    func summary(length: Int) -> String {
+        var families = [
+            uppercase ? "majuscules" : nil, lowercase ? "minuscules" : nil,
+            digits ? "chiffres" : nil, symbols ? "symboles" : nil,
+        ].compactMap { $0 }
+        // Sans aucune famille, le cœur prend les minuscules.
+        let last = families.popLast() ?? "minuscules, faute d'autre choix"
+        let list = families.isEmpty ? last : families.joined(separator: ", ") + " et " + last
+        return "\(length) caractères, \(list)\(excludeAmbiguous ? ", sans les caractères ambigus" : "")."
     }
 }
 

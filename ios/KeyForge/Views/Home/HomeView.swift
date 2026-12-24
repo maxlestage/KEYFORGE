@@ -70,7 +70,11 @@ private struct OpenHome: View {
             } else {
                 ScoreCard(security: security, open: open)
                 BackupCard(
-                    standing: security.map { BackupStanding(last: digest.overview.lastBackup, findings: $0.report.findings) },
+                    standing: security.map {
+                        BackupStanding(
+                            last: digest.overview.lastBackup, findings: $0.report.findings, isSynced: vault.status?.sync.mode == .on
+                        )
+                    },
                     open: open
                 )
             }

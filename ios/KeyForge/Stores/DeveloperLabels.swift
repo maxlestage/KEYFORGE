@@ -60,6 +60,11 @@ enum RotationPeriod {
         case let days?: "Tous les \(days) jours"
         }
     }
+
+    /// Ce qu'on dit d'un rythme choisi : sans lui, l'échéance de la valeur rappelle encore.
+    static func confirmation(_ days: UInt32?, expiresAt: Date?) -> String {
+        days == nil && expiresAt == nil ? "Plus de rappel" : "Rythme enregistré"
+    }
 }
 
 extension DotenvIssue {
@@ -121,23 +126,110 @@ enum ForgedValueFormat: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .token: "Jeton de 32 octets"
+        case .token: "Jeton"
         case .hexToken: "Jeton hexadécimal"
-        case .password: "32 lettres et chiffres"
+        case .password: "Lettres et chiffres"
         case .apiKey: "Clé d'API à préfixe"
         case .uuid: "UUID"
         }
     }
 
-    /// Aucune n'a de caractère à échapper dans un fichier `.env` ou un terminal.
-    var recipe: SecretRecipe {
+    /// Ce que règle le curseur. `nil` : ce format n'a qu'une taille.
+    var size: (title: String, unit: String, range: ClosedRange<Int>, usual: Int)? {
         switch self {
-        case .token: .token(TokenRecipe(encoding: .base64Url, bytes: 32))
-        case .hexToken: .token(TokenRecipe(encoding: .hex, bytes: 32))
-        case .password: .password(PasswordRecipe(length: 32, symbols: false))
-        case .apiKey: .apiKey(ApiKeyRecipe(alphabet: .alphanumeric))
+        case .token, .hexToken: ("Octets aléatoires", "octets", TokenOptions.bytesRange, 32)
+        case .password: ("Longueur", "caractères", PasswordOptions.lengthRange, 32)
+        case .apiKey: ("Partie aléatoire", "caractères", ApiKeyOptions.lengthRange, 40)
+        case .uuid: nil
+        }
+    }
+
+    /// Aucune n'a de caractère à échapper dans un fichier `.env` ou un terminal. `prefix` ne sert qu'à la
+    /// clé d'API.
+    func recipe(size: Int, prefix: String) -> SecretRecipe {
+        switch self {
+        case .token: .token(TokenRecipe(encoding: .base64Url, bytes: UInt32(clamping: size)))
+        case .hexToken: .token(TokenRecipe(encoding: .hex, bytes: UInt32(clamping: size)))
+        case .password: .password(PasswordRecipe(length: UInt32(clamping: size), symbols: false))
+        case .apiKey: .apiKey(ApiKeyRecipe(alphabet: .alphanumeric, prefix: prefix, length: UInt32(clamping: size)))
         case .uuid: .uuid(UuidRecipe(version: .v4))
         }
+    }
+}
+
+/// La valeur d'un secret, saisie ou tirée ici. Changer un réglage en tire une autre.
+struct ForgedValue {
+    private static let prefixLimit = 32
+    private static let usualPrefix = "key_"
+
+    var format = ForgedValueFormat.token {
+        didSet { size = format.size?.usual ?? 0 }
+    }
+    var size = 32 {
+        didSet { draw() }
+    }
+    var prefix = ForgedValue.usualPrefix {
+        // Un champ de texte réécrit parfois le même texte.
+        didSet { if prefix != oldValue { draw() } }
+    }
+    var value: SecretString = ""
+    private var drawn: SecretString?
+    /// Pourquoi le dernier réglage n'a rien donné : la valeur est restée celle d'avant.
+    private(set) var problem: String?
+
+    init() {}
+
+    /// Vrai tant que personne n'a touché à la valeur tirée : ses réglages n'écrasent jamais une saisie.
+    var isDrawn: Bool { !value.isEmpty && value == drawn }
+
+    /// Vrai si la valeur peut servir. Un réglage refusé ne fait pas passer l'ancienne pour la sienne.
+    var isReady: Bool { !value.isEmpty && !(isDrawn && problem != nil) }
+
+    mutating func draw(_ format: ForgedValueFormat) {
+        // Un autre format reprend sa taille habituelle, et tire.
+        if format == self.format { draw() } else { self.format = format }
+    }
+
+    mutating func draw() {
+        guard format != .apiKey || Self.isSafe(prefix) else {
+            // La valeur a été modifiée à la main : le champ d'un préfixe refusé n'est plus à l'écran.
+            guard isDrawn else { return prefix = Self.usualPrefix }
+            problem = "Préfixe refusé\u{A0}: lettres sans accent, chiffres, «\u{A0}_\u{A0}» et «\u{A0}-\u{A0}», \(Self.prefixLimit) caractères au plus."
+            return
+        }
+        do {
+            value = try forgeSecret(recipe: format.recipe(size: size, prefix: prefix)).value
+            (drawn, problem) = (value, nil)
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    /// Plus strict que le cœur, qui accepte tout caractère visible : un guillemet ou un « # » casserait un
+    /// fichier `.env`.
+    private static func isSafe(_ prefix: String) -> Bool {
+        prefix.utf8.count <= prefixLimit && prefix.allSatisfy { VariableName.allows($0) || $0 == "-" }
+    }
+}
+
+/// Le nom d'une variable, selon la règle du cœur : lettres sans accent, chiffres et « _ ».
+enum VariableName {
+    static func allows(_ character: Character) -> Bool {
+        character == "_" || character.isASCII && (character.isLetter || character.isNumber)
+    }
+
+    static func isValid(_ name: String) -> Bool {
+        guard let first = name.first else { return false }
+        return !first.isNumber && name.allSatisfy(allows)
+    }
+
+    /// Un nom possible, d'après un texte libre : « Clé Stripe » donne `CLE_STRIPE`.
+    static func suggestion(from text: String) -> String {
+        let plain = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: .diacriticInsensitive, locale: nil)
+            .uppercased()
+        let name = String(plain.map { allows($0) ? $0 : "_" })
+        return name.first?.isNumber == true ? "_" + name : name
     }
 }
 

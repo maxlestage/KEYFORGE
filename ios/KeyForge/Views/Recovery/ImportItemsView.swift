@@ -30,13 +30,15 @@ private struct ImportItems: View {
     @State private var phrase: SecretString = ""
     @State private var reveals = false
     @State private var columns: CsvColumnMap?
+    /// Le tableau dont les colonnes viennent d'être désignées : elles se corrigent depuis l'aperçu.
+    @State private var table: CsvColumns?
     /// Le fichier lu, secrets compris ; le coffre l'oublie en se fermant.
     @State private var pending: PendingImport?
     @State private var home: UUID?
     @State private var keepsDuplicates = false
     @State private var isRestoring = false
-    /// Ce fichier est une sauvegarde de KeyForge : elle se restaure.
-    @State private var isBackup = false
+    /// Le fichier refusé, quand c'est une sauvegarde de KeyForge : elle se restaure.
+    @State private var refusedBackup: URL?
     @State private var problem: String?
     @State private var presence = ScreenPresence()
 
@@ -66,7 +68,7 @@ private struct ImportItems: View {
             }
         }
         .sheet(isPresented: $isRestoring) {
-            BackupView(mode: .importing)
+            BackupView(mode: .importing, file: refusedBackup)
         }
         .onAppear { home = home ?? vault.vaults.first?.id }
         // Le coffre s'est refermé un instant, et le fichier lu avec lui.
@@ -83,7 +85,7 @@ private struct ImportItems: View {
     /// Oublie le fichier et tout ce qui en a été lu.
     private func forget() {
         pending?.close()
-        (pending, file, columns, phrase, problem, isBackup) = (nil, nil, nil, "", nil, false)
+        (pending, file, columns, table, phrase, problem, refusedBackup) = (nil, nil, nil, nil, "", nil, nil)
         if case .done = phase { return }
         phase = .choosing
     }
@@ -98,7 +100,7 @@ private struct ImportItems: View {
                 .foregroundStyle(Color.textSecondary)
             RemarkLine("Vous verrez ce qui entrerait avant que rien ne soit écrit. Un import n'efface et ne remplace jamais rien.")
             if let problem { ErrorLine(message: problem) }
-            if isBackup {
+            if refusedBackup != nil {
                 Button { isRestoring = true } label: {
                     Label("Restaurer cette sauvegarde", systemImage: "arrow.counterclockwise").wideLabel()
                 }
@@ -166,7 +168,7 @@ private struct ImportItems: View {
         if code == .passphraseRequired { return phase = .phrase }
         if code == .unsupported, columns == nil,
            let found = try? await Task.detached(operation: { try file.access { try readCsvColumns(file: $0) } }).value, found.names.count > 1 {
-            columns = found.suggested
+            (columns, table) = (found.suggested, found)
             return phase = .columns(found)
         }
         Haptics.warning()
@@ -177,7 +179,7 @@ private struct ImportItems: View {
         default:
             pending?.close()
             (pending, self.file, phase) = (nil, nil, .choosing)
-            isBackup = code == .refused
+            refusedBackup = code == .refused ? file.url : nil
         }
     }
 
@@ -210,12 +212,17 @@ private struct ImportItems: View {
                 Text("Une colonne non désignée est laissée de côté.").formNote()
             }
             .listRowBackground(Color.surface)
+            Section { anotherFile }.listRowBackground(Color.surface)
         }
         .pickerStyle(.menu)
         .scrollContentBackground(.hidden)
         .safeAreaInset(edge: .bottom) {
             confirm("Lire le tableau", "tablecells.fill", isEnabled: map.wrappedValue.isUsable, action: read)
         }
+    }
+
+    private var anotherFile: some View {
+        Button(action: forget) { Label("Choisir un autre fichier", systemImage: "folder.fill") }
     }
 
     /// Le bouton principal d'une longue liste, toujours en vue.
@@ -252,6 +259,13 @@ private struct ImportItems: View {
                 if let problem { ErrorLine(message: problem) }
             }
             .listRowBackground(Color.surface)
+            Section {
+                if let table {
+                    Button { reassign(table) } label: { Label("Revoir les colonnes", systemImage: "tablecells.fill") }
+                }
+                anotherFile
+            }
+            .listRowBackground(Color.surface)
             group("Nouvelles", new)
             group("En double", duplicates)
             group("Impossibles à importer", incomplete, note: "Un document ou une identité\u{A0}: son contenu n'est pas dans ce fichier.")
@@ -276,6 +290,13 @@ private struct ImportItems: View {
         .onChange(of: home) { _, home in if let home { weigh(home) } }
     }
 
+    /// Revient aux colonnes, telles que l'utilisateur les a désignées. Rien n'a été écrit.
+    private func reassign(_ table: CsvColumns) {
+        pending?.close()
+        (pending, problem) = (nil, nil)
+        phase = .columns(table)
+    }
+
     @ViewBuilder
     private func group(_ title: String, _ lines: [ImportLine], note: String? = nil) -> some View {
         if !lines.isEmpty {
@@ -298,7 +319,8 @@ private struct ImportItems: View {
                 let preview = try await vault.read { try $0.previewImport(pending: pending, vault: home) }
                 if home == self.home, case .preview = phase { phase = .preview(preview) }
             } catch {
-                problem = error.localizedDescription
+                // L'aperçu a pu être quitté entre-temps, et le fichier lu avec lui.
+                if case .preview = phase { problem = error.localizedDescription }
             }
         }
     }

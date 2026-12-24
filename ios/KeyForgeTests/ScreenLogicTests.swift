@@ -229,6 +229,49 @@ final class ScreenLogicTests: XCTestCase {
         XCTAssertTrue(model.history.isEmpty)
     }
 
+    /// Les neuf modes se choisissent pour l'ouverture, et l'effet se voit tout de suite.
+    @MainActor
+    func testDefaultMode() throws {
+        let defaults = try FakeDevice(self).defaults
+        let settings = AppSettings(defaults: defaults)
+        let model = GeneratorModel(settings: settings)
+        XCTAssertEqual(model.mode, .password)
+        for mode in secretModes().map(\.mode) {
+            model.setDefaultMode(mode)
+            XCTAssertEqual(model.mode, mode)
+            XCTAssertEqual(model.secret.mode, mode)
+            XCTAssertEqual(settings.unsaved[.generatorMode], mode.storedName)
+            XCTAssertEqual(GeneratorModel(settings: AppSettings(defaults: defaults)).mode, mode)
+        }
+        // Les noms que KeyForge 1 et les versions d'avant connaissent.
+        for mode in GeneratorMode.allCases { XCTAssertEqual(SecretMode(storedName: mode.rawValue), mode.secretMode) }
+        XCTAssertEqual(Set(SecretMode.allCases.map(\.storedName)).count, SecretMode.allCases.count)
+    }
+
+    /// Un mode venu du coffre vaut au lancement suivant ; un mode inconnu ne change rien, et y reste.
+    @MainActor
+    func testDefaultModeFromTheVault() throws {
+        let settings = AppSettings(defaults: try FakeDevice(self).defaults)
+        let model = GeneratorModel(settings: settings)
+        XCTAssertEqual(settings.reconcile([.generatorMode: "uuid"]), [:])
+        XCTAssertEqual(settings.defaultMode, .uuid)
+        XCTAssertEqual(model.mode, .password)
+        XCTAssertEqual(settings.reconcile([.generatorMode: "futur"]), [:])
+        XCTAssertEqual(settings.defaultMode, .uuid)
+        XCTAssertEqual(settings.unsaved, [:])
+    }
+
+    // MARK: Confidentialité
+
+    /// Couper « Secrets masqués » ne passe pas outre « S'authentifier pour révéler ».
+    func testSecretsShownAtOnce() {
+        var policy = privacyLevels()[0].policy
+        for (masks, asks, shows) in [(true, false, false), (true, true, false), (false, true, false), (false, false, true)] {
+            (policy.maskSecrets, policy.authToReveal) = (masks, asks)
+            XCTAssertEqual(policy.showsSecretsAtOnce, shows)
+        }
+    }
+
     func testRangesAndDefaults() {
         XCTAssertEqual(PasswordOptions.lengthRange, 4...128)
         XCTAssertEqual(PassphraseOptions.wordRange, 3...20)

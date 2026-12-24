@@ -198,7 +198,7 @@ enum ContentDraft: Equatable, Sendable {
 
     init?(new kind: ItemKind) {
         switch kind {
-        case .login: self = .login(.forged())
+        case .login: self = .login(.forged(.saved))
         case .secureNote: self = .note("")
         case .payment: self = .payment(PaymentDraft())
         case .apiSecret: self = .api(ApiSecretDraft())

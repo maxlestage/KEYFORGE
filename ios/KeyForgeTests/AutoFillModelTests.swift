@@ -67,6 +67,128 @@ final class AutoFillModelTests: XCTestCase {
         XCTAssertEqual(model.list, AutofillList(suggested: [], others: []), "rien ne reste en mémoire")
     }
 
+    /// Sans site d'un côté ou de l'autre, rien n'affirme que l'entrée est au mauvais endroit.
+    func testWarningClaimsOnlyWhatIsKnown() async throws {
+        let (device, _) = try deviceWithBank()
+        let fake = FakeExtension(device)
+        for (place, isElsewhere) in [
+            (AutofillPlace(sites: ["mal.fr"]), true), (AutofillPlace(app: "Banque+"), false), (AutofillPlace(), false),
+        ] {
+            let model = model(fake)
+            model.start(.list(place, nil))
+            await settled(model)
+            let entry = try XCTUnwrap(model.list.others.first)
+            await model.choose(entry)
+            XCTAssertEqual(model.chosenElsewhere, entry, "la confirmation reste")
+            XCTAssertEqual(model.warningTitle, isElsewhere ? "Ce n'est pas le site de cette entrée" : "Vérifiez la destination")
+            let warning = model.warning(for: entry)
+            XCTAssertEqual(warning.contains("imite"), isElsewhere, warning)
+            if let app = place.app { XCTAssertTrue(warning.contains("banque.fr") && warning.contains(app), warning) }
+            // Une entrée sans site n'est pas celle d'un autre.
+            var bare = entry
+            bare.site = nil
+            model.chosenElsewhere = bare
+            XCTAssertEqual(model.warningTitle, "Vérifiez la destination")
+            XCTAssertEqual(answers, [])
+        }
+    }
+
+    // MARK: Insérer
+
+    /// Forger ne demande rien ; prendre dans le coffre demande le propriétaire, puis un choix averti.
+    func testInsertFromVault() async throws {
+        let (device, id) = try deviceWithBank()
+        let keeper = device.launch()
+        try keeper.open(.unlock, with: .owner)
+        let token = try keeper.use(.entries) { session in
+            // Un code sans mot de passe ni nom d'utilisateur.
+            let login = Login(otp: "otpauth://hotp/Jeton?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&counter=0")
+            let item = newItem(vault: try session.vaults()[0].id, title: "Agence", payload: .login(login))
+            _ = try session.saveItem(item: item)
+            return item.id
+        }
+        _ = keeper.settle()
+        keeper.close()
+
+        let fake = FakeExtension(device)
+        let expected: [(UUID, VaultText, SecretString)] = [
+            (id, .username, "ada"), (id, .password, "hunter2"), (token, .code, "755224"),
+        ]
+        for (item, text, value) in expected {
+            let model = model(fake), asked = fake.requests.count
+            model.start(.insertText)
+            XCTAssertEqual(model.phase, .ready)
+            XCTAssertEqual(fake.requests.count, asked, "le générateur n'ouvre rien")
+            model.start(.insertFromVault)
+            await eventually("le coffre s'ouvre") { model.phase == .ready && !model.list.others.isEmpty }
+            XCTAssertEqual(fake.requests.count, asked + 1)
+            XCTAssertEqual(model.list.suggested, [])
+            XCTAssertEqual(model.list.others.map(\.id), [token, id])
+            let entry = try XCTUnwrap(model.list.others.first { $0.id == item })
+            XCTAssertEqual(model.texts(of: entry), item == id ? [.username, .password] : [.code])
+            await model.choose(entry)
+            XCTAssertEqual(answers, [], "rien avant l'accord")
+            XCTAssertEqual(model.chosenElsewhere, entry)
+            XCTAssertEqual(model.warningTitle, "Vérifiez la destination")
+            await model.insert(text, of: entry)
+            XCTAssertEqual(answers, [.text(value)])
+            XCTAssertEqual(model.list, AutofillList(suggested: [], others: []), "rien ne reste en mémoire")
+        }
+        XCTAssertEqual(try device.autofill.depositIDs().count, 1, "le compteur avance avant que le code ne sorte")
+    }
+
+    /// Revenu au générateur, ou l'écran parti : le coffre se referme, et se redemande.
+    func testInsertFromVaultCloses() async throws {
+        let (device, _) = try deviceWithBank()
+        let fake = FakeExtension(device), model = model(fake)
+        func openVault() async throws -> AutofillEntry {
+            model.start(.insertFromVault)
+            await eventually("le coffre s'ouvre") { model.phase == .ready && !model.list.others.isEmpty }
+            return try XCTUnwrap(model.list.others.first)
+        }
+        for leaves in [false, true] {
+            let entry = try await openVault()
+            if leaves { model.close() } else { model.backToForge() }
+            XCTAssertEqual(model.phase, leaves ? .locked : .ready)
+            XCTAssertEqual(model.request, leaves ? .insertFromVault : .insertText)
+            XCTAssertEqual(model.list, AutofillList(suggested: [], others: []))
+            XCTAssertEqual(model.texts(of: entry), [.username])
+            for text in VaultText.allCases { await model.insert(text, of: entry) }
+            XCTAssertEqual(answers, [])
+        }
+        XCTAssertEqual(fake.requests.count, 2)
+
+        // Refusé : rien ne s'ouvre, et le générateur reste là.
+        fake.accepts = false
+        model.start(.insertFromVault)
+        await eventually("refusé") { model.phase == .locked && fake.requests.count == 3 }
+        XCTAssertEqual(model.list.others, [])
+        model.backToForge()
+        XCTAssertEqual(model.phase, .ready)
+        model.insert("forgé")
+        XCTAssertEqual(answers, [.text("forgé")])
+    }
+
+    func testForgeOptionsAreKept() throws {
+        let suite = "KeyForgeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var options = ForgeOptions.load(from: defaults)
+        XCTAssertEqual(options, ForgeOptions())
+        options.mode = .pin
+        options.pin.length = 8
+        options.password.symbols = false
+        options.store(in: defaults)
+        XCTAssertEqual(ForgeOptions.load(from: defaults), options)
+        XCTAssertEqual(options.recipe, options.pin.recipe)
+        XCTAssertEqual(try forgeSecret(recipe: options.recipe).value.value.count, 8)
+        // Illisibles : ceux du départ, sans bloquer l'écran.
+        defaults.set(Data("?".utf8), forKey: "forge.options")
+        XCTAssertEqual(ForgeOptions.load(from: defaults), ForgeOptions())
+    }
+
+    // MARK: Choisir
+
     func testSearch() async throws {
         let (device, id) = try deviceWithBank()
         let model = model(FakeExtension(device))

@@ -86,9 +86,9 @@ final class AppSettings {
     }
 
     /// Le mode du générateur à l'ouverture de l'app.
-    var defaultMode: GeneratorMode {
+    var defaultMode: SecretMode {
         didSet {
-            defaults.set(defaultMode.rawValue, forKey: Keys.defaultMode)
+            defaults.set(defaultMode.storedName, forKey: Keys.defaultMode)
             changed(.generatorMode)
         }
     }
@@ -103,7 +103,7 @@ final class AppSettings {
         onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
-        defaultMode = GeneratorMode(rawValue: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
+        defaultMode = SecretMode(storedName: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
         policy = defaults.string(forKey: Keys.policy).flatMap { try? readPolicy(json: $0) }
             ?? Self.firstPolicy(defaults)
     }
@@ -205,7 +205,7 @@ final class AppSettings {
         case .haptics:
             if let value = Bool(value) { haptics = value }
         case .generatorMode:
-            if let mode = GeneratorMode(rawValue: value) { defaultMode = mode }
+            if let mode = SecretMode(storedName: value) { defaultMode = mode }
         default:
             defaults.set(Data(value.utf8), forKey: preference.key)
             optionsRevision += 1

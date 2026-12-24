@@ -17,7 +17,7 @@ struct ContentSection: View {
         case .api(let secret):
             ApiSection(secret: bind(secret) { if case .api(let value) = $0 { value } else { nil } } set: { .api($0) })
         case .ssh(let key):
-            SshSection(key: bind(key) { if case .ssh(let value) = $0 { value } else { nil } } set: { .ssh($0) }, isNew: isNew)
+            SshSection(key: bind(key) { if case .ssh(let value) = $0 { value } else { nil } } set: { .ssh($0) })
         case .certificate(let certificate):
             CertificateSection(
                 certificate: bind(certificate) { if case .certificate(let value) = $0 { value } else { nil } } set: { .certificate($0) }
@@ -53,8 +53,16 @@ private struct LoginSections: View {
     @State private var original: LoginDraft?
     @State private var spin = 0.0
     @State private var isScanning = false
-    @State private var redraws = 0
+    @State private var forge: PasswordForge
+    @State private var isShown: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(draft: Binding<LoginDraft>, isNew: Bool) {
+        _draft = draft
+        self.isNew = isNew
+        _forge = State(initialValue: PasswordForge(draft.wrappedValue))
+        _isShown = State(initialValue: isNew)
+    }
 
     var body: some View {
         account
@@ -94,13 +102,12 @@ private struct LoginSections: View {
     private var password: some View {
         Section {
             // Un mot de passe neuf se montre : il vient d'être forgé, ou se tape. L'ancien se demande.
-            SecretInput(title: "Mot de passe", text: $draft.password.value, isShown: isNew || redraws > 0).id(redraws)
+            SecretInput(title: "Mot de passe", text: $draft.password.value, reveals: $isShown)
             StrengthBar(strength: .of(draft.password), height: 6)
             Button {
                 Haptics.tap(.medium)
                 withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.6)) { spin += 360 }
-                draft.password = LoginDraft.newPassword()
-                redraws += 1
+                draw()
             } label: {
                 Label {
                     Text("Générer un mot de passe")
@@ -108,11 +115,43 @@ private struct LoginSections: View {
                     Image(systemName: "arrow.triangle.2.circlepath").rotationEffect(.degrees(spin))
                 }
             }
+            DisclosureGroup {
+                PasswordControls(options: options).padding(.vertical, 8)
+            } label: {
+                Label("Réglages", systemImage: "slider.horizontal.3")
+            }
+            // Sous les réglages : apparu au premier cran du curseur, il ne le déplace pas.
+            if forge.canRestore(over: draft.password) {
+                Button {
+                    Haptics.tap()
+                    forge.restore(over: &draft.password)
+                    isShown = isNew || draft.password == forge.drawn
+                } label: {
+                    Label("Remettre le précédent", systemImage: "arrow.uturn.backward")
+                }
+            }
         } header: {
             Text("Mot de passe").formNote()
         } footer: {
-            Text("20 caractères, majuscules, minuscules, chiffres et symboles.").formNote()
+            if let summary = forge.summary(of: draft.password) { Text(summary).formNote() }
         }
+    }
+
+    /// Un réglage changé tire un autre mot de passe ; ouvrir les réglages ne change rien.
+    private var options: Binding<PasswordOptions> {
+        Binding(
+            get: { forge.options },
+            set: { new in
+                guard new != forge.options else { return }
+                forge.options = new
+                draw()
+            }
+        )
+    }
+
+    private func draw() {
+        forge.draw(replacing: &draft.password)
+        isShown = true
     }
 
     private var oneTimeCode: some View {
@@ -266,7 +305,8 @@ private struct PemField: View {
     }
 }
 
-/// Une clé déjà rangée ne se montre pas dans l'éditeur ; on la remplace, ou on n'y touche pas.
+/// Une clé déjà rangée ne se montre pas dans l'éditeur ; on la remplace, ou on n'y touche pas. L'éditeur
+/// retient celle qu'il remplace, le temps de la saisie.
 private struct KeptKey: View {
     let title: String
     let replace: () -> Void
@@ -277,6 +317,15 @@ private struct KeptKey: View {
             Spacer(minLength: 0)
             Button(action: replace) { Text("Remplacer").barLabel() }.buttonStyle(.bordered).tint(.ember)
         }
+    }
+}
+
+/// Renonce à remplacer une clé.
+private struct KeepKeyButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label("Garder la clé enregistrée", systemImage: "arrow.uturn.backward") }
     }
 }
 
@@ -319,19 +368,32 @@ private struct Reading<Draft: Equatable & Sendable>: View {
 
 private struct SshSection: View {
     @Binding var key: SshKeyDraft
-    let isNew: Bool
-    @State private var isKept = true
+    /// Décidé à l'ouverture : une clé en cours de saisie n'est pas une clé enregistrée.
+    @State private var isKept: Bool
+    /// La clé enregistrée, pendant qu'une autre la remplace.
+    @State private var replaced: SshKeyDraft?
+
+    init(key: Binding<SshKeyDraft>) {
+        _key = key
+        _isKept = State(initialValue: !key.wrappedValue.privateKey.isBlank)
+    }
 
     var body: some View {
         Section {
-            if !isNew, isKept, !key.privateKey.isBlank {
+            if isKept {
                 KeptKey(title: "Clé privée enregistrée") {
-                    isKept = false
+                    (replaced, isKept) = (key, false)
                     key = SshKeyDraft()
                 }
             } else {
                 PemField(title: "Clé privée", hint: "-----BEGIN OPENSSH PRIVATE KEY-----", text: $key.privateKey.value)
                 SecretInput(title: "Phrase de la clé, si elle en a une", text: $key.passphrase.value)
+                if let old = replaced {
+                    KeepKeyButton {
+                        key = old
+                        (replaced, isKept) = (nil, true)
+                    }
+                }
             }
             Reading(draft: key, isEmpty: key.privateKey.isBlank) { draft in
                 let key = try draft.read()
@@ -371,6 +433,8 @@ private struct CertificateSection: View {
 private struct CertificateKeySection: View {
     @Binding var key: SecretString
     @State private var isKept: Bool
+    /// La clé enregistrée, pendant qu'une autre la remplace.
+    @State private var replaced: SecretString?
 
     init(key: Binding<SecretString>) {
         _key = key
@@ -381,14 +445,24 @@ private struct CertificateKeySection: View {
         Section {
             if isKept {
                 KeptKey(title: "Clé privée enregistrée") {
-                    isKept = false
+                    (replaced, isKept) = (key, false)
                     key = ""
                 }
             } else {
                 PemField(title: "Clé privée", hint: "-----BEGIN PRIVATE KEY----- (facultatif)", text: $key.value)
+                if let old = replaced {
+                    KeepKeyButton {
+                        key = old
+                        (replaced, isKept) = (nil, true)
+                    }
+                }
             }
         } header: {
             Text("Clé privée du certificat").formNote()
+        } footer: {
+            if replaced != nil, key.isBlank {
+                Text("Laissée vide, la clé privée sera retirée de l'entrée.").formNote()
+            }
         }
     }
 }

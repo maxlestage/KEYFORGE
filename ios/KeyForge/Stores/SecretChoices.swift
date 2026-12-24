@@ -311,6 +311,27 @@ extension GeneratorMode {
 }
 
 extension SecretMode {
+    /// Son nom dans la préférence partagée. Les quatre premiers sont ceux de KeyForge 1 ; une version qui
+    /// ne connaît pas les autres garde son propre mode. Ces noms ne changent pas.
+    var storedName: String {
+        switch self {
+        case .password: "password"
+        case .passphrase: "passphrase"
+        case .pin: "pin"
+        case .gibberish: "gibberish"
+        case .apiKey: "apiKey"
+        case .token: "token"
+        case .recoveryCodes: "recoveryCodes"
+        case .uuid: "uuid"
+        case .template: "template"
+        }
+    }
+
+    init?(storedName: String) {
+        guard let mode = Self.allCases.first(where: { $0.storedName == storedName }) else { return nil }
+        self = mode
+    }
+
     var symbol: String {
         switch self {
         case .password: "key.fill"

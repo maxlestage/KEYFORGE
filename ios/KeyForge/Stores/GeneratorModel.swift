@@ -72,7 +72,7 @@ final class GeneratorModel {
 
     init(settings: AppSettings) {
         self.settings = settings
-        mode = settings.defaultMode.secretMode
+        mode = settings.defaultMode
         password = settings.load(PasswordOptions.self, key: AppSettings.Keys.passwordOptions) ?? PasswordOptions()
         passphrase = settings.load(PassphraseOptions.self, key: AppSettings.Keys.passphraseOptions)
             ?? PassphraseOptions()
@@ -152,6 +152,13 @@ final class GeneratorModel {
         }
         isApplying = false
         regenerate()
+    }
+
+    /// Choisit le mode à l'ouverture de l'app, et le montre aussitôt. Celui qu'un autre appareil apporte
+    /// attend le lancement suivant : il ne change pas le mode sous les yeux.
+    func setDefaultMode(_ mode: SecretMode) {
+        settings.defaultMode = mode
+        self.mode = mode
     }
 
     /// Vrai si les réglages sont exactement ceux de cette recette.

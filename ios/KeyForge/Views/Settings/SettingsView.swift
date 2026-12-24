@@ -25,10 +25,22 @@ extension View {
     }
 }
 
+extension VaultStore {
+    /// Aucun coffre encore : rien à sauvegarder ni à synchroniser, et nulle part où ranger un réglage.
+    var isMissing: Bool {
+        // Juste après sa création, l'état affiché est encore celui d'avant.
+        if !isOpen, case .fresh = status?.state { return true }
+        return false
+    }
+}
+
 private struct SettingsForm: View {
     let open: (ControlRoute) -> Void
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
+    @Environment(GeneratorModel.self) private var generator
+
+    private static let modes = secretModes()
 
     var body: some View {
         Form {
@@ -73,12 +85,10 @@ private struct SettingsForm: View {
             } label: {
                 Label("Apparence", systemImage: "circle.lefthalf.filled")
             }
-            Picker(selection: $settings.defaultMode) {
-                ForEach(GeneratorMode.allCases) { mode in
-                    Label(mode.title, systemImage: mode.symbol).tag(mode)
-                }
+            Picker(selection: Binding(get: { self.settings.defaultMode }, set: { generator.setDefaultMode($0) })) {
+                ForEach(Self.modes, id: \.mode) { Label($0.shortTitle, systemImage: $0.mode.symbol).tag($0.mode) }
             } label: {
-                Label("Mode du générateur", systemImage: "wand.and.stars")
+                Label("Mode du générateur à l'ouverture", systemImage: "wand.and.stars")
             }
             Toggle(isOn: $settings.haptics) {
                 Label("Retours haptiques", systemImage: "hand.tap.fill")
@@ -111,12 +121,14 @@ private struct VaultSection: View {
                     isResuming = true
                     Task {
                         defer { isResuming = false }
+                        // Si le coffre reste fermé, la reprise le dit.
+                        await vault.unlock()
                         do { try await vault.resumeKeyForge1() } catch { toasts.show(error) }
                     }
                 } label: {
                     Label("Essayer de le reprendre", systemImage: "arrow.down.doc")
                 }
-                .disabled(!vault.isOpen || isResuming)
+                .disabled(isResuming)
             }
             if vault.status?.hasAside == true {
                 ControlRow(
@@ -128,6 +140,9 @@ private struct VaultSection: View {
                     .foregroundStyle(Color.danger)
             }
             .confirmationDialog("Effacer tout le coffre\u{202F}?", isPresented: $isConfirmingErase, titleVisibility: .visible) {
+                if !vault.isMissing {
+                    Button("Sauvegarder d'abord") { open(.backUp) }
+                }
                 Button("Effacer de cet appareil", role: .destructive) {
                     erase("Coffre effacé") { try await vault.eraseEverything(includingCloud: false) }
                 }

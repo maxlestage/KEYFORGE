@@ -244,7 +244,11 @@ final class ToolLogicTests: XCTestCase {
 
         for format in ForgedValueFormat.allCases {
             let before = secret.secret.value
-            try await store.change { _ = try $0.renewSecretWith(id: id, recipe: format.recipe, expiresAt: nil) }
+            var forge = ForgedValue()
+            forge.draw(format)
+            XCTAssertTrue(forge.isReady)
+            let value = forge.value
+            try await store.change { _ = try $0.renewSecret(id: id, value: value, expiresAt: nil) }
             secret = try await store.read { try $0.developerSecret(id) }
             XCTAssertNotEqual(secret.secret.value, before)
             XCTAssertTrue(secret.secret.value.value.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "-_".contains($0)) })
@@ -372,6 +376,114 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertEqual(RotationPeriod.choices(current: nil), [nil, 30, 60, 90, 180, 365])
         XCTAssertEqual(RotationPeriod.choices(current: 45), [nil, 30, 45, 60, 90, 180, 365])
         XCTAssertEqual([nil, 1, 90, 365].map(RotationPeriod.label), ["Jamais", "Chaque jour", "Tous les 90 jours", "Tous les ans"])
+    }
+
+    /// Sans rythme, l'échéance de la valeur rappelle encore ; la retirer ne touche ni la valeur ni le rythme.
+    @MainActor
+    func testExpiryOutlivesTheRhythm() async throws {
+        XCTAssertEqual(RotationPeriod.confirmation(nil, expiresAt: nil), "Plus de rappel")
+        XCTAssertEqual(RotationPeriod.confirmation(nil, expiresAt: Date()), "Rythme enregistré")
+        XCTAssertEqual(RotationPeriod.confirmation(30, expiresAt: nil), "Rythme enregistré")
+        let (store, _, _) = try await started()
+        let id = try await store.add(title: "Clé", payload: .apiSecret(ApiSecret(name: "API_KEY", value: "avant")))
+        let expiry = Date().addingTimeInterval(5 * 86_400)
+        try await store.change {
+            _ = try $0.renewSecret(id: id, value: "après", expiresAt: expiry)
+            _ = try $0.setRotation(id: id, everyDays: nil)
+        }
+        var secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertNotNil(secret.expiresAt)
+        XCTAssertTrue(secret.rotation.isPressing)
+        try await store.change { try $0.removeExpiry(of: id) }
+        secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertNil(secret.expiresAt)
+        XCTAssertEqual(secret.rotation, .unscheduled)
+        XCTAssertEqual(secret.secret.value, "après")
+    }
+
+    /// La taille et le préfixe tirent une autre valeur ; une saisie n'a plus de réglages, qui l'écraseraient.
+    func testForgedValueFollowsItsSettings() {
+        var forge = ForgedValue()
+        XCTAssertFalse(forge.isReady)
+        for format in ForgedValueFormat.allCases {
+            forge.draw(format)
+            XCTAssertTrue(forge.isDrawn)
+            for size in [format.size?.range.lowerBound, format.size?.range.upperBound].compactMap({ $0 }) {
+                let before = forge.value
+                forge.size = size
+                XCTAssertNil(forge.problem)
+                XCTAssertNotEqual(forge.value, before)
+            }
+        }
+        forge.draw(.hexToken)
+        forge.size = 20
+        XCTAssertEqual(forge.value.value.count, 40)
+        // Le même format garde sa taille ; un autre reprend la sienne.
+        forge.draw(.hexToken)
+        XCTAssertEqual(forge.value.value.count, 40)
+        forge.draw(.password)
+        XCTAssertEqual(forge.value.value.count, 32)
+
+        forge.draw(.apiKey)
+        XCTAssertTrue(forge.value.value.hasPrefix("key_"))
+        forge.prefix = "kf-Test_1"
+        XCTAssertTrue(forge.value.value.hasPrefix("kf-Test_1"))
+        XCTAssertEqual(forge.value.value.count, 9 + 40)
+        let kept = forge.value
+        for refused in ["clé_", "a b", "a#", "\"", "$x", String(repeating: "p", count: 33)] {
+            forge.prefix = refused
+            XCTAssertNotNil(forge.problem, refused)
+            XCTAssertEqual(forge.value, kept)
+            XCTAssertFalse(forge.isReady)
+        }
+        // Un autre format n'a pas de préfixe : il n'est plus en cause.
+        forge.draw(.uuid)
+        XCTAssertTrue(forge.isReady)
+        forge.value = "la mienne"
+        XCTAssertFalse(forge.isDrawn)
+        XCTAssertTrue(forge.isReady)
+        // Le préfixe refusé, dont le champ n'est plus à l'écran, ne bloque pas le tirage suivant.
+        forge.draw(.apiKey)
+        XCTAssertTrue(forge.isReady)
+        XCTAssertTrue(forge.value.value.hasPrefix("key_"))
+    }
+
+    /// Une clé sans nom de variable en reçoit un, puis se rattache ; un refus la laisse telle quelle.
+    @MainActor
+    func testAttachingAKeyThatNeedsAName() async throws {
+        for (text, name) in [
+            ("Clé Stripe", "CLE_STRIPE"), (" api-key ", "API_KEY"), ("2e clé", "_2E_CLE"), ("déjà_BON", "DEJA_BON"), ("", ""),
+        ] {
+            XCTAssertEqual(VariableName.suggestion(from: text), name)
+            XCTAssertEqual(VariableName.isValid(name), !name.isEmpty)
+        }
+        for name in ["clé", "A B", "1A", "A-B", ""] { XCTAssertFalse(VariableName.isValid(name), name) }
+
+        let (store, _, _) = try await started()
+        let project = try await store.change(.shared) { try $0.createProject(name: "Boutique") }
+        let place = SecretPlace(project: project, environment: "test")
+        let id = try await store.add(title: "Clé Stripe", payload: .apiSecret(ApiSecret(name: "", value: "valeur")))
+        try await store.change {
+            _ = try $0.addSecret(project: project, secret: NewSecret(vault: $0.firstVault(), environment: "test", name: "PRIS", value: "x"))
+        }
+        func refusal(_ name: String?) async -> (any Error)? {
+            do {
+                try await store.change { try $0.attach(id, to: place, named: name) }
+                return nil
+            } catch { return error }
+        }
+        for (name, asked) in [(nil, "CLE_STRIPE"), ("à moi", "à moi"), ("PRIS", nil)] as [(String?, String?)] {
+            let error = await refusal(name)
+            let proposed = await store.nameToAsk(for: id, typed: name, after: try XCTUnwrap(error))
+            XCTAssertEqual(proposed, asked)
+            let secret = try await store.read { try $0.developerSecret(id) }
+            XCTAssertEqual(secret.secret.name, "")
+            XCTAssertNil(secret.projectName)
+        }
+        let error = await refusal(" CLE_STRIPE ")
+        XCTAssertNil(error)
+        let secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertEqual([secret.secret.name, secret.projectName, secret.secret.value.value], ["CLE_STRIPE", "Boutique", "valeur"])
     }
 
     // MARK: Récupération
