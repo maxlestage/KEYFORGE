@@ -35,8 +35,8 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Relus, et regardés en captures : iPhone, très grand texte, vrai simulateur d'iPad.
 - [x] 10. Build TestFlight 115 (version 1.0, commit 05dc03f) reçu par App Store Connect le 24 décembre ; site,
-      feuille de route et documentation à jour pour KeyForge 2. Les retouches d'après (textes entiers sur iPad)
-      partiront avec le prochain build.
+      feuille de route et documentation à jour pour KeyForge 2. Le build suivant prend le numéro 2.0, avec les
+      retouches d'après (textes entiers sur iPad, titre de l'ordre des environnements).
 
 896 tests passent dans l'espace de travail le 24 décembre.
 
