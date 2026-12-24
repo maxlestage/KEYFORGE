@@ -47,7 +47,7 @@ jobs:
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     # Le cœur Rust, puis environ quatre-vingts captures : une demi-heure sur un Mac Intel.
-    timeout-minutes: 90
+    timeout-minutes: 110
     defaults:
       run:
         working-directory: ios
@@ -105,25 +105,41 @@ jobs:
           ')
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
 
+      # Un simulateur neuf met plusieurs minutes à s'installer ; lancés trop tôt, les tests ne se
+      # connectent jamais à Xcode. Borné : macOS n'a pas `timeout`.
+      - name: Start the simulator
+        run: perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b || true
+
       # Bornée, comme chaque test : figée, elle laisse encore le temps de montrer son journal.
       - name: Test
-        timeout-minutes: 42
+        timeout-minutes: 60
         run: |
           set +e
-          xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -resultBundlePath "$RUNNER_TEMP/KeyForge.xcresult" \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 900 \
-            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
+          run_tests() {
+            rm -rf "$RUNNER_TEMP/KeyForge.xcresult"
+            xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
+              -destination "id=${{ steps.sim.outputs.udid }}" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -resultBundlePath "$RUNNER_TEMP/KeyForge.xcresult" \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 900 \
+              ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO test > "$RUNNER_TEMP/test.log" 2>&1
+          }
+          run_tests
           status=$?
+          # Une seule reprise, et seulement si aucun test n'a commencé : un test en échec reste un échec.
+          if [ "$status" -ne 0 ] && grep -q "hung before establishing connection" "$RUNNER_TEMP/test.log" \
+              && ! grep -q "Test Case .* started" "$RUNNER_TEMP/test.log"; then
+            echo "::warning::Le simulateur n'a pas répondu à Xcode ; aucun test n'avait commencé. Nouvel essai."
+            run_tests
+            status=$?
+          fi
           grep -E "error:|Test Case .*(passed|failed|skipped)|Executed|TEST (SUCCEEDED|FAILED)" "$RUNNER_TEMP/test.log"
           [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/test.log"
           exit $status
 
       # Marges, barre latérale et colonnes ne sont justes que sur un iPad.
       - name: Draw the iPad screens on an iPad simulator
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
@@ -135,6 +151,8 @@ jobs:
           ')
           [ -n "$udid" ] || { echo "::warning::Aucun simulateur d’iPad sur cette machine."; exit 0; }
           set +e
+          xcrun simctl shutdown all
+          perl -e 'alarm 480; exec @ARGV' xcrun simctl bootstatus "$udid" -b
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge -destination "id=$udid" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/iPad.xcresult" \
