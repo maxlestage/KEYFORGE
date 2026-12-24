@@ -8,7 +8,7 @@ struct GeneratorView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
-    @ScaledMetric(relativeTo: .title3) private var listHeight: CGFloat = 170
+    @ScaledMetric(relativeTo: .title3) private var listHeight: CGFloat = 150
 
     @State private var spin = 0.0
     @State private var copied = 0
@@ -182,6 +182,12 @@ struct GeneratorView: View {
             .scrollIndicators(.visible)
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: listHeight)
+            // La liste peut en cacher : leur nombre se lit toujours, sa place aussi est réservée.
+            Text("\(lines.count) en tout\u{A0}: la liste défile")
+                .font(.caption)
+                .foregroundStyle(Color.textSecondary)
+                .opacity(lines.count > 4 ? 1 : 0)
+                .accessibilityHidden(lines.count <= 4)
         default:
             SecretText(value: model.secret.value.value, font: secretFont)
                 .frame(maxWidth: .infinity, minHeight: 90)
