@@ -38,8 +38,9 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 10. Build TestFlight 116 (version 2.0, commit 0287394) reçu par App Store Connect le 24 décembre : un
       curseur pour chaque mode du générateur, textes entiers sur iPad. Il suit le build 115 (version 1.0). Site,
       feuille de route et documentation à jour pour KeyForge 2.
-- [ ] 11. Réglages manquants et phrases inexactes, cherchés dans toute l'app après les premiers essais : écrit et
-      testé ; à regarder en captures à la taille de texte du propriétaire, puis à livrer.
+- [x] 11. Build TestFlight 117 (version 2.0, commit f1cc317) envoyé le 24 décembre. Après les premiers essais du
+      propriétaire : un réglage partout où un secret se forge, un texte du coffre à insérer dans n'importe quel
+      champ, des phrases exactes, et tous les écrans de l'iPhone relus à la plus grande taille de texte ordinaire.
 
 898 tests passent dans l'espace de travail le 24 décembre.
 
