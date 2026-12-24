@@ -38,7 +38,10 @@ extension RotationState {
     }
 }
 
-private func day(_ date: Date) -> String { date.formatted(date: .long, time: .omitted) }
+/// « 3 janvier 2027 », d'un seul tenant.
+private func day(_ date: Date) -> String {
+    date.formatted(date: .long, time: .omitted).replacingOccurrences(of: " ", with: "\u{A0}")
+}
 
 extension DueSecret {
     /// Le même état que celui de l'environnement.

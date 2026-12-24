@@ -379,6 +379,12 @@ struct CodeName: View {
     }
 }
 
+extension String {
+    /// Une clé ou une empreinte, qui passe à la ligne n'importe où : iOS y ajouterait sinon un tiret de
+    /// coupure, qu'elle n'a pas. À afficher seulement, jamais à copier.
+    var breakable: String { map(String.init).joined(separator: "\u{200B}") }
+}
+
 /// Une liste de noms sous un titre, repliée : une comparaison, un aperçu d'import.
 struct NameList: View {
     let title: String

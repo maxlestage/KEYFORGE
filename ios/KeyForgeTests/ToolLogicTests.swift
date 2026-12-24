@@ -648,13 +648,19 @@ final class ToolLogicTests: XCTestCase {
 
     private let quick = BackupRequest(scope: .complete, cost: .minimum)
 
-    /// Attend cette étape de l'une des opérations, puis fait `body`. L'écran, lui, ne regarde que quelques
-    /// fois par seconde.
-    @MainActor
-    private func at(_ step: OperationStep, _ trackers: [OperationTracker], _ body: @escaping @MainActor () -> Void) -> Task<Void, Never> {
-        Task {
+    /// Attend cette étape de l'une des opérations, puis l'arrête et fait `body`. L'écran, lui, ne regarde que
+    /// quelques fois par seconde. Hors du fil principal, et le suivi arrêté d'ici : occupé un instant, le fil
+    /// principal laisserait passer l'étape.
+    private nonisolated func at(
+        _ step: OperationStep, _ trackers: [OperationTracker], _ body: @escaping @MainActor @Sendable () -> Void
+    ) -> Task<Void, Never> {
+        Task.detached(priority: .high) {
             for _ in 0..<10_000 where !Task.isCancelled {
-                if trackers.contains(where: { $0.progress().step == step }) { return body() }
+                if trackers.contains(where: { $0.progress().step == step }) {
+                    let stopping = Task { @MainActor in body() }
+                    trackers.forEach { $0.cancel() }
+                    return await stopping.value
+                }
                 try? await Task.sleep(for: .milliseconds(1))
             }
             if !Task.isCancelled { XCTFail("jamais arrivée à l'étape \(step)") }

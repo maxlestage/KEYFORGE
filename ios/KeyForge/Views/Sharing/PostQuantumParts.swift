@@ -9,7 +9,7 @@ struct PQBadge: View {
     @State private var angle = 0.0
 
     var body: some View {
-        Label("Post-quantique · X25519 + ML-KEM-768", systemImage: "atom")
+        Label("Post-quantique · X25519 +\u{A0}ML\u{2011}KEM\u{2011}768", systemImage: "atom")
             .font(.caption.weight(.bold))
             .foregroundStyle(Color.textPrimary)
             .padding(.horizontal, 12)

@@ -123,6 +123,8 @@ struct ForgeRowLabel: View {
     /// La marque d'un état, à droite, et ce qu'en dit VoiceOver.
     var mark: (symbol: String, color: Color, label: String)?
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Grandit avec l'icône : d'une ligne à l'autre, les titres restent alignés.
+    @ScaledMetric(relativeTo: .title3) private var symbolWidth: CGFloat = 30
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
@@ -132,7 +134,7 @@ struct ForgeRowLabel: View {
                 Image(systemName: symbol)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(tint)
-                    .frame(minWidth: 30)
+                    .frame(minWidth: symbolWidth)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {

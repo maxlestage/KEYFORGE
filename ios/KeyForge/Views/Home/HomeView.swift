@@ -292,7 +292,7 @@ private struct ContentCard: View {
     private var kinds: String {
         let kinds = digest.overview.items.sorted { $0.count > $1.count }
             .map { "\($0.kind.label)\u{A0}: \($0.count.formatted())" }
-        let vaults = digest.overview.vaults > 1 ? ["\(digest.overview.vaults) coffres"] : []
+        let vaults = digest.overview.vaults > 1 ? ["\(digest.overview.vaults)\u{A0}coffres"] : []
         return (kinds + vaults).joined(separator: " · ")
     }
 }

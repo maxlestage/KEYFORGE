@@ -285,7 +285,7 @@ struct RenewSecretView: View {
 
     var body: some View {
         FormSheet(
-            title: "Renouveler", action: "Renouveler", canSave: source == .forged ? forge.isReady : !value.isEmpty,
+            title: "Renouveler", action: "Valider", canSave: source == .forged ? forge.isReady : !value.isEmpty,
             hasChanged: source == .forged || !value.isEmpty, save: save
         ) {
             Section {

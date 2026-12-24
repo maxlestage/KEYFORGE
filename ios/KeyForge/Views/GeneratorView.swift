@@ -7,6 +7,7 @@ struct GeneratorView: View {
     @Environment(ToastCenter.self) private var toasts
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
     @ScaledMetric(relativeTo: .title3) private var listHeight: CGFloat = 150
 
@@ -160,7 +161,8 @@ struct GeneratorView: View {
         // Plusieurs : assez petits pour tenir chacun sur sa ligne.
         case .uuid where model.uuid.count > 1: .system(.footnote, design: .monospaced).weight(.semibold)
         case .apiKey, .token, .recoveryCodes, .uuid: .system(.title3, design: .monospaced).weight(.semibold)
-        default: .system(.title2, design: .monospaced).weight(.semibold)
+        // Vingt caractères tiennent encore sur une ligne quand le texte grandit.
+        default: .system(typeSize > .xLarge && !typeSize.isAccessibilitySize ? .title3 : .title2, design: .monospaced).weight(.semibold)
         }
     }
 
@@ -174,7 +176,10 @@ struct GeneratorView: View {
                 // Un texte par ligne : replié sur deux, chacun se distingue encore du suivant.
                 VStack(spacing: 10) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        SecretText(value: line, font: secretFont, isAnimated: lines.count <= 4)
+                        SecretText(
+                            value: line, font: secretFont, isAnimated: lines.count <= 4,
+                            fitsLine: model.secret.mode == .uuid && lines.count > 1 && !typeSize.isAccessibilitySize
+                        )
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: listHeight)
@@ -183,11 +188,12 @@ struct GeneratorView: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: listHeight)
             // La liste peut en cacher : leur nombre se lit toujours, sa place aussi est réservée.
+            let mayHide = lines.count > (typeSize.isAccessibilitySize ? 1 : 4)
             Text("\(lines.count) en tout\u{A0}: la liste défile")
                 .font(.caption)
                 .foregroundStyle(Color.textSecondary)
-                .opacity(lines.count > 4 ? 1 : 0)
-                .accessibilityHidden(lines.count <= 4)
+                .opacity(mayHide ? 1 : 0)
+                .accessibilityHidden(!mayHide)
         default:
             SecretText(value: model.secret.value.value, font: secretFont)
                 .frame(maxWidth: .infinity, minHeight: 90)

@@ -130,6 +130,8 @@ struct ControlLabel: View {
     var color = Color.ember
     var opens = false
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Grandit avec l'icône : d'une ligne à l'autre, les titres restent alignés.
+    @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = 26
 
     var body: some View {
         let isLarge = typeSize.isAccessibilitySize
@@ -140,7 +142,7 @@ struct ControlLabel: View {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(color)
-                .frame(minWidth: 26)
+                .frame(minWidth: isLarge ? nil : symbolWidth)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

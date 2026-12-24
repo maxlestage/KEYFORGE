@@ -255,8 +255,14 @@ struct UnlockButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Label(title, systemImage: BiometricAuth.symbol) }
-            .buttonStyle(EmberButtonStyle())
+        Button(action: action) {
+            // Un `Label` alignerait à gauche un titre sur deux lignes.
+            HStack(spacing: 10) {
+                Image(systemName: BiometricAuth.symbol).accessibilityHidden(true)
+                Text(title).multilineTextAlignment(.center)
+            }
+        }
+        .buttonStyle(EmberButtonStyle())
     }
 }
 

@@ -103,7 +103,9 @@ struct IdentityDetailView: View {
                 .font(.title2.weight(.bold))
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
-            Text(identity.kindLabel)
+            // Des traits d'union insécables : le nom d'un algorithme ne se coupe pas.
+            Text(identity.kindLabel.replacingOccurrences(of: "-", with: "\u{2011}"))
+                .accessibilityLabel(identity.kindLabel)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.textSecondary)
             Label(state.label, systemImage: state.symbol)

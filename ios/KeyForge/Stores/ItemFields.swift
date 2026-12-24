@@ -23,6 +23,9 @@ struct ItemField: Equatable, Identifiable {
     var value: SecretString
     /// Un texte libre, montré sans attendre mais peut-être confidentiel : il se copie comme un secret.
     var isPersonal = false
+
+    /// Une empreinte, une clé publique ou un certificat : se compare à l'œil, caractère par caractère.
+    var isCode: Bool { ["touchid", "key.horizontal.fill", "checkmark.seal.fill"].contains(symbol) }
 }
 
 extension Item {

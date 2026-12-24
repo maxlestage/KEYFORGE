@@ -34,11 +34,15 @@ struct ItemRow: View {
                         .lineLimit(lines)
                 }
                 if let note {
-                    Label(note.text, systemImage: note.symbol)
-                        .font(.caption)
-                        .foregroundStyle(note.color)
-                        // Un avertissement coupé ne dirait plus rien.
-                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
+                    // Pas un `Label` : dans une liste, l'icône y réserve une large colonne.
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: note.symbol).accessibilityHidden(true)
+                        Text(note.text)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(note.color)
+                    // Un avertissement coupé ne dirait plus rien.
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
                 }
             }
             Spacer(minLength: 0)

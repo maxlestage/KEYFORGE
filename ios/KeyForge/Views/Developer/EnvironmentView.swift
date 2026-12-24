@@ -382,7 +382,7 @@ private struct ImportDotenvView: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
             if let problem { ErrorLine(message: problem) }
-            AdaptiveRow {
+            VStack(spacing: 12) {
                 Button { isPicking = true } label: { Label("Choisir un fichier", systemImage: "folder").wideLabel() }
                 Button(action: paste) { Label("Coller le texte", systemImage: "doc.on.clipboard").wideLabel() }
             }

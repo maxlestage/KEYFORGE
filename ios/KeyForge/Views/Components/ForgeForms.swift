@@ -127,12 +127,23 @@ struct FactRow: View {
             .foregroundStyle(Color.textSecondary)
     }
 
+    @ViewBuilder
     private var content: some View {
-        Text(value)
-            .speechSpellsOutCharacters(isCode)
-            .font(isCode ? .system(.subheadline, design: .monospaced).weight(.bold) : .subheadline.weight(.semibold))
-            .foregroundStyle(isCode ? Color.gold : Color.textPrimary)
-            .textSelection(.enabled)
+        if isCode {
+            Text(value.breakable)
+                .font(.system(.subheadline, design: .monospaced).weight(.bold))
+                .foregroundStyle(Color.gold)
+                .accessibilityLabel(Text(value).speechSpellsOutCharacters())
+                // Pas de sélection : elle emporterait les coupures invisibles.
+                .contextMenu {
+                    Button { Clipboard.copyPublic(value) } label: { Label("Copier", systemImage: "doc.on.doc") }
+                }
+        } else {
+            Text(value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.textPrimary)
+                .textSelection(.enabled)
+        }
     }
 }
 
@@ -180,7 +191,7 @@ struct PublicTextBlock: View {
     var lines = 4
 
     var body: some View {
-        Text(text)
+        Text(text.breakable)
             .font(.system(.caption2, design: .monospaced))
             .lineLimit(lines)
             .truncationMode(.middle)

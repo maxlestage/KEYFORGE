@@ -57,6 +57,7 @@ private struct SendPane: View {
     /// Un secret venu d'une fiche ne s'affiche que si on le demande.
     @State private var isHidden = false
     @State private var item: ItemSummary?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var file: PickedFile?
     @State private var contacts: [ContactSummary] = []
     /// Le contact choisi, à la place d'un paquet.
@@ -156,11 +157,17 @@ private struct SendPane: View {
             switch kind {
             case .text:
                 if isHidden {
-                    AdaptiveRow {
+                    // Empilés plus tôt qu'ailleurs : le bouton ne tiendrait plus sur une ligne.
+                    let isStacked = typeSize > .xLarge
+                    let layout = isStacked
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
                         Label(subject.map { "Le secret de «\u{A0}\($0)\u{A0}»" } ?? "Le secret choisi", systemImage: "lock.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button { reveal() } label: { Text("Voir ou modifier").barLabel() }
+                        Button { reveal() } label: {
+                            if isStacked { Text("Voir ou modifier").wideLabel() } else { Text("Voir ou modifier").barLabel() }
+                        }
                             .buttonStyle(.bordered)
                             .tint(.ember)
                     }

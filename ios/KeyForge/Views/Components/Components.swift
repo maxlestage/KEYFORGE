@@ -90,14 +90,17 @@ struct BreathingLogo: View {
 /// The main call to action: an ember gradient that shimmers, and squeezes when pressed.
 struct EmberButtonStyle: ButtonStyle {
     var compact = false
+    /// Un halo autour du bouton ; sans, là où il serait coupé.
+    var glows = true
 
     func makeBody(configuration: Configuration) -> some View {
-        EmberButtonBody(configuration: configuration, compact: compact)
+        EmberButtonBody(configuration: configuration, compact: compact, glows: glows)
     }
 
     private struct EmberButtonBody: View {
         let configuration: ButtonStyleConfiguration
         let compact: Bool
+        let glows: Bool
         @State private var shine = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -128,7 +131,7 @@ struct EmberButtonStyle: ButtonStyle {
                             .clipShape(shape)
                         }
                 }
-                .shadow(color: .ember.opacity(configuration.isPressed ? 0.2 : 0.45), radius: configuration.isPressed ? 6 : 16, y: 6)
+                .shadow(color: glows ? .ember.opacity(configuration.isPressed ? 0.2 : 0.45) : .clear, radius: configuration.isPressed ? 6 : 16, y: 6)
                 .scaleEffect(configuration.isPressed ? 0.95 : 1)
                 .opacity(isEnabled ? 1 : 0.4)
                 .animation(.spring(response: 0.3, dampingFraction: 0.6), value: configuration.isPressed)
@@ -265,6 +268,9 @@ struct SecretText: View {
     var font: Font = .system(.title2, design: .monospaced).weight(.semibold)
     /// Brouille les caractères un instant quand le secret change.
     var isAnimated = true
+    /// Rétrécit un peu plutôt que de passer à la ligne.
+    var fitsLine = false
+    var alignment: TextAlignment = .center
     @State private var shown: [Character] = []
     @State private var task: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -276,8 +282,10 @@ struct SecretText: View {
             text + Text(String(character)).foregroundColor(.secret(character))
         }
         .font(font)
-        .multilineTextAlignment(.center)
-        .lineLimit(nil)
+        .multilineTextAlignment(alignment)
+        // Des points sur deux lignes ne diraient rien de plus.
+        .lineLimit(isMasked || fitsLine ? 1 : nil)
+        .minimumScaleFactor(isMasked ? 0.3 : fitsLine ? 0.7 : 1)
         .fixedSize(horizontal: false, vertical: true)
         // Pas de sélection : copié par le menu d'iOS, il échapperait à la politique du presse-papiers.
         .accessibilityLabel(Text(isMasked ? "Masqué" : value))

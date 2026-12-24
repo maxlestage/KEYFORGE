@@ -58,9 +58,13 @@ struct OneTimeCodeCard: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 if !isCompact {
-                    Label("Code de validation", systemImage: "clock.badge.checkmark.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.textSecondary)
+                    // Pas un `Label` : dans une liste, l'icône y réserve une large colonne.
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.badge.checkmark.fill").accessibilityHidden(true)
+                        Text("Code de validation")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.textSecondary)
                 }
                 content
             }
@@ -323,6 +327,7 @@ struct IncomingOneTimeCode: Identifiable {
 struct OneTimeCodeSetupView: View {
     let details: OtpDetails
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         NavigationStack {
@@ -330,7 +335,7 @@ struct OneTimeCodeSetupView: View {
                 OneTimeCodePicker(details: details) { dismiss() }
             }
             .background(Color.ink)
-            .navigationTitle("Nouveau code de validation")
+            .navigationTitle(typeSize > .xLarge ? "Nouveau code" : "Nouveau code de validation")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

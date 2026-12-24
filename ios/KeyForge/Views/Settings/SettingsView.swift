@@ -86,7 +86,7 @@ private struct SettingsForm: View {
                 Label("Apparence", systemImage: "circle.lefthalf.filled")
             }
             Picker(selection: Binding(get: { self.settings.defaultMode }, set: { generator.setDefaultMode($0) })) {
-                ForEach(Self.modes, id: \.mode) { Label($0.shortTitle, systemImage: $0.mode.symbol).tag($0.mode) }
+                ForEach(Self.modes, id: \.mode) { Text($0.shortTitle).tag($0.mode) }
             } label: {
                 Label("Mode du générateur à l'ouverture", systemImage: "wand.and.stars")
             }

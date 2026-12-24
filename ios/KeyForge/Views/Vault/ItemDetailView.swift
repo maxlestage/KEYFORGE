@@ -343,6 +343,7 @@ struct RecoveryCodesCard: View {
                 Text(left == 0 ? "Tous utilisés" : "\(left) sur \(codes.codes.count) encore valables")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(left == 0 ? Color.danger : left <= 2 ? Color.warning : Color.textSecondary)
+                    .multilineTextAlignment(.trailing)
             }
             if left == 0, !codes.codes.isEmpty {
                 Text("Demandez une nouvelle liste au service, puis remplacez celle-ci avec «\u{A0}Modifier\u{A0}».")
@@ -355,7 +356,7 @@ struct RecoveryCodesCard: View {
                     row(index, codes.codes[index])
                 }
             }
-            AdaptiveRow {
+            VStack(spacing: 12) {
                 if !settings.policy.showsSecretsAtOnce {
                     Button(action: toggle) {
                         Label(isShown ? "Masquer" : "Afficher", systemImage: isShown ? "eye.slash" : "eye").wideLabel()

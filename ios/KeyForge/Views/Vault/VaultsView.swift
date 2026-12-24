@@ -98,13 +98,14 @@ private extension VaultSummary {
         [
             counted(Int(clamping: active), "entrée", "entrées"),
             archived > 0 ? counted(Int(clamping: archived), "archivée", "archivées") : nil,
-            trashed > 0 ? "\(trashed) à la corbeille" : nil,
+            trashed > 0 ? "\(trashed)\u{A0}à\u{A0}la\u{A0}corbeille" : nil,
         ].compactMap { $0 }.joined(separator: ", ")
     }
 }
 
 /// Le nom, le symbole et la couleur d'un coffre.
 struct VaultEditorView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let edited: UUID?
     /// L'aspect tel qu'il est rangé. Une icône ou une couleur que cette version ne connaît pas se montre
     /// autrement ; tant qu'on n'y touche pas, elle reste.
@@ -129,6 +130,12 @@ struct VaultEditorView: View {
     }
 
     private var details: VaultDetails { VaultDetails(name: name.trimmed, icon: symbol, color: color.rawValue) }
+
+    /// Une barre de navigation ne passe pas à la ligne : plus court dès que le texte grandit.
+    private var screenTitle: String {
+        let isShort = typeSize > .large
+        return edited == nil ? (isShort ? "Nouveau" : "Nouveau coffre") : (isShort ? "Modifier" : "Modifier le coffre")
+    }
 
     var body: some View {
         NavigationStack {
@@ -174,7 +181,7 @@ struct VaultEditorView: View {
             .scrollContentBackground(.hidden)
             .background(Color.ink)
             .disabled(isSaving)
-            .navigationTitle(edited == nil ? "Nouveau coffre" : "Modifier le coffre")
+            .navigationTitle(screenTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }

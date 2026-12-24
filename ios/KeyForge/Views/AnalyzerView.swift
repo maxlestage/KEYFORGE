@@ -3,6 +3,7 @@ import SwiftUI
 /// Éprouve un mot de passe tapé par l'utilisateur. Rien n'est gardé ni envoyé. À montrer dans une pile de
 /// navigation.
 struct AnalyzerView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var scenePhase
     @State private var password = ""
     /// L'analyse du texte affiché.
@@ -51,9 +52,9 @@ struct AnalyzerView: View {
                 .accessibilityHidden(true)
             Group {
                 if visible {
-                    TextField("Tapez un mot de passe", text: $password, prompt: .hint("Tapez un mot de passe"))
+                    TextField("Tapez un mot de passe", text: $password, prompt: .hint(typeSize > .large ? "Mot de passe" : "Tapez un mot de passe"))
                 } else {
-                    SecureField("Tapez un mot de passe", text: $password, prompt: .hint("Tapez un mot de passe"))
+                    SecureField("Tapez un mot de passe", text: $password, prompt: .hint(typeSize > .large ? "Mot de passe" : "Tapez un mot de passe"))
                 }
             }
             .font(.system(.body, design: .monospaced))
@@ -128,6 +129,7 @@ struct AnalyzerView: View {
             if password.isEmpty {
                 Text("Votre mot de passe tient-il le choc\u{202F}?")
                     .font(.headline)
+                    .multilineTextAlignment(.center)
                     .foregroundStyle(Color.textSecondary)
             } else {
                 HStack(spacing: 8) {

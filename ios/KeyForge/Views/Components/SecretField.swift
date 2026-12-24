@@ -25,7 +25,12 @@ struct SecretField: View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 title
-                Text(field.value.value).textSelection(.enabled)
+                if field.isCode {
+                    // Sans sélection, qui emporterait les coupures invisibles : le bouton copie la valeur.
+                    Text(field.value.value.breakable).accessibilityLabel(field.value.value)
+                } else {
+                    Text(field.value.value).textSelection(.enabled)
+                }
             }
             Spacer()
             if let site {
@@ -65,7 +70,7 @@ struct SecretField: View {
                 } else {
                     SecretText(
                         value: isShown ? field.value.value : String(repeating: "•", count: min(field.value.value.count, 24)),
-                        isMasked: !isShown
+                        isMasked: !isShown, alignment: .leading
                     )
                 }
             }
