@@ -105,3 +105,28 @@ fn codes_de_secours() {
     let note = test.save(note(home, "Note", ""));
     assert_eq!(code(test.session.use_recovery_code(note, None, NOW)), ErrorCode::Refused);
 }
+
+/// Un code coché par erreur se décoche sans user une place de l'historique.
+#[test]
+fn rendre_un_code_de_secours() {
+    let mut test = session();
+    let home = test.home();
+    let id = test.save(recovery(home, &["aaaa", "bbbb"]));
+    test.session.use_recovery_code(id, Some(1), NOW).unwrap();
+    let generation = test.session.generation();
+    test.session.release_recovery_code(id, 1, later(5)).unwrap();
+    assert_eq!(test.session.generation(), generation + 1);
+    let last = test.session.journal().last().unwrap();
+    assert_eq!((last.kind, last.subject), (EventKind::ItemUpdated, Some(id)));
+    assert_eq!(test.session.item(id).unwrap().updated_at, later(5), "un autre appareil doit l'apprendre");
+    // Déjà valable : rien n'est écrit.
+    test.session.release_recovery_code(id, 0, later(6)).unwrap();
+    assert_eq!(test.session.generation(), generation + 1);
+    assert!(test.session.revisions(id).unwrap().is_empty());
+    assert_eq!(test.session.use_recovery_code(id, Some(1), later(7)).unwrap().expose(), "bbbb");
+
+    assert_eq!(code(test.session.release_recovery_code(id, 9, NOW)), ErrorCode::NotFound);
+    assert_eq!(code(test.session.release_recovery_code(Id::random(), 0, NOW)), ErrorCode::NotFound);
+    let note = test.save(note(home, "Note", ""));
+    assert_eq!(code(test.session.release_recovery_code(note, 0, NOW)), ErrorCode::Refused);
+}

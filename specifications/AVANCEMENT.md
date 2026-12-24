@@ -27,7 +27,7 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 9. Cryptographie Swift en double retirée : il ne reste de CryptoKit que l'enveloppe des clés par la
       Secure Enclave (`Services/VaultEnclave.swift`).
 
-846 tests passent dans l'espace de travail le 23 décembre.
+896 tests passent dans l'espace de travail le 24 décembre.
 
 ## À faire
 - [ ] 7. App iOS sur le cœur Rust : reprise de KeyForge 1, clés, iCloud, extension avec passkeys. Écrite,
@@ -35,9 +35,10 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       sur Xcode 27 et le simulateur d'iPad.
 - [ ] 7 bis. Filets. Faits et relus : coffres mis de côté (les voir, y revenir, les effacer), sauvegarde proposée
       avant « Remplacer », avancement et arrêt des opérations longues, fermeture du coffre toujours après son
-      ouverture. 229 tests de l'app sous Linux, app tuée à chaque geste. Restent, dans le cœur puis dans
-      l'app : reprendre les identifiants depuis l'instantané resté dans le trousseau (app réinstallée, coffre
-      abîmé), favoris en tête dans l'extension.
+      ouverture. 229 tests de l'app sous Linux, app tuée à chaque geste. Faits et relus dans le cœur :
+      reprise des identifiants depuis l'instantané resté dans le trousseau (app réinstallée, coffre abîmé),
+      favoris de l'extension, écritures par lots, suivi des documents et des fuites. Reste à les brancher
+      dans l'app.
 - [ ] 8. Écrans des 12 modules, tableau de bord, navigation iPhone et iPad, clair et sombre, accessibilité.
       Écrits, relus, et regardés une première fois en captures (défauts corrigés). Reste à revoir les captures
       suivantes, dont celles d'un vrai simulateur d'iPad.

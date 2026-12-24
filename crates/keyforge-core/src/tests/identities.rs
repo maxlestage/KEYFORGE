@@ -303,3 +303,33 @@ fn une_cle_illisible_n_empeche_pas_l_ouverture() {
     assert_ne!(test.session.identity_public_key(good).unwrap(), before);
     assert_eq!(test.session.identity_key(&identity).unwrap(), key, "laissée en place");
 }
+
+/// Renommer ne touche ni aux clés, ni à l'empreinte, ni à ce que l'identité sait lire et signer.
+#[test]
+fn renommer() {
+    let mut t = session();
+    for kind in
+        [NewIdentityKind::Ssh(SshAlgorithm::Ed25519), NewIdentityKind::Signing, NewIdentityKind::Brocolis]
+    {
+        let id = t.session.create_identity("Ancien nom", kind, NOW).unwrap();
+        let before = t.session.identity_record(id).unwrap();
+        t.session.rename_identity(id, "  Mac de bureau ", later(1)).unwrap();
+        assert_eq!(last_event(&t.session), (EventKind::IdentityUpdated, Some(id)));
+        let after = t.session.identity_record(id).unwrap();
+        assert_eq!(after, Identity { name: "Mac de bureau".into(), ..before });
+        assert!(t.session.identity_key(&after).is_ok());
+
+        let generation = t.session.generation();
+        t.session.rename_identity(id, "Mac de bureau", later(2)).unwrap();
+        assert_eq!(code(t.session.rename_identity(id, " ", NOW)), ErrorCode::Invalid);
+        assert_eq!(code(t.session.rename_identity(id, &"x".repeat(2_000), NOW)), ErrorCode::Invalid);
+        assert_eq!(t.session.generation(), generation, "rien n'a changé");
+        // Révoquée aussi : son nom sert encore à la reconnaître.
+        t.session.revoke_identity(id, "essai", NOW).unwrap();
+        t.session.rename_identity(id, "Vendu", NOW).unwrap();
+        assert!(matches!(t.session.identity(id).unwrap().status, IdentityStatus::Revoked { .. }));
+    }
+    assert_eq!(code(t.session.rename_identity(Id::random(), "x", NOW)), ErrorCode::NotFound);
+    let t = t.reopen(later(3));
+    assert!(t.session.identities().unwrap().iter().all(|identity| identity.name == "Vendu"));
+}

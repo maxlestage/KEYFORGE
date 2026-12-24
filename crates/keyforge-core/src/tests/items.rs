@@ -342,3 +342,46 @@ fn acces_a_un_secret_au_journal() {
     let last = test.session.journal().last().unwrap();
     assert_eq!((last.kind, last.subject, last.count), (EventKind::SecretAccessed, Some(id), Some(3)));
 }
+
+#[test]
+fn enregistrer_un_lot() {
+    let mut test = session();
+    let home = test.home();
+    let known = test.save(login(home, "Banque", "ada", "un", ""));
+    let same = test.save(note(home, "Pareille", "x"));
+    let changed = with_password(test.session.item(known).unwrap(), "deux");
+    let unchanged = test.session.item(same).unwrap();
+    let (lines, generation) = (test.session.journal().len(), test.session.generation());
+    let batch = vec![note(home, "A", "x"), changed.clone(), unchanged, note(home, "B", "x")];
+    let ids: Vec<Id> = batch.iter().map(|item| item.id).collect();
+    let saved = test.session.save_items(batch, later(5)).unwrap();
+    assert_eq!(saved, [Saved::Created, Saved::Updated, Saved::Unchanged, Saved::Created]);
+    assert_eq!(test.session.generation(), generation + 1, "une seule transaction");
+    let written: Vec<_> =
+        test.session.journal()[lines..].iter().map(|e| (e.kind, e.subject, e.count)).collect();
+    assert_eq!(
+        written,
+        [(EventKind::ItemCreated, None, Some(2)), (EventKind::ItemUpdated, Some(known), None)],
+        "une ligne par sorte de changement"
+    );
+    // Comme un par un : dates tenues, version gardée.
+    assert_eq!(test.session.item(ids[0]).unwrap().created_at, later(5));
+    assert_eq!(test.session.revisions(known).unwrap().len(), 1);
+
+    // Une seule entrée refusée, et aucune n'est enregistrée.
+    let generation = test.session.generation();
+    let good = || vec![note(home, "C", "x"), with_password(changed.clone(), "trois")];
+    for (bad, expected) in [
+        (note(home, " ", ""), ErrorCode::Invalid),
+        (note(Id::random(), "x", ""), ErrorCode::NotFound),
+        (changed.clone(), ErrorCode::Invalid),
+        (Item { id: home, ..note(home, "x", "") }, ErrorCode::AlreadyExists),
+    ] {
+        let batch = good().into_iter().chain([bad]).collect();
+        assert_eq!(code(test.session.save_items(batch, later(6))), expected);
+    }
+    assert_eq!(test.session.save_items(Vec::new(), later(6)).unwrap(), []);
+    assert_eq!(test.session.generation(), generation);
+    assert_eq!(password(&test.session.item(known).unwrap()), "deux");
+    test.session.verify().unwrap();
+}

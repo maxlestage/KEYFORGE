@@ -23,8 +23,8 @@ pub use compare::{EnvironmentComparison, compare_dotenv, compare_environments};
 pub use dotenv::{Dotenv, Entry, Issue, IssueKind, is_valid_key};
 pub use error::{DeveloperError, Result};
 pub use project::{
-    DEFAULT_ENVIRONMENTS, NewSecret, add_environment, new_project, new_secret, remove_environment,
-    rename_environment, secrets_in,
+    DEFAULT_ENVIRONMENTS, NewSecret, add_environment, assign_secret, new_project, new_secret,
+    remove_environment, rename_environment, reorder_environments, secrets_in,
 };
 pub use rotation::{
     DueSecret, MAX_ROTATION_DAYS, RotationState, due_secrets, next_rotation, renew, renew_with_recipe,

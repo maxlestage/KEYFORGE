@@ -28,7 +28,7 @@ après un changement de format, compter une heure par cible.
 | `record` | une base `redb` modifiée sans les clés ; puis des enregistrements de chaque type au contenu quelconque, écrits, relus, cherchés, audités |
 | `backup` | le conteneur `.keyforge` ; puis un flux bien chiffré au contenu quelconque, son aperçu, ses plans de restauration, sa réécriture |
 | `share` | jetons et paquets Brocolis collés ; contenu quelconque d'un message authentique, premier ou suivant ; fichier joint |
-| `autofill` | instantané et dépôts, abîmés ou bien scellés par une extension compromise : recherche, remplissage, passkeys, versement dans un vrai coffre |
+| `autofill` | instantané et dépôts, abîmés ou bien scellés par une extension compromise : recherche, remplissage, passkeys, versement et reprise dans un vrai coffre |
 | `sync` | éléments du trousseau iCloud, abîmés ou bien scellés par un autre appareil ; fusion refaite et deux appareils qui convergent ; état rangé dans la base |
 | `import` | CSV et JSON d'autres apps, CSV aux colonnes devinées, réexport |
 | `legacy` | coffre, sauvegarde et identité de KeyForge 1 |

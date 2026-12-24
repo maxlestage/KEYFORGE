@@ -10,15 +10,20 @@
 //! deux fois.
 
 mod host;
+mod import;
+#[cfg(test)]
+mod import_tests;
 mod reader;
 #[cfg(test)]
 mod tests;
 
+pub use import::AutofillImport;
 pub use reader::{
     Autofill, AutofillCredential, AutofillEntry, AutofillList, CreatedPasskey, Destination, PasskeyChoice,
     PasskeyRequest, Pending, SavePlan, SaveRequest, Wanted,
 };
 
+use crate::backup::reserved_ids;
 use crate::change::Change;
 use crate::codes::keep_consumed;
 use crate::{CoreError, ErrorCode, Result, Session};
@@ -28,7 +33,7 @@ use keyforge_crypto::{Context, SymmetricKey};
 use keyforge_domain::{
     EventKind, Id, Item, Login, Millis, Passkey, Payload, Revision, SecretBytes, SecretString, Settings,
 };
-use keyforge_vault::ItemFilter;
+use keyforge_vault::{ItemFilter, VaultError};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,6 +111,14 @@ struct Entry {
     changed: Option<Millis>,
     otp: Option<SecretString>,
     passkeys: Vec<Passkey>,
+    /// Favorite : l'extension la montre en tête. Absent d'un instantané plus ancien, et ignoré d'un
+    /// lecteur plus ancien, comme le champ suivant : le format n'a pas changé de version.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    favorite: bool,
+    /// Quand l'entrée a changé : [`Session::import_autofill`] sait ainsi laquelle de deux versions est la
+    /// plus récente.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated: Option<Millis>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -143,8 +156,8 @@ enum Action {
 
 impl Session {
     /// L'instantané scellé pour l'extension : pour chaque entrée active, son titre, ses sites, son
-    /// nom d'utilisateur, son mot de passe et sa date, son code de validation, ses passkeys, et rien
-    /// d'autre.
+    /// nom d'utilisateur, son mot de passe et sa date, son code de validation, ses passkeys, si elle est
+    /// favorite, sa dernière modification, et rien d'autre.
     ///
     /// À refaire et à ranger dans le trousseau partagé après chaque changement d'une entrée, après
     /// [`Session::ingest`] et après un renouvellement des clés.
@@ -205,22 +218,9 @@ impl Session {
         notes.sort_by_key(|(at, id, _)| (*at, *id));
         let home = self.engine()?.vaults().first().map(|vault| vault.id).ok_or_else(CoreError::not_found)?;
         self.change(now, |change| {
-            let mut stored = 0;
-            for (at, id, action) in notes {
-                if change.apply(action, at, home)? {
-                    result.done.push(id);
-                    known.push(id);
-                    stored += 1;
-                } else {
-                    result.refused.push(id);
-                }
-            }
+            let stored = change.apply_all(notes, home, &mut known, &mut result)?;
             if stored > 0 {
-                known.drain(..known.len().saturating_sub(INGESTED_MAX));
-                let settings = change.tx.get::<Settings>(Settings::ID)?;
-                let mut values = settings.map(|settings| settings.values).unwrap_or_default();
-                values.insert(INGESTED.to_owned(), serde_json::to_value(&known).map_err(|_| unwritable())?);
-                change.put_settings(values)?;
+                change.put_ingested(known)?;
                 change.log(EventKind::AutoFilled, None, Some(stored))?;
             }
             result.done.sort_unstable();
@@ -234,6 +234,36 @@ impl Session {
 }
 
 impl Change<'_, '_> {
+    /// Applique des dépôts, du plus ancien au plus récent ; rend le nombre de ceux qui sont versés.
+    fn apply_all(
+        &mut self,
+        notes: Vec<(Millis, Id, Action)>,
+        home: Id,
+        known: &mut Vec<Id>,
+        result: &mut Ingested,
+    ) -> Result<u64> {
+        let mut stored = 0;
+        for (at, id, action) in notes {
+            if self.apply(action, at, home)? {
+                result.done.push(id);
+                known.push(id);
+                stored += 1;
+            } else {
+                result.refused.push(id);
+            }
+        }
+        Ok(stored)
+    }
+
+    /// Retient les dépôts versés, les derniers seulement.
+    fn put_ingested(&mut self, mut known: Vec<Id>) -> Result<()> {
+        known.drain(..known.len().saturating_sub(INGESTED_MAX));
+        let settings = self.tx.get::<Settings>(Settings::ID)?;
+        let mut values = settings.map(|settings| settings.values).unwrap_or_default();
+        values.insert(INGESTED.to_owned(), serde_json::to_value(&known).map_err(|_| unwritable())?);
+        self.put_settings(values)
+    }
+
     /// Applique une action de l'extension. Faux si elle ne respecte pas les règles du coffre : rien
     /// n'a alors changé.
     fn apply(&mut self, action: Action, at: Millis, home: Id) -> Result<bool> {
@@ -293,14 +323,21 @@ impl Change<'_, '_> {
         let Some(item) = known else {
             // La date du dépôt est celle de la création ; le coffre, lui, ne change que maintenant.
             let mut item = Item { updated_at: self.now, ..create() };
-            // L'identifiant choisi par l'extension, sauf s'il désigne maintenant autre chose.
-            if self.tx.item(id).is_none() {
+            // L'identifiant choisi par l'extension, sauf s'il désigne maintenant autre chose, ou est réservé.
+            if self.tx.item(id).is_none() && !reserved_ids().any(|reserved| reserved == id) {
                 item.id = id;
             }
             if item.validate().is_err() {
                 return Ok(false);
             }
-            self.tx.put(&item)?;
+            match self.tx.put(&item) {
+                // Ni entrée, ni libre : un coffre, un projet, les réglages…
+                Err(VaultError::KindConflict) => {
+                    item.id = Id::random();
+                    self.tx.put(&item)?;
+                }
+                done => done?,
+            }
             self.log(EventKind::ItemCreated, Some(item.id), None)?;
             return Ok(true);
         };
@@ -325,6 +362,9 @@ impl Change<'_, '_> {
             }
             (login.password, login.password_changed_at) = (password, Some(at));
         }
+        if item.validate().is_err() {
+            return Ok(false);
+        }
         self.tx.put(&Revision { id: Id::random(), item, replaced_at: at })?;
         Ok(true)
     }
@@ -342,6 +382,8 @@ impl Entry {
             changed: None,
             otp: None,
             passkeys: Vec::new(),
+            favorite: item.favorite,
+            updated: Some(item.updated_at),
         };
         match &item.payload {
             Payload::Login(login) => {

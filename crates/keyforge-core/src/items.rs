@@ -107,6 +107,33 @@ impl Session {
         self.change(now, |change| change.save_item(item))
     }
 
+    /// [`Session::save_item`] pour plusieurs entrées, neuves ou modifiées : toutes, ou aucune si une seule
+    /// est refusée. Rend le sort de chacune, dans l'ordre. Une entrée citée deux fois refuse le lot : rien
+    /// ne dirait laquelle garder.
+    pub fn save_items(&mut self, items: Vec<Item>, now: Millis) -> Result<Vec<Saved>> {
+        self.change(now, |change| {
+            let (mut created, mut updated) = (Vec::new(), Vec::new());
+            let mut known = HashSet::new();
+            let mut outcomes = Vec::with_capacity(items.len());
+            for item in items {
+                let id = item.id;
+                if !known.insert(id) {
+                    return Err(CoreError::invalid("la même entrée figure deux fois dans ce lot"));
+                }
+                let saved = change.store_item(item)?;
+                match saved {
+                    Saved::Created => created.push(id),
+                    Saved::Updated => updated.push(id),
+                    Saved::Unchanged => {}
+                }
+                outcomes.push(saved);
+            }
+            change.log_items(EventKind::ItemCreated, &created)?;
+            change.log_items(EventKind::ItemUpdated, &updated)?;
+            Ok(outcomes)
+        })
+    }
+
     /// Met des entrées à la corbeille, d'où elles seront effacées après
     /// [`crate::TRASH_DAYS`] jours.
     ///
@@ -261,7 +288,19 @@ impl Session {
 impl Change<'_, '_> {
     /// [`Session::save_item`], dans un changement plus large. Inscrit la ligne de journal. Un
     /// import ou une restauration, qui garde les dates d'origine, passe par `tx.put`.
-    pub(crate) fn save_item(&mut self, mut item: Item) -> Result<Saved> {
+    pub(crate) fn save_item(&mut self, item: Item) -> Result<Saved> {
+        let id = item.id;
+        let saved = self.store_item(item)?;
+        match saved {
+            Saved::Created => self.log(EventKind::ItemCreated, Some(id), None)?,
+            Saved::Updated => self.log(EventKind::ItemUpdated, Some(id), None)?,
+            Saved::Unchanged => {}
+        }
+        Ok(saved)
+    }
+
+    /// [`Self::save_item`], sans la ligne de journal : à l'appelant de l'inscrire.
+    fn store_item(&mut self, mut item: Item) -> Result<Saved> {
         let (id, now) = (item.id, self.now);
         let old = self.tx.item(id).cloned();
         match &old {
@@ -274,13 +313,7 @@ impl Change<'_, '_> {
         self.check_file(old.as_ref(), &item)?;
         tidy_tags(&mut item.tags);
         item.folder = tidy_folder(&item.folder);
-        let saved = self.tx.save_item(item, now)?;
-        match saved {
-            Saved::Created => self.log(EventKind::ItemCreated, Some(id), None)?,
-            Saved::Updated => self.log(EventKind::ItemUpdated, Some(id), None)?,
-            Saved::Unchanged => {}
-        }
-        Ok(saved)
+        Ok(self.tx.save_item(item, now)?)
     }
 
     /// Un document qui cite un fichier inconnu, ou d'un autre coffre, ne s'ouvrirait jamais.

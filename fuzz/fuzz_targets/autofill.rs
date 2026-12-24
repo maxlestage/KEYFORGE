@@ -2,8 +2,8 @@
 #![no_main]
 
 use keyforge_core::{
-    Autofill, Deposit, Destination, PasskeyFlags, PasskeyRequest, SavePlan, SaveRequest, Session,
-    SessionKeys, Wanted,
+    Autofill, Deposit, Destination, HISTORY_MAX, PasskeyFlags, PasskeyRequest, SavePlan, SaveRequest,
+    Session, SessionKeys, Wanted,
 };
 use keyforge_crypto::{Context, SymmetricKey};
 use keyforge_domain::Id;
@@ -20,7 +20,7 @@ const SERVICES: [&str; 5] = [
 ];
 
 fuzz_target!(|data: &[u8]| {
-    match mode(data, 3) {
+    match mode(data, 4) {
         Some((0, data)) => {
             assert!(Autofill::open(&key(), data, &[]).is_err());
             let snapshot = sealed(
@@ -32,7 +32,8 @@ fuzz_target!(|data: &[u8]| {
             assert_eq!(reader.unreadable(), [deposit.id]);
         }
         Some((1, data)) => read(data),
-        Some((_, data)) => ingest(data),
+        Some((2, data)) => ingest(data),
+        Some((_, data)) => import(data),
         None => {}
     }
 });
@@ -110,8 +111,8 @@ fn read(data: &[u8]) {
     let _ = reader.create_passkey(&request, flags, NOW);
 }
 
-/// Des dépôts versés dans un vrai coffre : tous rendus, versés une seule fois, et le coffre se relit.
-fn ingest(data: &[u8]) {
+/// Un vrai coffre, avec une entrée que les graines connaissent.
+fn vault() -> (tempfile::TempDir, Session) {
     let dir = tempfile::tempdir().unwrap();
     let keys = SessionKeys {
         vault: SymmetricKey::from_slice(&[1; 32]).unwrap(),
@@ -122,6 +123,39 @@ fn ingest(data: &[u8]) {
     let mut bank = login(1, "Banque", "ada", "un", "https://banque.example");
     bank.vault = session.vaults().unwrap()[0].id;
     session.save_item(bank, NOW).unwrap();
+    (dir, session)
+}
+
+/// Un instantané et ses dépôts repris dans un vrai coffre : refusé sans rien changer, ou repris une fois
+/// pour toutes, sans rien perdre de ce que le coffre avait.
+fn import(data: &[u8]) {
+    let (_dir, mut session) = vault();
+    let mut lines = data.split(|byte| *byte == b'\n');
+    let snapshot = sealed(&Context::new("autofill-snapshot"), lines.next().unwrap_or_default());
+    let deposits = deposits(lines);
+    let (home, generation) = (session.vaults().unwrap()[0].id, session.generation());
+    let Ok(report) = session.import_autofill(&key(), &snapshot, &deposits, home, NOW) else {
+        assert_eq!(session.generation(), generation);
+        return;
+    };
+    assert_eq!(report.deposits.done.len() + report.deposits.refused.len(), deposits.len());
+    session.verify().unwrap();
+    let mut versions = vec![session.item(id(1)).unwrap()];
+    let past = session.revisions(id(1)).unwrap();
+    versions.extend(past.iter().map(|revision| session.revision(revision.id).unwrap()));
+    // Plus de versions que l'historique n'en garde : autant de dépôts ont changé la même entrée.
+    if past.len() < HISTORY_MAX {
+        assert!(versions.iter().any(|item| item.title == "Banque"));
+        assert!(report.verified);
+        let generation = session.generation();
+        let again = session.import_autofill(&key(), &snapshot, &deposits, home, NOW).unwrap();
+        assert_eq!((session.generation(), again.created.len()), (generation, 0));
+    }
+}
+
+/// Des dépôts versés dans un vrai coffre : tous rendus, versés une seule fois, et le coffre se relit.
+fn ingest(data: &[u8]) {
+    let (_dir, mut session) = vault();
     let deposits = deposits(data.split(|byte| *byte == b'\n'));
     let ingested = session.ingest(&deposits, None, NOW).unwrap();
     assert_eq!(ingested.done.len() + ingested.refused.len(), deposits.len());

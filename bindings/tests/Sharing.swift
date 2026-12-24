@@ -39,6 +39,7 @@ import Foundation
     let bundle = try bob.readBundle(text: try ada.identityShareText(id: adaId))
     try equal(bundle.exchangeFingerprint, message.sender.exchangeFingerprint)
     let adaAtBob = try bob.addContact(name: "Ada", bundle: try ada.identityPublicKey(id: adaId))
+    try equal(try bob.contact(id: adaAtBob).exchangeFingerprint, bundle.exchangeFingerprint)
     let item = try ada.add("Wi-Fi", Login(username: "invité", password: "ouvre-toi"))
     let shared = try ada.sendItem(from: adaId, to: bobAtAda, item: item, delivery: .conversation)
     guard case .opened(let second) = try some(try bob.receive(text: shared.token).first),
@@ -47,6 +48,8 @@ import Foundation
     try equal(second.sender.trust, .unverified(adaAtBob))
     let accepted = try bob.acceptItem(item: received, vault: try bob.home())
     try equal(try bob.login(accepted).password, "ouvre-toi")
+    let quiet = try bob.acceptItem(item: received, vault: try bob.home(), archived: true)
+    try check(try bob.itemSummary(id: quiet).archived && !bob.itemSummary(id: accepted).archived)
     try equal(try bob.waitingMessages().map(\.content), [.item(title: "Wi-Fi", kind: .login)])
 
     // Un fichier : le message d'un côté, le chiffré de l'autre.
@@ -83,6 +86,11 @@ import Foundation
     let session = try workspace.session()
     let ssh = try session.createIdentity(name: "Mac", kind: .ssh(.ed25519))
     try check(try session.identityPublicKey(id: ssh).hasPrefix("ssh-ed25519 "))
+    let fingerprint = try session.identity(id: ssh).fingerprint
+    try session.renameIdentity(id: ssh, name: "Mac de bureau")
+    try equal(try session.identity(id: ssh).name, "Mac de bureau")
+    try equal(try session.identity(id: ssh).fingerprint, fingerprint)
+    try fails(.invalid) { try session.renameIdentity(id: ssh, name: " ") }
     let pem = try session.exportIdentityPrivateKey(id: ssh, passphrase: "une phrase")
     let other = try workspace.session("autre")
     try fails(.passphraseRequired) { try other.importSshIdentity(name: "Mac", privateKey: pem, passphrase: nil) }

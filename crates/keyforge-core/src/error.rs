@@ -361,6 +361,7 @@ impl From<DeveloperError> for CoreError {
             | DeveloperError::NotAnApiSecret
             | DeveloperError::BrokenQuote => ErrorCode::Refused,
             DeveloperError::InvalidKey
+            | DeveloperError::IncompleteOrder
             | DeveloperError::InvalidValue
             | DeveloperError::EmptyValue
             | DeveloperError::SameValue

@@ -20,4 +20,4 @@ pub use code::{Algorithm, grouped};
 pub use error::{AuthError, Result};
 pub use migration::{Migration, SkippedEntry, is_migration, parse_migration};
 pub use otp::{CodeFormat, MAX_LOOK_AHEAD, MAX_WINDOW, Otp, OtpKind};
-pub use recovery::{consume, consume_matching, next_unused, parse_list, remaining};
+pub use recovery::{consume, consume_matching, next_unused, parse_list, release, remaining};

@@ -30,7 +30,7 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 | Copie iCloud, si l'utilisateur active la synchronisation (coupée par défaut) | Trousseau iCloud, chiffré de bout en bout par Apple ; éléments scellés par KeyForge sous une clé distincte de celle du coffre | Cette clé est elle aussi dans le trousseau iCloud : qui entre dans le compte Apple et ses appareils de confiance peut lire la copie, comme pour l'app Mots de passe |
 | Futur ordinateur quantique | Échange hybride X25519 **et** ML-KEM-768 | La Secure Enclave et les signatures (P-256, Ed25519) ne sont pas post-quantiques ; elles protègent l'appareil et l'instant présent, pas un message intercepté |
 | Autre app sur l'appareil | Bac à sable d'iOS, groupe de trousseau privé, presse-papiers local et expirant | Une copie reste lisible tant qu'elle n'a pas expiré |
-| Extension de remplissage compromise | Elle ne possède ni la clé du coffre ni celle des identités, seulement un instantané des identifiants, codes et passkeys | Cet instantané contient des mots de passe |
+| Extension de remplissage compromise | Elle ne possède ni la clé du coffre ni celle des identités, seulement un instantané des identifiants, codes et passkeys. Ses dépôts, ou un instantané que vous reprenez, passent par les règles du coffre : tailles bornées, et rien n'est remplacé sans garder la version d'avant | Cet instantané contient des mots de passe |
 | Regard par-dessus l'épaule, sélecteur d'apps | Secrets masqués, écran couvert, verrouillage automatique | |
 | Fuite par un journal | Le journal ne contient ni titre, ni site, ni secret ; il est chiffré | |
 

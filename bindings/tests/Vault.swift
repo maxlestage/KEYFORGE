@@ -208,6 +208,17 @@ extension KeyForgeSession {
     try equal(try session.restoreRevision(id: versions[0].id), .updated)
     try equal(try session.login(id).password, "un")
 
+    // Plusieurs d'un coup : toutes, ou aucune.
+    let home = try session.home()
+    let batch = ["A", "B"].map { newItem(vault: home, title: $0, payload: .login(Login(password: "x"))) }
+    try equal(try session.saveItems(items: batch), [.created, .created])
+    let nameless = newItem(vault: home, title: " ", payload: .login(Login()))
+    let other2 = newItem(vault: home, title: "C", payload: .login(Login()))
+    try fails(.invalid) { try session.saveItems(items: [other2, nameless]) }
+    try fails(.notFound) { try session.item(id: other2.id) }
+    _ = try session.trash(ids: batch.map(\.id))
+    _ = try session.purge(ids: batch.map(\.id))
+
     // Casse et accents indifférents ; les secrets ne se cherchent pas.
     try equal(try session.active("EPICERIE").map(\.id), [id])
     try equal(try session.active("deux").count, 0)

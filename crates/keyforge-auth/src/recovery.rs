@@ -26,6 +26,12 @@ pub fn consume(codes: &mut RecoveryCodes, index: usize, now: Millis) -> Result<(
     Ok(())
 }
 
+/// Rend de nouveau valable le code de rang `index`, coché par erreur. Faux s'il l'était déjà.
+pub fn release(codes: &mut RecoveryCodes, index: usize) -> Result<bool> {
+    let code = codes.codes.get_mut(index).ok_or(AuthError::UnknownRecoveryCode)?;
+    Ok(code.used_at.take().is_some())
+}
+
 /// Marque comme utilisé le code recopié par l'utilisateur (casse, espaces et tirets
 /// indifférents) et rend son rang. Si le code figure deux fois, le premier valable sert.
 pub fn consume_matching(codes: &mut RecoveryCodes, typed: &str, now: Millis) -> Result<usize> {
@@ -113,6 +119,17 @@ mod tests {
         consume(&mut codes, 1, Millis(6)).unwrap();
         consume(&mut codes, 2, Millis(7)).unwrap();
         assert_eq!((remaining(&codes), next_unused(&codes)), (0, None));
+    }
+
+    #[test]
+    fn rendre_un_code_coche_par_erreur() {
+        let mut codes = codes("aaaa\nbbbb");
+        consume(&mut codes, 1, Millis(5)).unwrap();
+        assert_eq!(release(&mut codes, 1), Ok(true));
+        assert_eq!((remaining(&codes), release(&mut codes, 1)), (2, Ok(false)));
+        assert_eq!(release(&mut codes, 2), Err(AuthError::UnknownRecoveryCode));
+        consume(&mut codes, 1, Millis(9)).unwrap();
+        assert_eq!(codes.codes[1].used_at, Some(Millis(9)));
     }
 
     #[test]

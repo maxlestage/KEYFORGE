@@ -189,3 +189,64 @@ fn une_version_passee_reste_dans_son_projet() {
     t.session.restore_revision(version, later(5)).unwrap();
     assert_eq!((value(&t, secret).value.expose(), value(&t, secret).project), ("sk_2", None));
 }
+
+#[test]
+fn ranger_les_environnements() {
+    let (mut t, project, secret) = shop();
+    let order = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    let shown = |t: &TestSession| -> Vec<String> {
+        let project = t.session.projects().unwrap().remove(0);
+        project.environments.into_iter().map(|environment| environment.name).collect()
+    };
+    let wanted = order(&[PRODUCTION, "développement", "test"]);
+    t.session.reorder_environments(project, &wanted, later(1)).unwrap();
+    assert_eq!(shown(&t), wanted);
+    let last = t.session.journal().last().unwrap();
+    assert_eq!((last.kind, last.subject), (EventKind::ProjectUpdated, Some(project)));
+
+    let generation = t.session.generation();
+    t.session.reorder_environments(project, &wanted, later(2)).unwrap();
+    // Une liste périmée, d'avant l'ajout d'un environnement, n'en supprime aucun.
+    for stale in [order(&[PRODUCTION, "test"]), order(&["a", "b", "c"]), Vec::new()] {
+        assert_eq!(code(t.session.reorder_environments(project, &stale, NOW)), ErrorCode::Invalid);
+    }
+    assert_eq!(code(t.session.reorder_environments(secret, &wanted, NOW)), ErrorCode::NotFound);
+    assert_eq!((t.session.generation(), shown(&t)), (generation, wanted));
+    assert_eq!(names(&t, project, PRODUCTION), ["STRIPE_KEY"]);
+}
+
+#[test]
+fn affecter_un_secret() {
+    let (mut t, project, secret) = shop();
+    let other = t.session.create_project("Autre", "", NOW).unwrap();
+    let to = |project, name| Some(Environment { project, name });
+    let before = value(&t, secret);
+    assert_eq!(t.session.assign_secret(secret, to(other, "test"), later(1)).unwrap(), Saved::Updated);
+    let last = t.session.journal().last().unwrap();
+    assert_eq!((last.kind, last.subject), (EventKind::ItemUpdated, Some(secret)));
+    assert_eq!((names(&t, other, "test").len(), names(&t, project, PRODUCTION).len()), (1, 0));
+    let moved = value(&t, secret);
+    assert_eq!((&moved.value, moved.rotated_at), (&before.value, before.rotated_at));
+    assert!(t.session.revisions(secret).unwrap().is_empty(), "ranger n'est pas modifier");
+
+    let generation = t.session.generation();
+    assert_eq!(t.session.assign_secret(secret, to(other, "test"), later(2)).unwrap(), Saved::Unchanged);
+    add(&mut t, project, "test", "STRIPE_KEY", "x").unwrap();
+    let mut refused = |id, to| code(t.session.assign_secret(id, to, later(3)));
+    assert_eq!(refused(secret, to(project, "test")), ErrorCode::AlreadyExists);
+    assert_eq!(refused(secret, to(project, "ailleurs")), ErrorCode::NotFound);
+    assert_eq!(refused(secret, to(Id::random(), "test")), ErrorCode::NotFound);
+    assert_eq!(refused(Id::random(), None), ErrorCode::NotFound);
+    let nameless = t.save(keyforge_testkit::api_secret(t.home(), "Clé du fournisseur", "x"));
+    assert_eq!(code(t.session.assign_secret(nameless, to(project, "test"), NOW)), ErrorCode::Invalid);
+    let note = t.save(keyforge_testkit::note(t.home(), "Note", "x"));
+    assert_eq!(code(t.session.assign_secret(note, None, NOW)), ErrorCode::Refused);
+    assert_eq!(t.session.generation(), generation + 3, "un refus n'écrit rien");
+
+    // Détaché, puis rattaché : rien n'est perdu en chemin.
+    t.session.assign_secret(secret, None, later(4)).unwrap();
+    assert_eq!(value(&t, secret).project, None);
+    t.session.assign_secret(secret, to(project, PRODUCTION), later(5)).unwrap();
+    assert_eq!(names(&t, project, PRODUCTION), ["STRIPE_KEY"]);
+    assert_eq!(value(&t, secret).value.expose(), "sk_1");
+}

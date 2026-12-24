@@ -91,6 +91,60 @@ pub fn remove_environment(project: &mut Project, items: &[Item], name: &str, now
     apply(project, environments, now)
 }
 
+/// Range les environnements dans l'ordre choisi. `order` cite chacun d'eux, une seule fois : une liste
+/// qui en oublie un vient d'un écran périmé, et ne le supprime pas.
+pub fn reorder_environments(project: &mut Project, order: &[String], now: Millis) -> Result<()> {
+    let sorted = |names: &[String]| {
+        let mut names = names.to_vec();
+        names.sort_unstable();
+        names
+    };
+    if sorted(order) != sorted(&project.environments) {
+        return Err(DeveloperError::IncompleteOrder);
+    }
+    if order == project.environments {
+        return Ok(());
+    }
+    apply(project, order.to_vec(), now)
+}
+
+/// La même entrée, rattachée à un environnement d'un projet, ou détachée (`None`) : elle garde alors le
+/// nom de son environnement, comme après la suppression d'un projet. Sa valeur et ses dates de
+/// renouvellement ne changent pas.
+///
+/// Son nom doit être celui d'une variable, et libre dans cet environnement : comme pour
+/// [`new_secret`], un `.env` ne saurait pas porter les deux.
+pub fn assign_secret(
+    destination: Option<(&Project, &str)>,
+    items: &[Item],
+    item: &Item,
+    now: Millis,
+) -> Result<Item> {
+    let mut assigned = item.clone();
+    let Payload::ApiSecret(secret) = &mut assigned.payload else {
+        return Err(DeveloperError::NotAnApiSecret);
+    };
+    let (project, environment) = match destination {
+        Some((project, environment)) => {
+            check_environment(project, environment)?;
+            if !is_valid_key(&secret.name) {
+                return Err(DeveloperError::InvalidKey);
+            }
+            let mut others = secrets_in(items, project.id, environment).into_iter();
+            if item.is_active() && others.any(|(other, s)| other.id != item.id && s.name == secret.name) {
+                return Err(DeveloperError::DuplicateSecret);
+            }
+            (Some(project.id), environment.to_owned())
+        }
+        None => (None, secret.environment.clone()),
+    };
+    if (secret.project, &secret.environment) != (project, &environment) {
+        (secret.project, secret.environment) = (project, environment);
+        assigned.updated_at = now;
+    }
+    Ok(assigned)
+}
+
 fn belongs(item: &Item, project: Id, environment: &str) -> bool {
     matches!(&item.payload,
         Payload::ApiSecret(s) if s.project == Some(project) && s.environment == environment)
@@ -238,6 +292,59 @@ pub(crate) mod tests {
         ] {
             assert_eq!(new_secret(&project, &items, new, NOW), Err(error));
         }
+    }
+
+    #[test]
+    fn ordre_des_environnements() {
+        let mut project = new_project("Boutique", NOW).unwrap();
+        let order = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        let later = NOW.plus_days(1);
+        for bad in [
+            &["test", "production"][..],
+            &["test", "production", "test"],
+            &["test", "production", "développement", "test"],
+            &["test", "production", "Développement"],
+            &[],
+        ] {
+            let refused = reorder_environments(&mut project, &order(bad), later);
+            assert_eq!(refused, Err(DeveloperError::IncompleteOrder), "{bad:?}");
+        }
+        reorder_environments(&mut project, &order(&DEFAULT_ENVIRONMENTS), later).unwrap();
+        assert_eq!(project.updated_at, NOW, "le même ordre ne change rien");
+        reorder_environments(&mut project, &order(&["production", "test", "développement"]), later).unwrap();
+        assert_eq!(project.environments, ["production", "test", "développement"]);
+        assert_eq!(project.updated_at, later);
+    }
+
+    #[test]
+    fn affecter_un_secret() {
+        let (project, other) = (new_project("Boutique", NOW).unwrap(), new_project("Autre", NOW).unwrap());
+        let later = NOW.plus_days(1);
+        let taken = secret(&project, "production", "A", "1");
+        let item = secret(&other, "test", "A", "2");
+        let items = [taken, item.clone()];
+        let to = |environment| assign_secret(Some((&project, environment)), &items, &item, later);
+        assert_eq!(to("production"), Err(DeveloperError::DuplicateSecret));
+        assert_eq!(to("ailleurs"), Err(DeveloperError::UnknownEnvironment));
+        let assigned = to("test").unwrap();
+        assert!(belongs(&assigned, project.id, "test") && assigned.updated_at == later);
+        // Archivée, elle ne gêne personne.
+        let archived = Item { archived: true, ..item.clone() };
+        assert!(assign_secret(Some((&project, "production")), &items, &archived, later).is_ok());
+        // Au même endroit, rien ne change ; détachée, elle garde sa valeur.
+        assert_eq!(assign_secret(Some((&other, "test")), &items, &item, later).unwrap(), item);
+        let detached = assign_secret(None, &items, &item, later).unwrap();
+        let Payload::ApiSecret(kept) = &detached.payload else { panic!() };
+        assert_eq!((kept.project, kept.environment.as_str(), kept.value.expose()), (None, "test", "2"));
+
+        let mut nameless = item.clone();
+        if let Payload::ApiSecret(secret) = &mut nameless.payload {
+            secret.name = "Clé Stripe".into();
+        }
+        let refused = assign_secret(Some((&project, "test")), &items, &nameless, later);
+        assert_eq!(refused, Err(DeveloperError::InvalidKey));
+        let note = note(project.id, "n", "x");
+        assert_eq!(assign_secret(None, &items, &note, later), Err(DeveloperError::NotAnApiSecret));
     }
 
     #[test]

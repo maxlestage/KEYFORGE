@@ -39,6 +39,11 @@ import Foundation
     try equal(try session.useRecoveryCode(id: backup.id, index: nil), "a1b2c3")
     try equal(try session.useRecoveryCode(id: backup.id, index: 1), "d4e5f6")
     try fails(.notUsable) { try session.useRecoveryCode(id: backup.id, index: nil) }
+    // Coché par erreur : il resservira, sans version de plus dans l'historique.
+    try session.releaseRecoveryCode(id: backup.id, index: 1)
+    try equal(try session.revisions(id: backup.id).count, 0)
+    try equal(try session.useRecoveryCode(id: backup.id, index: nil), "d4e5f6")
+    try fails(.notFound) { try session.releaseRecoveryCode(id: backup.id, index: 9) }
 }
 
 @Sendable func generator(_ workspace: Workspace) throws {
@@ -135,6 +140,58 @@ import Foundation
     try equal(try session.ingest(deposits: [next], previousKey: keys.autofill).done, [next.id])
     let fresh = try AutofillReader.open(key: new.autofill, snapshot: try session.autofillSnapshot(), deposits: [next])
     try equal(try fresh.list(wanted: .password, services: ["mail.fr"]).suggested.count, 1)
+}
+
+/// L'app réinstallée : le trousseau a gardé l'instantané, sa clé et un dépôt ; le coffre, lui, est neuf.
+@Sendable func autofillImport(_ workspace: Workspace) throws {
+    let keys = generateSessionKeys()
+    let old = try KeyForgeSession.create(directory: workspace.file("ancien"), keys: keys)
+    let code = SecretString("otpauth://totp/Exemple:ada?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Exemple")
+    let bank = try old.add("Banque", Login(username: "ada", password: "un", urls: ["banque.fr"], otp: code))
+    let forum = try old.add("Forum", Login(username: "ada", password: "deux", urls: ["banque.fr"]))
+    try equal(try old.setFavorite(ids: [forum], favorite: true), 1)
+    let snapshot = try old.autofillSnapshot()
+
+    // Les favorites d'abord, à site égal.
+    let reader = try AutofillReader.open(key: keys.autofill, snapshot: snapshot, deposits: [])
+    let list = try reader.list(wanted: .password, services: ["banque.fr"])
+    try equal(list.suggested.map(\.id), [forum, bank])
+    try equal(list.suggested.map(\.favorite), [true, false])
+    let created = try reader.createPasskey(
+        request: PasskeyRequest(relyingParty: "banque.fr", username: "ada", userHandle: Data([9]), algorithms: [-7]),
+        flags: PasskeyFlags(userPresent: true, userVerified: true))
+
+    let new = try workspace.session("neuf"), vault = try new.home()
+    try fails(.wrongKey) {
+        try new.importAutofill(key: keys.vault, snapshot: snapshot, deposits: [], vault: vault)
+    }
+    try fails(.wrongKey) {
+        try new.importAutofill(key: keys.autofill, snapshot: Data(snapshot.dropLast()), deposits: [], vault: vault)
+    }
+    try equal(try new.active().count, 0)
+    let report = try new.importAutofill(
+        key: keys.autofill, snapshot: snapshot, deposits: [created.deposit], vault: vault)
+    try equal(Set(report.created), [bank, forum])
+    try equal(report.deposits, IngestedDeposits(done: [created.deposit.id], refused: []))
+    try check(report.verified && report.refused == 0 && report.conflicts.isEmpty && report.updated.isEmpty)
+    try equal(try new.login(bank).password, "un")
+    try check(try some(try new.active("Banque").first { $0.kind == .login }).hasOtp)
+    try check(try new.itemSummary(id: forum).favorite)
+    try equal(try new.active().filter { $0.kind == .passkey }.count, 1)
+
+    // Changée depuis des deux côtés : les deux versions restent. La refaire ne change rien.
+    var item = try new.item(id: bank)
+    guard case .login(var login) = item.payload else { throw CheckFailed(message: "type") }
+    login.password = "trois"
+    item.payload = .login(login)
+    try equal(try new.saveItem(item: item), .updated)
+    let generation = try new.generation()
+    let again = try new.importAutofill(
+        key: keys.autofill, snapshot: snapshot, deposits: [created.deposit], vault: vault)
+    try equal(again.unchanged, 2)
+    try check(again.verified)
+    try equal(try new.generation(), generation)
+    try equal(try new.login(bank).password, "trois")
 }
 
 @Sendable func synchronisation(_ workspace: Workspace) throws {

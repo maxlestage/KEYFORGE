@@ -58,7 +58,7 @@ impl Session {
         self.change(now, |change| {
             let mut item = change.tx.item(id).ok_or_else(CoreError::not_found)?.clone();
             let Payload::Recovery(codes) = &mut item.payload else {
-                return Err(CoreError::new(ErrorCode::Refused, "cette entrée n'a pas de codes de secours"));
+                return Err(no_recovery_codes());
             };
             let index = index.or_else(|| keyforge_auth::next_unused(codes)).ok_or_else(|| {
                 CoreError::new(ErrorCode::NotUsable, "tous les codes de secours ont déjà servi")
@@ -72,6 +72,27 @@ impl Session {
             Ok(code)
         })
     }
+
+    /// Rend de nouveau valable le code de secours de rang `index`, coché par erreur. Comme l'avoir
+    /// coché, cela ne crée pas de version ; s'il était valable, rien n'est écrit.
+    pub fn release_recovery_code(&mut self, id: Id, index: usize, now: Millis) -> Result<()> {
+        self.change(now, |change| {
+            let mut item = change.tx.item(id).ok_or_else(CoreError::not_found)?.clone();
+            let Payload::Recovery(codes) = &mut item.payload else {
+                return Err(no_recovery_codes());
+            };
+            if keyforge_auth::release(codes, index)? {
+                item.updated_at = now;
+                change.tx.put(&item)?;
+                change.log(EventKind::ItemUpdated, Some(id), None)?;
+            }
+            Ok(())
+        })
+    }
+}
+
+fn no_recovery_codes() -> CoreError {
+    CoreError::new(ErrorCode::Refused, "cette entrée n'a pas de codes de secours")
 }
 
 fn otp_of(item: &Item) -> Result<Otp> {

@@ -1218,6 +1218,18 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func autofillSnapshot() throws  -> Data
 
     /**
+     * Reprend dans le coffre ouvert un instantané resté dans le trousseau (app réinstallée, coffre mis de
+     * côté) et les dépôts qui l'accompagnent : identifiants, codes de validation et passkeys, sans doublon,
+     * en une fois. `key` est la clé de remplissage qui a scellé l'instantané ; ce qui est nouveau va dans
+     * `vault`. Un instantané altéré ou d'un autre format est refusé, et rien ne change. La refaire non plus.
+     *
+     * Avant : la première fusion iCloud, comme pour une restauration (`checkReadyToRestore`). Ensuite, dans
+     * cet ordre : ranger `generation`, écrire le nouvel instantané, effacer les dépôts `done`. L'ancien
+     * instantané ne s'efface qu'à la demande de l'utilisateur, si `verified` est vrai et `refused` nul.
+     */
+    func importAutofill(key: SecretBytes, snapshot: Data, deposits: [Deposit], vault: Id) throws  -> AutofillImport
+
+    /**
      * Verse dans le coffre les dépôts de l'extension. Reverser un dépôt ne change rien.
      * `previous_key` : l'autre clé de remplissage, tant que le trousseau en a deux.
      *
@@ -1280,9 +1292,10 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     /**
      * Compare les mots de passe à une liste d'empreintes que l'utilisateur a téléchargée lui-même.
      * Rien n'est envoyé. Peut durer des minutes, pendant lesquelles les autres appels attendent :
-     * `cancelLeakCheck` et `lock` l'arrêtent (`refused`).
+     * `cancelLeakCheck` et `lock` l'arrêtent (`refused`). `tracker` la suit, et l'arrête aussi
+     * (`cancelled`).
      */
-    func checkLeaks(list: FilePath) throws  -> LeakReport
+    func checkLeaks(list: FilePath, tracker: OperationTracker?) throws  -> LeakReport
 
     /**
      * Efface le journal ; rend le nombre de lignes effacées. Il en reste une, qui le dit.
@@ -1312,9 +1325,9 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Chiffre et range un fichier, et crée l'entrée qui le montre ; rend son identifiant.
-     * L'original n'est pas touché.
+     * L'original n'est pas touché. `tracker` le suit et l'arrête : il n'en reste alors rien.
      */
-    func addDocument(file: FilePath, document: NewDocument) throws  -> Id
+    func addDocument(file: FilePath, document: NewDocument, tracker: OperationTracker?) throws  -> Id
 
     /**
      * Efface toutes les copies de travail en clair : documents, exports, fichiers `.env`.
@@ -1334,19 +1347,20 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Déchiffre un document dans une copie de travail, **en clair**. À effacer avec
-     * `clearExports` dès qu'elle a servi ; `lock` le fait aussi.
+     * `clearExports` dès qu'elle a servi ; `lock` le fait aussi. `tracker` suit la copie et l'arrête :
+     * rien n'en reste alors sur le disque.
      */
-    func exportDocument(id: Id) throws  -> FilePath
+    func exportDocument(id: Id, tracker: OperationTracker?) throws  -> FilePath
 
     /**
      * `exportDocument`, pour le fichier que l'entrée avait dans une version passée.
      */
-    func exportDocumentVersion(revision: Id) throws  -> FilePath
+    func exportDocumentVersion(revision: Id, tracker: OperationTracker?) throws  -> FilePath
 
     /**
      * Remplace le fichier d'un document. L'ancien reste dans l'historique.
      */
-    func replaceDocument(id: Id, file: FilePath, fileName: String, mime: String) throws  -> SaveOutcome
+    func replaceDocument(id: Id, file: FilePath, fileName: String, mime: String, tracker: OperationTracker?) throws  -> SaveOutcome
 
     /**
      * Relit et vérifie le fichier d'un document.
@@ -1405,6 +1419,11 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * pas gardée.
      */
     func importSshIdentity(name: String, privateKey: SecretString, passphrase: SecretString?) throws  -> Id
+
+    /**
+     * Renomme une identité. Ses clés et son empreinte ne changent pas.
+     */
+    func renameIdentity(id: Id, name: String) throws
 
     /**
      * Remplace une identité par une neuve, de mêmes nom et type ; rend l'identifiant de la neuve.
@@ -1490,6 +1509,12 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func addSecret(project: Id, secret: NewSecret) throws  -> Id
 
     /**
+     * Rattache une clé d'API à un environnement d'un projet, où qu'elle soit maintenant. `project` absent :
+     * l'en détache, et `environment` ne sert pas. Ne crée pas de version.
+     */
+    func assignSecret(id: Id, project: Id?, environment: String) throws  -> SaveOutcome
+
+    /**
      * Compare deux environnements d'un projet.
      */
     func compareEnvironments(project: Id, left: String, right: String) throws  -> EnvironmentComparison
@@ -1562,6 +1587,12 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Remplace un secret que l'on choisit soi-même par une valeur neuve, tirée selon `recipe`.
      */
     func renewSecretWith(id: Id, recipe: SecretRecipe, expiresAt: Millis?) throws  -> SaveOutcome
+
+    /**
+     * Range les environnements d'un projet dans l'ordre choisi. `order` les cite tous, une seule fois ;
+     * sinon, `invalid`.
+     */
+    func reorderEnvironments(project: Id, order: [String]) throws
 
     /**
      * Choisit tous les combien de jours renouveler un secret (`nil` : jamais).
@@ -1672,8 +1703,9 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
-     * vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
-     * au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+     * vérification, une ouverture de sauvegarde, une restauration, une relecture des documents, l'ajout ou
+     * la copie d'un document, une recherche de fuites s'arrête au lieu d'aller à son terme, comme toute
+     * autre qui commencerait ensuite. Rien n'en reste, et son
      * appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
      *
      * Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
@@ -1685,6 +1717,11 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Efface pour de bon des entrées, leurs versions et leurs fichiers, après confirmation.
      */
     func purge(ids: [Id]) throws  -> Count
+
+    /**
+     * Rend de nouveau valable un code de secours coché par erreur. Ne crée pas de version.
+     */
+    func releaseRecoveryCode(id: Id, index: Count) throws
 
     /**
      * Retire une étiquette de certaines entrées.
@@ -1739,6 +1776,12 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func saveItem(item: Item) throws  -> SaveOutcome
 
     /**
+     * `saveItem` pour plusieurs entrées, en une fois : toutes, ou aucune si une seule est refusée. Rend le
+     * sort de chacune, dans l'ordre.
+     */
+    func saveItems(items: [Item]) throws  -> [SaveOutcome]
+
+    /**
      * Archive des entrées, ou les sort des archives.
      */
     func setArchived(ids: [Id], archived: Bool) throws  -> Count
@@ -1790,9 +1833,10 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func acceptFile(file: SharedFile, blob: FilePath, vault: Id) throws  -> Id
 
     /**
-     * Range une entrée reçue dans un coffre ; rend son identifiant.
+     * Range une entrée reçue dans un coffre ; rend son identifiant. `archived` : directement dans les
+     * archives, donc jamais proposée par le remplissage automatique tant que l'utilisateur ne l'en sort pas.
      */
-    func acceptItem(item: SharedItem, vault: Id) throws  -> Id
+    func acceptItem(item: SharedItem, vault: Id, archived: Bool) throws  -> Id
 
     /**
      * Ajoute un contact depuis son paquet de clés, non vérifié ; rend son identifiant.
@@ -2078,6 +2122,29 @@ open func autofillSnapshot()throws  -> Data  {
 }
 
     /**
+     * Reprend dans le coffre ouvert un instantané resté dans le trousseau (app réinstallée, coffre mis de
+     * côté) et les dépôts qui l'accompagnent : identifiants, codes de validation et passkeys, sans doublon,
+     * en une fois. `key` est la clé de remplissage qui a scellé l'instantané ; ce qui est nouveau va dans
+     * `vault`. Un instantané altéré ou d'un autre format est refusé, et rien ne change. La refaire non plus.
+     *
+     * Avant : la première fusion iCloud, comme pour une restauration (`checkReadyToRestore`). Ensuite, dans
+     * cet ordre : ranger `generation`, écrire le nouvel instantané, effacer les dépôts `done`. L'ancien
+     * instantané ne s'efface qu'à la demande de l'utilisateur, si `verified` est vrai et `refused` nul.
+     */
+open func importAutofill(key: SecretBytes, snapshot: Data, deposits: [Deposit], vault: Id)throws  -> AutofillImport  {
+    return try  FfiConverterTypeAutofillImport_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_import_autofill(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeSecretBytes_lower(key),
+        FfiConverterData.lower(snapshot),
+        FfiConverterSequenceTypeDeposit.lower(deposits),
+        FfiConverterTypeId_lower(vault),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Verse dans le coffre les dépôts de l'extension. Reverser un dépôt ne change rien.
      * `previous_key` : l'autre clé de remplissage, tant que le trousseau en a deux.
      *
@@ -2222,14 +2289,16 @@ open func cancelLeakCheck()  {try! rustCall() {
     /**
      * Compare les mots de passe à une liste d'empreintes que l'utilisateur a téléchargée lui-même.
      * Rien n'est envoyé. Peut durer des minutes, pendant lesquelles les autres appels attendent :
-     * `cancelLeakCheck` et `lock` l'arrêtent (`refused`).
+     * `cancelLeakCheck` et `lock` l'arrêtent (`refused`). `tracker` la suit, et l'arrête aussi
+     * (`cancelled`).
      */
-open func checkLeaks(list: FilePath)throws  -> LeakReport  {
+open func checkLeaks(list: FilePath, tracker: OperationTracker? = nil)throws  -> LeakReport  {
     return try  FfiConverterTypeLeakReport_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_check_leaks(
             self.uniffiCloneHandle(),
-        FfiConverterTypeFilePath_lower(list),uniffiCallStatus
+        FfiConverterTypeFilePath_lower(list),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2300,15 +2369,16 @@ open func securityReport()throws  -> SecurityReport  {
 
     /**
      * Chiffre et range un fichier, et crée l'entrée qui le montre ; rend son identifiant.
-     * L'original n'est pas touché.
+     * L'original n'est pas touché. `tracker` le suit et l'arrête : il n'en reste alors rien.
      */
-open func addDocument(file: FilePath, document: NewDocument)throws  -> Id  {
+open func addDocument(file: FilePath, document: NewDocument, tracker: OperationTracker? = nil)throws  -> Id  {
     return try  FfiConverterTypeId_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_add_document(
             self.uniffiCloneHandle(),
         FfiConverterTypeFilePath_lower(file),
-        FfiConverterTypeNewDocument_lower(document),uniffiCallStatus
+        FfiConverterTypeNewDocument_lower(document),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2353,14 +2423,16 @@ open func document(id: Id)throws  -> DocumentDetails  {
 
     /**
      * Déchiffre un document dans une copie de travail, **en clair**. À effacer avec
-     * `clearExports` dès qu'elle a servi ; `lock` le fait aussi.
+     * `clearExports` dès qu'elle a servi ; `lock` le fait aussi. `tracker` suit la copie et l'arrête :
+     * rien n'en reste alors sur le disque.
      */
-open func exportDocument(id: Id)throws  -> FilePath  {
+open func exportDocument(id: Id, tracker: OperationTracker? = nil)throws  -> FilePath  {
     return try  FfiConverterTypeFilePath_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_export_document(
             self.uniffiCloneHandle(),
-        FfiConverterTypeId_lower(id),uniffiCallStatus
+        FfiConverterTypeId_lower(id),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2368,12 +2440,13 @@ open func exportDocument(id: Id)throws  -> FilePath  {
     /**
      * `exportDocument`, pour le fichier que l'entrée avait dans une version passée.
      */
-open func exportDocumentVersion(revision: Id)throws  -> FilePath  {
+open func exportDocumentVersion(revision: Id, tracker: OperationTracker? = nil)throws  -> FilePath  {
     return try  FfiConverterTypeFilePath_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_export_document_version(
             self.uniffiCloneHandle(),
-        FfiConverterTypeId_lower(revision),uniffiCallStatus
+        FfiConverterTypeId_lower(revision),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2381,7 +2454,7 @@ open func exportDocumentVersion(revision: Id)throws  -> FilePath  {
     /**
      * Remplace le fichier d'un document. L'ancien reste dans l'historique.
      */
-open func replaceDocument(id: Id, file: FilePath, fileName: String, mime: String)throws  -> SaveOutcome  {
+open func replaceDocument(id: Id, file: FilePath, fileName: String, mime: String, tracker: OperationTracker? = nil)throws  -> SaveOutcome  {
     return try  FfiConverterTypeSaveOutcome_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_replace_document(
@@ -2389,7 +2462,8 @@ open func replaceDocument(id: Id, file: FilePath, fileName: String, mime: String
         FfiConverterTypeId_lower(id),
         FfiConverterTypeFilePath_lower(file),
         FfiConverterString.lower(fileName),
-        FfiConverterString.lower(mime),uniffiCallStatus
+        FfiConverterString.lower(mime),
+        FfiConverterOptionTypeOperationTracker.lower(tracker),uniffiCallStatus
     )
 })
 }
@@ -2541,6 +2615,19 @@ open func importSshIdentity(name: String, privateKey: SecretString, passphrase: 
         FfiConverterOptionTypeSecretString.lower(passphrase),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Renomme une identité. Ses clés et son empreinte ne changent pas.
+     */
+open func renameIdentity(id: Id, name: String)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_rename_identity(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),
+        FfiConverterString.lower(name),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -2749,6 +2836,22 @@ open func addSecret(project: Id, secret: NewSecret)throws  -> Id  {
 }
 
     /**
+     * Rattache une clé d'API à un environnement d'un projet, où qu'elle soit maintenant. `project` absent :
+     * l'en détache, et `environment` ne sert pas. Ne crée pas de version.
+     */
+open func assignSecret(id: Id, project: Id?, environment: String = "")throws  -> SaveOutcome  {
+    return try  FfiConverterTypeSaveOutcome_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_assign_secret(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),
+        FfiConverterOptionTypeId.lower(project),
+        FfiConverterString.lower(environment),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Compare deux environnements d'un projet.
      */
 open func compareEnvironments(project: Id, left: String, right: String)throws  -> EnvironmentComparison  {
@@ -2952,6 +3055,20 @@ open func renewSecretWith(id: Id, recipe: SecretRecipe, expiresAt: Millis?)throw
         FfiConverterOptionTypeMillis.lower(expiresAt),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Range les environnements d'un projet dans l'ordre choisi. `order` les cite tous, une seule fois ;
+     * sinon, `invalid`.
+     */
+open func reorderEnvironments(project: Id, order: [String])throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_reorder_environments(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(project),
+        FfiConverterSequenceString.lower(order),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -3221,8 +3338,9 @@ open func nextCode(id: Id)throws  -> SecretString  {
 
     /**
      * Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
-     * vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
-     * au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+     * vérification, une ouverture de sauvegarde, une restauration, une relecture des documents, l'ajout ou
+     * la copie d'un document, une recherche de fuites s'arrête au lieu d'aller à son terme, comme toute
+     * autre qui commencerait ensuite. Rien n'en reste, et son
      * appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
      *
      * Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
@@ -3247,6 +3365,19 @@ open func purge(ids: [Id])throws  -> Count  {
         FfiConverterSequenceTypeId.lower(ids),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Rend de nouveau valable un code de secours coché par erreur. Ne crée pas de version.
+     */
+open func releaseRecoveryCode(id: Id, index: Count)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_release_recovery_code(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),
+        FfiConverterTypeCount_lower(index),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -3367,6 +3498,20 @@ open func saveItem(item: Item)throws  -> SaveOutcome  {
     uniffi_keyforge_ffi_fn_method_keyforgesession_save_item(
             self.uniffiCloneHandle(),
         FfiConverterTypeItem_lower(item),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * `saveItem` pour plusieurs entrées, en une fois : toutes, ou aucune si une seule est refusée. Rend le
+     * sort de chacune, dans l'ordre.
+     */
+open func saveItems(items: [Item])throws  -> [SaveOutcome]  {
+    return try  FfiConverterSequenceTypeSaveOutcome.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_save_items(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeItem.lower(items),uniffiCallStatus
     )
 })
 }
@@ -3507,15 +3652,17 @@ open func acceptFile(file: SharedFile, blob: FilePath, vault: Id)throws  -> Id  
 }
 
     /**
-     * Range une entrée reçue dans un coffre ; rend son identifiant.
+     * Range une entrée reçue dans un coffre ; rend son identifiant. `archived` : directement dans les
+     * archives, donc jamais proposée par le remplissage automatique tant que l'utilisateur ne l'en sort pas.
      */
-open func acceptItem(item: SharedItem, vault: Id)throws  -> Id  {
+open func acceptItem(item: SharedItem, vault: Id, archived: Bool = false)throws  -> Id  {
     return try  FfiConverterTypeId_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_accept_item(
             self.uniffiCloneHandle(),
         FfiConverterTypeSharedItem_lower(item),
-        FfiConverterTypeId_lower(vault),uniffiCallStatus
+        FfiConverterTypeId_lower(vault),
+        FfiConverterBool.lower(archived),uniffiCallStatus
     )
 })
 }
@@ -4697,6 +4844,10 @@ public struct AutofillEntry: Equatable, Hashable {
      * Le nom d'hôte de son premier site, en ASCII : un nom qui en imite un autre se voit.
      */
     public var site: String?
+    /**
+     * Favorite.
+     */
+    public var favorite: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4712,11 +4863,15 @@ public struct AutofillEntry: Equatable, Hashable {
          */username: String,
         /**
          * Le nom d'hôte de son premier site, en ASCII : un nom qui en imite un autre se voit.
-         */site: String?) {
+         */site: String?,
+        /**
+         * Favorite.
+         */favorite: Bool = false) {
         self.id = id
         self.title = title
         self.username = username
         self.site = site
+        self.favorite = favorite
     }
 
 
@@ -4738,7 +4893,8 @@ public struct FfiConverterTypeAutofillEntry: FfiConverterRustBuffer {
                 id: FfiConverterTypeId.read(from: &buf),
                 title: FfiConverterString.read(from: &buf),
                 username: FfiConverterString.read(from: &buf),
-                site: FfiConverterOptionString.read(from: &buf)
+                site: FfiConverterOptionString.read(from: &buf),
+                favorite: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -4747,6 +4903,7 @@ public struct FfiConverterTypeAutofillEntry: FfiConverterRustBuffer {
         FfiConverterString.write(value.title, into: &buf)
         FfiConverterString.write(value.username, into: &buf)
         FfiConverterOptionString.write(value.site, into: &buf)
+        FfiConverterBool.write(value.favorite, into: &buf)
     }
 }
 
@@ -4856,15 +5013,140 @@ public func FfiConverterTypeAutofillIdentity_lift(_ buf: RustBuffer) throws -> A
 
 
 /**
+ * Ce que `importAutofill` a repris. Sans secret.
+ */
+public struct AutofillImport: Equatable, Hashable {
+    /**
+     * Les entrées créées.
+     */
+    public var created: [Id]
+    /**
+     * Les entrées complétées, mises à jour ou sorties de la corbeille. L'ancien contenu est dans leur
+     * historique.
+     */
+    public var updated: [Id]
+    /**
+     * Les entrées dont la version de l'instantané n'est pas celle qui est en place : elle est dans leur
+     * historique. Pour une autre passkey, la nouvelle entrée, rangée à côté.
+     */
+    public var conflicts: [Id]
+    /**
+     * Ce que le coffre avait déjà.
+     */
+    public var unchanged: Count
+    /**
+     * Ce qui n'est **pas** repris : contraire aux règles du coffre, ou la même entrée répétée sans fin. S'il
+     * y en a, garder l'instantané.
+     */
+    public var refused: Count
+    /**
+     * Les dépôts, comme les rend `ingest`.
+     */
+    public var deposits: IngestedDeposits
+    /**
+     * Vrai si tout a été relu sur le disque. Ne jamais effacer l'instantané sans cela.
+     */
+    public var verified: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Les entrées créées.
+         */created: [Id],
+        /**
+         * Les entrées complétées, mises à jour ou sorties de la corbeille. L'ancien contenu est dans leur
+         * historique.
+         */updated: [Id],
+        /**
+         * Les entrées dont la version de l'instantané n'est pas celle qui est en place : elle est dans leur
+         * historique. Pour une autre passkey, la nouvelle entrée, rangée à côté.
+         */conflicts: [Id],
+        /**
+         * Ce que le coffre avait déjà.
+         */unchanged: Count,
+        /**
+         * Ce qui n'est **pas** repris : contraire aux règles du coffre, ou la même entrée répétée sans fin. S'il
+         * y en a, garder l'instantané.
+         */refused: Count,
+        /**
+         * Les dépôts, comme les rend `ingest`.
+         */deposits: IngestedDeposits,
+        /**
+         * Vrai si tout a été relu sur le disque. Ne jamais effacer l'instantané sans cela.
+         */verified: Bool) {
+        self.created = created
+        self.updated = updated
+        self.conflicts = conflicts
+        self.unchanged = unchanged
+        self.refused = refused
+        self.deposits = deposits
+        self.verified = verified
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension AutofillImport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAutofillImport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AutofillImport {
+        return
+            try AutofillImport(
+                created: FfiConverterSequenceTypeId.read(from: &buf),
+                updated: FfiConverterSequenceTypeId.read(from: &buf),
+                conflicts: FfiConverterSequenceTypeId.read(from: &buf),
+                unchanged: FfiConverterTypeCount.read(from: &buf),
+                refused: FfiConverterTypeCount.read(from: &buf),
+                deposits: FfiConverterTypeIngestedDeposits.read(from: &buf),
+                verified: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: AutofillImport, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeId.write(value.created, into: &buf)
+        FfiConverterSequenceTypeId.write(value.updated, into: &buf)
+        FfiConverterSequenceTypeId.write(value.conflicts, into: &buf)
+        FfiConverterTypeCount.write(value.unchanged, into: &buf)
+        FfiConverterTypeCount.write(value.refused, into: &buf)
+        FfiConverterTypeIngestedDeposits.write(value.deposits, into: &buf)
+        FfiConverterBool.write(value.verified, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAutofillImport_lift(_ buf: RustBuffer) throws -> AutofillImport {
+    return try FfiConverterTypeAutofillImport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeAutofillImport_lower(_ value: AutofillImport) -> RustBuffer {
+    return FfiConverterTypeAutofillImport.lower(value)
+}
+
+
+/**
  * Les entrées à proposer.
  */
 public struct AutofillList: Equatable, Hashable {
     /**
-     * Celles du site demandé, les plus sûres d'abord.
+     * Celles du site demandé, les plus sûres d'abord ; à égalité, les favorites.
      */
     public var suggested: [AutofillEntry]
     /**
-     * Les autres. Les remplir demande `chosenByUser`.
+     * Les autres, les favorites d'abord. Les remplir demande `chosenByUser`.
      */
     public var others: [AutofillEntry]
 
@@ -4872,10 +5154,10 @@ public struct AutofillList: Equatable, Hashable {
     // declare one manually.
     public init(
         /**
-         * Celles du site demandé, les plus sûres d'abord.
+         * Celles du site demandé, les plus sûres d'abord ; à égalité, les favorites.
          */suggested: [AutofillEntry],
         /**
-         * Les autres. Les remplir demande `chosenByUser`.
+         * Les autres, les favorites d'abord. Les remplir demande `chosenByUser`.
          */others: [AutofillEntry]) {
         self.suggested = suggested
         self.others = others
@@ -6169,6 +6451,11 @@ public struct ContactSummary: Equatable, Hashable {
      * Dernière modification.
      */
     public var updatedAt: Millis
+    /**
+     * L'empreinte de sa seule clé d'échange : celle de l'expéditeur de ses messages. `nil` si son paquet
+     * est illisible.
+     */
+    public var exchangeFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6199,7 +6486,11 @@ public struct ContactSummary: Equatable, Hashable {
          */createdAt: Millis,
         /**
          * Dernière modification.
-         */updatedAt: Millis) {
+         */updatedAt: Millis,
+        /**
+         * L'empreinte de sa seule clé d'échange : celle de l'expéditeur de ses messages. `nil` si son paquet
+         * est illisible.
+         */exchangeFingerprint: String? = nil) {
         self.id = id
         self.name = name
         self.fingerprint = fingerprint
@@ -6209,6 +6500,7 @@ public struct ContactSummary: Equatable, Hashable {
         self.lastMessageAt = lastMessageAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.exchangeFingerprint = exchangeFingerprint
     }
 
 
@@ -6235,7 +6527,8 @@ public struct FfiConverterTypeContactSummary: FfiConverterRustBuffer {
                 bundleAt: FfiConverterTypeMillis.read(from: &buf),
                 lastMessageAt: FfiConverterOptionTypeMillis.read(from: &buf),
                 createdAt: FfiConverterTypeMillis.read(from: &buf),
-                updatedAt: FfiConverterTypeMillis.read(from: &buf)
+                updatedAt: FfiConverterTypeMillis.read(from: &buf),
+                exchangeFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6249,6 +6542,7 @@ public struct FfiConverterTypeContactSummary: FfiConverterRustBuffer {
         FfiConverterOptionTypeMillis.write(value.lastMessageAt, into: &buf)
         FfiConverterTypeMillis.write(value.createdAt, into: &buf)
         FfiConverterTypeMillis.write(value.updatedAt, into: &buf)
+        FfiConverterOptionString.write(value.exchangeFingerprint, into: &buf)
     }
 }
 
@@ -18499,6 +18793,10 @@ public enum EventKind: Equatable, Hashable, CaseIterable {
      */
     case identityRotated
     /**
+     * Identité renommée.
+     */
+    case identityUpdated
+    /**
      * Identité révoquée.
      */
     case identityRevoked
@@ -18637,43 +18935,45 @@ public struct FfiConverterTypeEventKind: FfiConverterRustBuffer {
 
         case 21: return .identityRotated
 
-        case 22: return .identityRevoked
+        case 22: return .identityUpdated
 
-        case 23: return .identityDeleted
+        case 23: return .identityRevoked
 
-        case 24: return .contactAdded
+        case 24: return .identityDeleted
 
-        case 25: return .contactUpdated
+        case 25: return .contactAdded
 
-        case 26: return .contactVerified
+        case 26: return .contactUpdated
 
-        case 27: return .contactRevoked
+        case 27: return .contactVerified
 
-        case 28: return .contactDeleted
+        case 28: return .contactRevoked
 
-        case 29: return .shareSent
+        case 29: return .contactDeleted
 
-        case 30: return .shareReceived
+        case 30: return .shareSent
 
-        case 31: return .shareRejected
+        case 31: return .shareReceived
 
-        case 32: return .messageSettled
+        case 32: return .shareRejected
 
-        case 33: return .messageExpired
+        case 33: return .messageSettled
 
-        case 34: return .projectCreated
+        case 34: return .messageExpired
 
-        case 35: return .projectUpdated
+        case 35: return .projectCreated
 
-        case 36: return .projectDeleted
+        case 36: return .projectUpdated
 
-        case 37: return .keysRotated
+        case 37: return .projectDeleted
 
-        case 38: return .settingsChanged
+        case 38: return .keysRotated
 
-        case 39: return .journalCleared
+        case 39: return .settingsChanged
 
-        case 40: return .integrityAlert
+        case 40: return .journalCleared
+
+        case 41: return .integrityAlert
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -18767,80 +19067,84 @@ public struct FfiConverterTypeEventKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(21))
 
 
-        case .identityRevoked:
+        case .identityUpdated:
             writeInt(&buf, Int32(22))
 
 
-        case .identityDeleted:
+        case .identityRevoked:
             writeInt(&buf, Int32(23))
 
 
-        case .contactAdded:
+        case .identityDeleted:
             writeInt(&buf, Int32(24))
 
 
-        case .contactUpdated:
+        case .contactAdded:
             writeInt(&buf, Int32(25))
 
 
-        case .contactVerified:
+        case .contactUpdated:
             writeInt(&buf, Int32(26))
 
 
-        case .contactRevoked:
+        case .contactVerified:
             writeInt(&buf, Int32(27))
 
 
-        case .contactDeleted:
+        case .contactRevoked:
             writeInt(&buf, Int32(28))
 
 
-        case .shareSent:
+        case .contactDeleted:
             writeInt(&buf, Int32(29))
 
 
-        case .shareReceived:
+        case .shareSent:
             writeInt(&buf, Int32(30))
 
 
-        case .shareRejected:
+        case .shareReceived:
             writeInt(&buf, Int32(31))
 
 
-        case .messageSettled:
+        case .shareRejected:
             writeInt(&buf, Int32(32))
 
 
-        case .messageExpired:
+        case .messageSettled:
             writeInt(&buf, Int32(33))
 
 
-        case .projectCreated:
+        case .messageExpired:
             writeInt(&buf, Int32(34))
 
 
-        case .projectUpdated:
+        case .projectCreated:
             writeInt(&buf, Int32(35))
 
 
-        case .projectDeleted:
+        case .projectUpdated:
             writeInt(&buf, Int32(36))
 
 
-        case .keysRotated:
+        case .projectDeleted:
             writeInt(&buf, Int32(37))
 
 
-        case .settingsChanged:
+        case .keysRotated:
             writeInt(&buf, Int32(38))
 
 
-        case .journalCleared:
+        case .settingsChanged:
             writeInt(&buf, Int32(39))
 
 
-        case .integrityAlert:
+        case .journalCleared:
             writeInt(&buf, Int32(40))
+
+
+        case .integrityAlert:
+            writeInt(&buf, Int32(41))
 
         }
     }
@@ -20572,15 +20876,15 @@ public enum OperationStep: Equatable, Hashable, CaseIterable {
      */
     case checking
     /**
-     * Écrit la sauvegarde.
+     * Écrit la sauvegarde, ou la copie d'un document.
      */
     case writing
     /**
-     * Lit et vérifie la sauvegarde.
+     * Lit et vérifie la sauvegarde, ou lit la liste de fuites.
      */
     case reading
     /**
-     * Range dans le coffre les fichiers de la sauvegarde.
+     * Range dans le coffre les fichiers de la sauvegarde, ou celui d'un document.
      */
     case installing
     /**
@@ -25325,6 +25629,31 @@ fileprivate struct FfiConverterSequenceTypeImportLine: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeItem: FfiConverterRustBuffer {
+    typealias SwiftType = [Item]
+
+    public static func write(_ value: [Item], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Item] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Item]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeItemCount: FfiConverterRustBuffer {
     typealias SwiftType = [ItemCount]
 
@@ -26267,6 +26596,31 @@ fileprivate struct FfiConverterSequenceTypeReceivedResult: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReceivedResult.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSaveOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = [SaveOutcome]
+
+    public static func write(_ value: [SaveOutcome], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSaveOutcome.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SaveOutcome] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SaveOutcome]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSaveOutcome.read(from: &buf))
         }
         return seq
     }
@@ -27247,6 +27601,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_autofill_snapshot() != 13696) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_import_autofill() != 1438) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_ingest() != 28298) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27274,7 +27631,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_cancel_leak_check() != 52884) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_check_leaks() != 47569) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_check_leaks() != 11540) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_clear_journal() != 62809) {
@@ -27292,7 +27649,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_security_report() != 59035) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_add_document() != 44247) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_add_document() != 48951) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_clear_exports() != 7102) {
@@ -27304,13 +27661,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_document() != 64256) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_export_document() != 60689) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_export_document() != 31637) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_export_document_version() != 25445) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_export_document_version() != 35171) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_replace_document() != 61817) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_replace_document() != 20382) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_verify_document() != 45708) {
@@ -27344,6 +27701,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_import_ssh_identity() != 24754) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rename_identity() != 40879) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_renew_identity() != 17689) {
@@ -27391,6 +27751,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_add_secret() != 23011) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_assign_secret() != 43740) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_compare_environments() != 8179) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27431,6 +27794,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_renew_secret_with() != 14287) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_reorder_environments() != 3452) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_set_rotation() != 26094) {
@@ -27493,10 +27859,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_next_code() != 18562) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_prepare_to_lock() != 10214) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_prepare_to_lock() != 38915) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_purge() != 52837) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_release_recovery_code() != 5949) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_remove_tag() != 38241) {
@@ -27524,6 +27893,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_save_item() != 52848) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_save_items() != 55681) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_set_archived() != 39273) {
@@ -27556,7 +27928,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_accept_file() != 18414) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_accept_item() != 59745) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_accept_item() != 48752) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_add_contact() != 15517) {

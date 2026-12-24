@@ -224,6 +224,9 @@ fn expediteur_inconnu_puis_ajoute() {
     let info = bob.test.session.read_bundle(&ada.bundle()).unwrap();
     assert_eq!(info.exchange_fingerprint, received.sender.exchange_fingerprint);
     let to_ada = bob.meets(&ada);
+    // Une fois ajouté, le contact porte la même : ses vieux messages se rattachent à lui.
+    let known = bob.test.session.contact(to_ada).unwrap();
+    assert_eq!(known.exchange_fingerprint, Some(info.exchange_fingerprint));
     assert_eq!(bob.test.session.share_sessions().unwrap()[0].contact, Some(to_ada));
     let answer = bob.write(to_ada, "deux");
     assert_eq!(text(&ada.read(&answer).unwrap()), "deux");
@@ -274,6 +277,14 @@ fn partager_une_entree() {
     assert_eq!((accepted.created_at, accepted.tags.len()), (later(5), 0));
     assert_ne!(id, item);
     assert_eq!(code(bob.test.session.accept_item(&shared, Id::random(), NOW)), ErrorCode::NotFound);
+
+    // Directement archivée, elle n'est à aucun moment dans le remplissage automatique.
+    let quiet = bob.test.session.accept_item_archived(&shared, work, later(6)).unwrap();
+    assert_eq!(bob.last_event(), (EventKind::ItemCreated, Some(quiet)));
+    assert!(bob.test.session.item(quiet).unwrap().archived);
+    let offered = bob.test.session.autofill_identities().unwrap();
+    assert_eq!(offered.iter().map(|offer| offer.item).collect::<Vec<_>>(), [id]);
+    assert_eq!(bob.test.session.set_archived(&[quiet], false, NOW).unwrap(), 1);
 
     // Un code de validation illisible, repris d'un import par l'expéditeur, est gardé.
     let mut odd = *shared;

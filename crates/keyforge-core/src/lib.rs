@@ -42,9 +42,9 @@ mod transfer;
 mod vaults;
 
 pub use autofill::{
-    Autofill, AutofillCredential, AutofillEntry, AutofillIdentity, AutofillKind, AutofillList,
-    CreatedPasskey, Deposit, Destination, Ingested, PasskeyChoice, PasskeyRequest, Pending, SavePlan,
-    SaveRequest, Wanted,
+    Autofill, AutofillCredential, AutofillEntry, AutofillIdentity, AutofillImport, AutofillKind,
+    AutofillList, CreatedPasskey, Deposit, Destination, Ingested, PasskeyChoice, PasskeyRequest, Pending,
+    SavePlan, SaveRequest, Wanted,
 };
 pub use backup::{
     BackupFormat, BackupInfo, BackupReport, BackupRequest, BackupScope, BackupVerification, KeyCost,

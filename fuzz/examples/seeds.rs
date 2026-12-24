@@ -488,7 +488,8 @@ fn autofill() {
     };
     let entry = value!({
         "id": id(1), "title": "Banque", "sites": ["https://banque.example"], "username": "ada",
-        "password": "un", "changed": NOW, "otp": OTP, "passkeys": [passkey],
+        "password": "un", "changed": NOW, "otp": OTP, "passkeys": [passkey], "favorite": true,
+        "updated": NOW,
     });
     let snapshot = value!({ "version": 1, "entries": [entry], "ingested": [id(60)], "synced": true });
     let deposit =
@@ -512,5 +513,6 @@ fn autofill() {
     let deposits = deposits.join(&b'\n');
     seed("autofill", "extension", &[b"1", &json(&snapshot), b"\n", &deposits]);
     seed("autofill", "depots", &[b"2", &deposits]);
+    seed("autofill", "reprise", &[b"3", &json(&snapshot), b"\n", &deposits]);
     seed("autofill", "octets", &[b"0", &[1; 80]]);
 }

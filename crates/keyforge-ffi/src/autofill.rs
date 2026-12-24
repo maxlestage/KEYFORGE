@@ -4,7 +4,7 @@ use crate::error::Result;
 use crate::guard::{Slot, contain};
 use crate::items::ValidationCode;
 use crate::session::KeyForgeSession;
-use crate::types::{Id, SecretBytes, SecretString, now};
+use crate::types::{Count, Id, SecretBytes, SecretString, now};
 use keyforge_core::{Autofill, CoreError, SymmetricKey};
 use std::sync::Arc;
 
@@ -34,6 +34,28 @@ pub struct IngestedDeposits {
     pub done: Vec<Id>,
     /// Illisibles, ou d'une version plus récente : les garder, et le dire à l'utilisateur.
     pub refused: Vec<Id>,
+}
+
+/// Ce que `importAutofill` a repris. Sans secret.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct AutofillImport {
+    /// Les entrées créées.
+    pub created: Vec<Id>,
+    /// Les entrées complétées, mises à jour ou sorties de la corbeille. L'ancien contenu est dans leur
+    /// historique.
+    pub updated: Vec<Id>,
+    /// Les entrées dont la version de l'instantané n'est pas celle qui est en place : elle est dans leur
+    /// historique. Pour une autre passkey, la nouvelle entrée, rangée à côté.
+    pub conflicts: Vec<Id>,
+    /// Ce que le coffre avait déjà.
+    pub unchanged: Count,
+    /// Ce qui n'est **pas** repris : contraire aux règles du coffre, ou la même entrée répétée sans fin. S'il
+    /// y en a, garder l'instantané.
+    pub refused: Count,
+    /// Les dépôts, comme les rend `ingest`.
+    pub deposits: IngestedDeposits,
+    /// Vrai si tout a été relu sur le disque. Ne jamais effacer l'instantané sans cela.
+    pub verified: bool,
 }
 
 /// Une suggestion pour `ASCredentialIdentityStore`. Sans secret.
@@ -96,14 +118,17 @@ pub struct AutofillEntry {
     pub username: String,
     /// Le nom d'hôte de son premier site, en ASCII : un nom qui en imite un autre se voit.
     pub site: Option<String>,
+    /// Favorite.
+    #[uniffi(default)]
+    pub favorite: bool,
 }
 
 /// Les entrées à proposer.
 #[uniffi::remote(Record)]
 pub struct AutofillList {
-    /// Celles du site demandé, les plus sûres d'abord.
+    /// Celles du site demandé, les plus sûres d'abord ; à égalité, les favorites.
     pub suggested: Vec<AutofillEntry>,
-    /// Les autres. Les remplir demande `chosenByUser`.
+    /// Les autres, les favorites d'abord. Les remplir demande `chosenByUser`.
     pub others: Vec<AutofillEntry>,
 }
 
@@ -259,6 +284,37 @@ impl KeyForgeSession {
             let keyforge_core::Ingested { done, refused } =
                 session.ingest(&deposits, previous.as_ref(), now)?;
             Ok(IngestedDeposits { done, refused })
+        })
+    }
+
+    /// Reprend dans le coffre ouvert un instantané resté dans le trousseau (app réinstallée, coffre mis de
+    /// côté) et les dépôts qui l'accompagnent : identifiants, codes de validation et passkeys, sans doublon,
+    /// en une fois. `key` est la clé de remplissage qui a scellé l'instantané ; ce qui est nouveau va dans
+    /// `vault`. Un instantané altéré ou d'un autre format est refusé, et rien ne change. La refaire non plus.
+    ///
+    /// Avant : la première fusion iCloud, comme pour une restauration (`checkReadyToRestore`). Ensuite, dans
+    /// cet ordre : ranger `generation`, écrire le nouvel instantané, effacer les dépôts `done`. L'ancien
+    /// instantané ne s'efface qu'à la demande de l'utilisateur, si `verified` est vrai et `refused` nul.
+    pub fn import_autofill(
+        &self,
+        key: SecretBytes,
+        snapshot: Vec<u8>,
+        deposits: Vec<Deposit>,
+        vault: Id,
+    ) -> Result<AutofillImport> {
+        self.call(|session, now| {
+            let key = SymmetricKey::from_slice(key.expose())?;
+            let report = session.import_autofill(&key, &snapshot, &deposits, vault, now)?;
+            let keyforge_core::Ingested { done, refused } = report.deposits;
+            Ok(AutofillImport {
+                created: report.created,
+                updated: report.updated,
+                conflicts: report.conflicts,
+                unchanged: report.unchanged,
+                refused: report.refused,
+                deposits: IngestedDeposits { done, refused },
+                verified: report.verified,
+            })
         })
     }
 }

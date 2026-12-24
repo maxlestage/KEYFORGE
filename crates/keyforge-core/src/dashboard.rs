@@ -8,6 +8,7 @@ use keyforge_domain::{
     BackupMode, BackupRecord, Contact, ContactStatus, Event, EventKind, Identity, IdentityStatus, Item,
     ItemKind, Millis,
 };
+use keyforge_files::Step;
 use keyforge_guard::{EXPIRING_WITHIN_DAYS, LeakCheck, MAX_LIST_BYTES, Report, Subject};
 use keyforge_vault::ItemFilter;
 use std::collections::BTreeMap;
@@ -70,8 +71,14 @@ impl Session {
     /// La robustesse des mots de passe est celle de l'écran d'analyse du générateur.
     pub fn security_report(&self, now: Millis) -> Result<Report> {
         let engine = self.engine()?;
+        let mut items = self.all_items()?;
+        for item in &mut items {
+            // Reprise d'ailleurs avec sa vieille date ([`Session::import_autofill`]), une entrée n'en est pas
+            // moins nouvelle ici : une sauvegarde d'avant ne l'a pas.
+            item.updated_at = item.updated_at.max(item.created_at);
+        }
         Ok(keyforge_guard::audit(
-            &self.all_items()?,
+            &items,
             &engine.all::<Identity>()?,
             &engine.all::<Contact>()?,
             &engine.all::<BackupRecord>()?,
@@ -116,11 +123,14 @@ impl Session {
     ///
     /// La liste entière peut faire des dizaines de gigaoctets : mettre `cancel` à vrai, depuis
     /// un autre fil, arrête la lecture ([`ErrorCode::Refused`]). C'est ce que doit faire l'app
-    /// avant de verrouiller.
+    /// avant de verrouiller. [`Session::tracked`] la suit aussi, et l'arrête ([`ErrorCode::Cancelled`]).
     pub fn check_leaks(&self, list: &Path, cancel: &AtomicBool) -> Result<LeakCheck> {
         let items = self.all_items()?;
-        let list = Cancellable { inner: File::open(list)?, cancel };
+        let list = File::open(list)?;
+        self.tracker().begin(Step::Reading, list.metadata()?.len())?;
+        let list = Cancellable { inner: self.tracker().reader(list), cancel };
         let checked = keyforge_guard::check_leaks(&items, list, MAX_LIST_BYTES);
+        self.tracker().check()?;
         if cancel.load(Ordering::Relaxed) {
             return Err(CoreError::new(ErrorCode::Refused, "vérification interrompue"));
         }

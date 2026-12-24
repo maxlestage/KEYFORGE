@@ -5,7 +5,7 @@ use crate::scope::{Kind, item_travels};
 use crate::state::{Fate, GRAVE_LIFETIME, Known, SyncState};
 use crate::version::{Body, Grave, Version, after, plausible};
 use crate::{Result, SyncError, SyncKey};
-use keyforge_domain::{Id, Item, Millis, Payload, Project, Revision, Settings, Vault};
+use keyforge_domain::{ApiSecret, Id, Item, Millis, Payload, Project, Revision, Settings, Vault};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Le nombre maximal d'éléments lus dans le trousseau.
@@ -147,6 +147,7 @@ pub fn plan(
     merge.read_legacy(legacy)?;
     merge.join_vaults()?;
     merge.follow_vaults()?;
+    merge.settle_projects()?;
     merge.finish(legacy)
 }
 
@@ -447,6 +448,71 @@ impl<'a> Merge<'a> {
             }
         }
         moved.into_iter().for_each(|version| keep_newest(&mut self.current, version));
+        Ok(())
+    }
+
+    /// Remet d'accord les projets et leurs secrets, changés chacun de son côté : un environnement renommé
+    /// ou retiré ici, où un autre appareil venait de ranger un secret, laisserait ce secret introuvable.
+    ///
+    /// Un projet a toujours les environnements que citent ses secrets hors de la corbeille : ceux qui
+    /// manquent reviennent à la fin de sa liste. Un secret d'un projet supprimé en est détaché, comme le
+    /// fait la suppression. Tous les appareils font le même calcul sur la même fusion, donc la même
+    /// correction, à la même date.
+    fn settle_projects(&mut self) -> Result<()> {
+        fn secret(version: &Version) -> Option<(&Item, &ApiSecret, Id)> {
+            let item = version.item()?;
+            let Payload::ApiSecret(secret) = &item.payload else { return None };
+            Some((item, secret, secret.project?))
+        }
+        // Comme `keyforge-developer` : deux noms qui ne diffèrent que par la casse seraient confondus.
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let mut cited: BTreeMap<Id, BTreeSet<&str>> = BTreeMap::new();
+        for (item, secret, project) in self.current.values().filter_map(secret) {
+            if item.trashed_at.is_none() && !secret.environment.trim().is_empty() {
+                cited.entry(project).or_default().insert(&secret.environment);
+            }
+        }
+        let mut settled = Vec::new();
+        let mut environments: BTreeMap<Id, Vec<String>> = BTreeMap::new();
+        for (id, names) in cited {
+            let Some(version) = self.current.get(&id) else { continue };
+            let Body::Project(project) = &version.body else { continue };
+            let mut complete = project.clone();
+            for name in names {
+                if !complete.environments.iter().any(|known| same(known, name)) {
+                    complete.environments.push(name.to_owned());
+                }
+            }
+            if complete != *project {
+                if self.blocked.contains(&id) || complete.validate().is_err() {
+                    continue;
+                }
+                settled.push(Version::new(after(version.at), Body::Project(complete.clone()))?);
+            }
+            environments.insert(id, complete.environments);
+        }
+        for (id, version) in &self.current {
+            let Some((item, secret, project)) = secret(version) else { continue };
+            if self.blocked.contains(id) {
+                continue;
+            }
+            let mut fixed = secret.clone();
+            // Un projet dont l'élément est illisible ici vit peut-être encore : dans le doute, rien.
+            if self.current.get(&project).is_some_and(Version::is_deleted) && !self.blocked.contains(&project)
+            {
+                fixed.project = None;
+            } else if let Some(known) = environments.get(&project)
+                && !known.contains(&secret.environment)
+                && let Some(name) = known.iter().find(|name| same(name, &secret.environment))
+            {
+                fixed.environment.clone_from(name);
+            }
+            if fixed != *secret {
+                let item = Item { payload: Payload::ApiSecret(fixed), ..item.clone() };
+                settled.push(Version::new(after(version.at), Body::Item(item))?);
+            }
+        }
+        settled.into_iter().for_each(|version| keep_newest(&mut self.current, version));
         Ok(())
     }
 

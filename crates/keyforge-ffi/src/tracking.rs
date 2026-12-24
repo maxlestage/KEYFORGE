@@ -14,11 +14,11 @@ pub enum OperationStep {
     Waiting,
     /// Relit les fichiers du coffre.
     Checking,
-    /// Écrit la sauvegarde.
+    /// Écrit la sauvegarde, ou la copie d'un document.
     Writing,
-    /// Lit et vérifie la sauvegarde.
+    /// Lit et vérifie la sauvegarde, ou lit la liste de fuites.
     Reading,
-    /// Range dans le coffre les fichiers de la sauvegarde.
+    /// Range dans le coffre les fichiers de la sauvegarde, ou celui d'un document.
     Installing,
     /// Relit ce qui vient d'être restauré : c'est fait, l'arrêter ne défait rien.
     Verifying,

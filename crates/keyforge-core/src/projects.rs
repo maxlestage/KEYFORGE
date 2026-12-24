@@ -8,9 +8,9 @@ use crate::{CoreError, ItemSummary, Result, Session};
 use keyforge_crypto::system_random;
 use keyforge_developer::{
     DeveloperError, Dotenv, DueSecret, EnvironmentComparison, ImportPlan, Issue, NewSecret, RotationState,
-    Skipped, TestFill, add_environment, compare_environments, due_secrets, export_dotenv,
+    Skipped, TestFill, add_environment, assign_secret, compare_environments, due_secrets, export_dotenv,
     fill_with_test_secrets, new_project, new_secret, plan_import, remove_environment, rename_environment,
-    renew, renew_with_recipe, rotation_state, secrets_in, set_rotation,
+    renew, renew_with_recipe, reorder_environments, rotation_state, secrets_in, set_rotation,
 };
 use keyforge_domain::{EventKind, Id, Item, ItemKind, Millis, Payload, Project, SecretString};
 use keyforge_generator::Recipe;
@@ -182,6 +182,39 @@ impl Session {
             remove_environment(project, secrets, name, now)?;
             Ok(Vec::new())
         })
+    }
+
+    /// Range les environnements d'un projet dans l'ordre choisi. `order` les cite tous, une seule fois :
+    /// une liste périmée est refusée ([`crate::ErrorCode::Invalid`]) et ne supprime rien.
+    pub fn reorder_environments(&mut self, project: Id, order: &[String], now: Millis) -> Result<()> {
+        self.edit_project(project, now, |project, _| {
+            reorder_environments(project, order, now)?;
+            Ok(Vec::new())
+        })
+    }
+
+    /// Rattache une clé d'API à un environnement d'un projet, ou l'en détache (`None`), où qu'elle soit
+    /// maintenant. Sa valeur, ses dates et son historique ne changent pas. Refusée si son nom n'est pas
+    /// celui d'une variable, ou s'il est déjà pris dans cet environnement.
+    pub fn assign_secret(
+        &mut self,
+        id: Id,
+        environment: Option<Environment<'_>>,
+        now: Millis,
+    ) -> Result<Saved> {
+        let item = self.item(id)?;
+        let project = environment.map(|to| self.project(to.project)).transpose()?;
+        let destination = project.as_ref().zip(environment.map(|to| to.name));
+        let assigned = assign_secret(destination, &self.secrets()?, &item, now)?;
+        if assigned == item {
+            return Ok(Saved::Unchanged);
+        }
+        self.change(now, |change| {
+            // Sans version : aucun contenu n'est perdu, et l'historique est borné.
+            change.tx.put(&assigned)?;
+            change.log(EventKind::ItemUpdated, Some(id), None)
+        })?;
+        Ok(Saved::Updated)
     }
 
     /// Les secrets en usage d'un environnement, par nom de variable. `soon_days` : à partir de

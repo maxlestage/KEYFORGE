@@ -133,7 +133,7 @@ fn verrouiller_arrete_la_recherche_de_fuites() {
     let start = Instant::now();
     let search = thread::spawn({
         let session = session.clone();
-        move || session.check_leaks(list)
+        move || session.check_leaks(list, None)
     });
     thread::sleep(Duration::from_millis(50));
     session.lock().unwrap();
@@ -168,7 +168,7 @@ fn verrouiller_arrete_une_sauvegarde() {
     let film = dir.path().join("film.mov");
     std::fs::File::create(&film).unwrap().set_len(200 << 20).unwrap();
     let document = NewDocument { vault, mime: String::new(), title: String::new(), file_name: String::new() };
-    session.add_document(film, document).unwrap();
+    session.add_document(film, document, None).unwrap();
     let out = dir.path().join("sauvegarde");
     std::fs::create_dir(&out).unwrap();
     let request = BackupRequest {
@@ -202,6 +202,48 @@ fn verrouiller_arrete_une_sauvegarde() {
     assert!(session.damaged_documents(None).unwrap().is_empty());
 }
 
+/// Un long document, une longue liste : le verrouillage annoncé les arrête, le suivi montre où ils en sont.
+#[test]
+fn verrouiller_arrete_un_document_et_une_liste() {
+    let (dir, keys, first) = session();
+    let vault = first.vaults().unwrap()[0].id;
+    let mut generation = first.lock().unwrap();
+    let film = dir.path().join("film.mov");
+    std::fs::File::create(&film).unwrap().set_len(400 << 20).unwrap();
+    // Une liste assez longue pour durer : l'essai s'arrête bien avant la fin.
+    let list = dir.path().join("liste.txt");
+    std::fs::write(&list, "0000000000000000000000000000000000000000:1\n".repeat(4_000_000)).unwrap();
+    for (step, leaks) in [(OperationStep::Installing, false), (OperationStep::Reading, true)] {
+        let session = KeyForgeSession::open(dir.path().join("KeyForge"), keys.clone(), generation).unwrap();
+        let tracker = OperationTracker::new();
+        let work = thread::spawn({
+            let (session, tracker) = (session.clone(), Some(tracker.clone()));
+            let (film, list) = (film.clone(), list.clone());
+            move || {
+                if leaks {
+                    return session.check_leaks(list, tracker).map(|_| ());
+                }
+                let document = NewDocument {
+                    vault,
+                    mime: String::new(),
+                    title: String::new(),
+                    file_name: String::new(),
+                };
+                session.add_document(film, document, tracker).map(|_| ())
+            }
+        });
+        let start = Instant::now();
+        while tracker.progress().step != step || tracker.progress().done == 0 {
+            assert!(start.elapsed() < Duration::from_secs(60) && !work.is_finished(), "{step:?}");
+            thread::yield_now();
+        }
+        session.prepare_to_lock();
+        generation = session.lock().unwrap();
+        assert_eq!(code(work.join().unwrap()), Some(ErrorCode::Locked), "{step:?}");
+        assert_eq!(std::fs::read_dir(dir.path().join("KeyForge/blobs")).unwrap().count(), 0);
+    }
+}
+
 /// Le verrouillage annoncé à n'importe quel instant, pendant que d'autres tâches lisent le suivi et lancent
 /// des opérations : rien ne se bloque, et chacune finit bien ou dit `locked`, jamais « annulée ».
 #[test]
@@ -211,7 +253,7 @@ fn annoncer_le_verrouillage_a_tout_instant() {
     let film = dir.path().join("film.mov");
     std::fs::write(&film, vec![7; 1 << 20]).unwrap();
     let document = NewDocument { vault, mime: String::new(), title: String::new(), file_name: String::new() };
-    session.add_document(film, document).unwrap();
+    session.add_document(film, document, None).unwrap();
     let mut generation = session.lock().unwrap();
     for round in 0..40 {
         let session = KeyForgeSession::open(dir.path().join("KeyForge"), keys.clone(), generation).unwrap();

@@ -283,8 +283,9 @@ impl Session {
         Ok(records)
     }
 
-    /// Relit une sauvegarde `.keyforge` entière sans rien restaurer, et la marque vérifiée si
-    /// elle a été faite ici.
+    /// Relit une sauvegarde entière sans rien restaurer, et la marque vérifiée si elle a été faite ici.
+    /// Une sauvegarde de KeyForge 1 aussi : elle n'est jamais connue, et son aperçu ne dit ni taille, ni
+    /// empreinte.
     pub fn verify_backup(
         &mut self,
         path: &Path,
@@ -293,15 +294,20 @@ impl Session {
         now: Millis,
     ) -> Result<BackupVerification> {
         let info = inspect_backup(path)?;
-        if info.format != BackupFormat::KeyForge {
-            return Err(RecoveryError::NotABackup.into());
-        }
         check_cost(info.cost, limit)?;
         self.tracker().begin(Step::Reading, info.size)?;
-        let preview = verify_backup(self.tracker().reader(open_regular(path)?), phrase)?;
+        let (preview, subject) = match info.format {
+            BackupFormat::KeyForge => {
+                let preview = verify_backup(self.tracker().reader(open_regular(path)?), phrase)?;
+                let subject = preview.id;
+                (preview, Some(subject))
+            }
+            // Elle n'a pas d'identifiant : celui de l'aperçu est tiré pour l'occasion.
+            BackupFormat::KeyForge1 => (self.read_v1(path, phrase, limit, now)?.preview().clone(), None),
+        };
         let known = self.change(now, |change| {
             let known = mark_verified(change.tx, &preview, now)?;
-            change.log(EventKind::BackupVerified, Some(preview.id), None)?;
+            change.log(EventKind::BackupVerified, subject, None)?;
             Ok(known)
         })?;
         Ok(BackupVerification { preview, known })
@@ -324,6 +330,11 @@ impl Session {
             let file = self.tracker().reader(open_regular(path)?);
             return Ok(OpenBackup(read_backup(file, phrase, self.staging())?));
         }
+        Ok(OpenBackup(self.read_v1(path, phrase, limit, now)?))
+    }
+
+    /// Lit et vérifie en entier une sauvegarde de KeyForge 1. L'étape est déjà commencée.
+    fn read_v1(&self, path: &Path, phrase: &str, limit: KeyCost, now: Millis) -> Result<VerifiedBackup> {
         let home = self.engine()?.vaults().into_iter().next().ok_or_else(CoreError::not_found)?.clone();
         let text = read_regular(path, ImportLimits::FILE)?;
         let text = core::str::from_utf8(&text).map_err(|_| RecoveryError::NotABackup)?;
@@ -331,7 +342,9 @@ impl Session {
         self.tracker().check()?;
         let created_at = old.exported_at.unwrap_or(now);
         let import = old.into_import(&Target { vault: home.id, now })?;
-        Ok(OpenBackup(VerifiedBackup::from_legacy(home, import.items, created_at)?))
+        // Rien n'a compté ses octets, lus d'un coup.
+        self.tracker().advance(text.len())?;
+        Ok(VerifiedBackup::from_legacy(home, import.items, created_at)?)
     }
 
     /// Ce que restaurer cette sauvegarde changerait. N'écrit rien.
@@ -638,11 +651,15 @@ fn other_ids(engine: &VaultEngine) -> HashSet<Id> {
         engine.ids::<ShareSession>(),
         engine.ids::<BackupRecord>(),
         engine.ids::<Message>(),
-        vec![Settings::ID],
-        // Pris d'avance : une suppression doit toujours pouvoir y laisser sa trace.
-        (0..=SyncState::LAST_PART).map(SyncPart::id_of).collect(),
+        reserved_ids().collect(),
     ];
     kinds.into_iter().flatten().collect()
+}
+
+/// Les identifiants pris d'avance, même si rien n'y est encore : les réglages, et l'état de la
+/// synchronisation, où une suppression doit toujours pouvoir laisser sa trace.
+pub(crate) fn reserved_ids() -> impl Iterator<Item = Id> {
+    (0..=SyncState::LAST_PART).map(SyncPart::id_of).chain([Settings::ID])
 }
 
 /// Tous les identifiants pris : la base n'en a qu'un espace, tous types confondus.

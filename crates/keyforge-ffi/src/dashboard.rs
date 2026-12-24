@@ -4,9 +4,11 @@ use crate::backup::BackupRecord;
 use crate::error::Result;
 use crate::items::ItemKind;
 use crate::session::KeyForgeSession;
+use crate::tracking::OperationTracker;
 use crate::types::{Count, FilePath, Id, Millis};
 use keyforge_core::domain::Event;
 use keyforge_core::{CoreError, audit, guard};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 pub(crate) use keyforge_core::audit::KindCount;
@@ -300,6 +302,8 @@ pub enum EventKind {
     IdentityCreated,
     /// Identité remplacée.
     IdentityRotated,
+    /// Identité renommée.
+    IdentityUpdated,
     /// Identité révoquée.
     IdentityRevoked,
     /// Identité supprimée, avec ses clés.
@@ -526,15 +530,17 @@ impl KeyForgeSession {
 
     /// Compare les mots de passe à une liste d'empreintes que l'utilisateur a téléchargée lui-même.
     /// Rien n'est envoyé. Peut durer des minutes, pendant lesquelles les autres appels attendent :
-    /// `cancelLeakCheck` et `lock` l'arrêtent (`refused`).
-    pub fn check_leaks(&self, list: FilePath) -> Result<LeakReport> {
+    /// `cancelLeakCheck` et `lock` l'arrêtent (`refused`). `tracker` la suit, et l'arrête aussi
+    /// (`cancelled`).
+    #[uniffi::method(default(tracker = None))]
+    pub fn check_leaks(&self, list: FilePath, tracker: Option<Arc<OperationTracker>>) -> Result<LeakReport> {
         self.call(|session, _| {
             self.cancel.store(false, Ordering::SeqCst);
             // `lock` a pu passer juste avant la ligne précédente.
             if self.is_closing() {
                 return Err(CoreError::locked());
             }
-            session.check_leaks(&list, &self.cancel)
+            self.tracked(session, tracker, |session| session.check_leaks(&list, &self.cancel))
         })
     }
 

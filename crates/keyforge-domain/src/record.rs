@@ -445,6 +445,8 @@ pub enum EventKind {
     IdentityCreated,
     /// Identité remplacée.
     IdentityRotated,
+    /// Identité renommée.
+    IdentityUpdated,
     /// Identité révoquée.
     IdentityRevoked,
     /// Identité supprimée, avec ses clés.

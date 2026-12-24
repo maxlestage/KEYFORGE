@@ -247,6 +247,11 @@ impl KeyForgeSession {
         self.call(|session, now| session.import_certificate(&name, &certificate, private_key.as_ref(), now))
     }
 
+    /// Renomme une identité. Ses clés et son empreinte ne changent pas.
+    pub fn rename_identity(&self, id: Id, name: String) -> Result<()> {
+        self.call(|session, now| session.rename_identity(id, &name, now))
+    }
+
     /// La clé publique seule, dans le format qu'attendent les outils.
     pub fn identity_public_key(&self, id: Id) -> Result<String> {
         self.call(|session, _| session.identity_public_key(id))

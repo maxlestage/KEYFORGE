@@ -6,18 +6,19 @@ use keyforge_identity::passkey::{self, Flags};
 use keyforge_testkit::{NOW, api_secret, login, note};
 use proptest::prelude::*;
 
-const HOTP: &str =
+pub(super) const HOTP: &str =
     "otpauth://hotp/Banque:ada?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Banque&counter=0";
-const TOTP: &str = "otpauth://totp/Banque:ada?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Banque";
+pub(super) const TOTP: &str =
+    "otpauth://totp/Banque:ada?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Banque";
 
 /// L'app et l'extension, avec leur trousseau partagé.
-struct Phone {
-    app: TestSession,
-    snapshot: Vec<u8>,
-    deposits: Vec<Deposit>,
+pub(super) struct Phone {
+    pub(super) app: TestSession,
+    pub(super) snapshot: Vec<u8>,
+    pub(super) deposits: Vec<Deposit>,
 }
 
-fn phone() -> Phone {
+pub(super) fn phone() -> Phone {
     phone_of(session())
 }
 
@@ -27,22 +28,22 @@ fn phone_of(app: TestSession) -> Phone {
 }
 
 impl Phone {
-    fn add(&mut self, item: Item) -> Id {
+    pub(super) fn add(&mut self, item: Item) -> Id {
         let id = self.app.save(item);
         self.refresh();
         id
     }
 
-    fn refresh(&mut self) {
+    pub(super) fn refresh(&mut self) {
         self.snapshot = self.app.session.autofill_snapshot().unwrap();
     }
 
-    fn reader(&self) -> Autofill {
+    pub(super) fn reader(&self) -> Autofill {
         Autofill::open(&self.app.keys.autofill, &self.snapshot, &self.deposits).unwrap()
     }
 
     /// L'extension enregistre un identifiant.
-    fn save(&mut self, service: &str, username: &str, password: &str, now: Millis) {
+    pub(super) fn save(&mut self, service: &str, username: &str, password: &str, now: Millis) {
         let deposit = self.reader().save(&request(service, username, password), now).unwrap();
         self.deposits.extend(deposit);
     }
@@ -65,22 +66,22 @@ fn request(service: &str, username: &str, password: &str) -> SaveRequest {
     SaveRequest { service: service.into(), username: username.into(), password: password.into(), title: None }
 }
 
-fn site(name: &str) -> Destination {
+pub(super) fn site(name: &str) -> Destination {
     Destination::Services(vec![name.into()])
 }
 
-fn titles(entries: &[AutofillEntry]) -> Vec<&str> {
+pub(super) fn titles(entries: &[AutofillEntry]) -> Vec<&str> {
     entries.iter().map(|entry| entry.title.as_str()).collect()
 }
 
-fn with_otp(mut item: Item, uri: &str) -> Item {
+pub(super) fn with_otp(mut item: Item, uri: &str) -> Item {
     if let Payload::Login(login) = &mut item.payload {
         login.otp = Some(uri.into());
     }
     item
 }
 
-fn new_passkey(user: &str, handle: &[u8]) -> PasskeyRequest {
+pub(super) fn new_passkey(user: &str, handle: &[u8]) -> PasskeyRequest {
     PasskeyRequest {
         relying_party: "banque.fr".into(),
         username: user.into(),
@@ -120,8 +121,15 @@ fn l_instantane_ne_contient_que_le_necessaire() {
     let entry = value["entries"][0].as_object().unwrap();
     let mut fields: Vec<_> = entry.keys().map(String::as_str).collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["changed", "id", "otp", "passkeys", "password", "sites", "title", "username"]);
+    assert_eq!(
+        fields,
+        ["changed", "id", "otp", "passkeys", "password", "sites", "title", "updated", "username"]
+    );
     assert_eq!(entry["id"], id.to_string());
+    // Favorite, elle le dit, et rien de plus.
+    phone.app.session.set_favorite(&[id], true, NOW).unwrap();
+    let favorite = serde_json::to_value(&phone.app.session.autofill_entries().unwrap()[0]).unwrap();
+    assert_eq!((favorite.as_object().unwrap().len(), &favorite["favorite"]), (10, &true.into()));
     assert_eq!((value.as_object().unwrap().len(), &value["synced"]), (4, &false.into()));
 
     // Rien n'est lisible sans la clé, ni avec une autre clé de la session.
@@ -183,6 +191,37 @@ fn liste_par_site() {
     // iOS n'a rien dit du site : rien n'est suggéré.
     let blind = reader.list(Wanted::Password, &[], "");
     assert_eq!((blind.suggested.len(), blind.others.len()), (0, 5));
+}
+
+/// Les favorites d'abord, mais jamais devant l'entrée du site exact.
+#[test]
+fn favorites_en_tete() {
+    let mut phone = phone();
+    let home = phone.app.home();
+    let mut favorites = Vec::new();
+    for (title, url, favorite) in [
+        ("Alpha", "banque.fr", false),
+        ("Zeta", "banque.fr", true),
+        ("Autre", "login.banque.fr", false),
+        ("Sous-domaine", "login.banque.fr", true),
+        ("Blog", "blog.example", false),
+        ("Voyage", "voyage.example", true),
+    ] {
+        let id = phone.add(login(home, title, "ada", "p", url));
+        favorites.extend(favorite.then_some(id));
+    }
+    phone.app.session.set_favorite(&favorites, true, NOW).unwrap();
+    phone.refresh();
+    let list = phone.reader().list(Wanted::Password, &["banque.fr".into()], "");
+    assert_eq!(titles(&list.suggested), ["Zeta", "Alpha", "Sous-domaine", "Autre"]);
+    assert_eq!(titles(&list.others), ["Voyage", "Blog"]);
+    assert_eq!(list.others.iter().map(|entry| entry.favorite).collect::<Vec<_>>(), [true, false]);
+    // Un mot de passe changé par l'extension ne la déclasse pas.
+    phone.save("voyage.example", "ada", "neuf", later(1));
+    assert_eq!(
+        titles(&phone.reader().list(Wanted::Password, &[], "").others)[..2],
+        ["Sous-domaine", "Voyage"]
+    );
 }
 
 /// Un site ne reçoit jamais l'identifiant d'un autre domaine, même si l'extension le demande par

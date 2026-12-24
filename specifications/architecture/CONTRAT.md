@@ -87,7 +87,7 @@ ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
   dans la transaction qui le marque comme lu. Ni sauvegardé, ni synchronisé (§ 9).
 - `vectors/next/` fige un enregistrement de **chaque** type et chaque valeur des énumérations du domaine :
   une valeur ajoutée ou renommée fait échouer `keyforge-recovery/tests/golden.rs` tant qu'elle n'a pas ses
-  vecteurs.
+  vecteurs, dans un dossier à côté (`vectors/next-2/`…).
 - Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
   mémoire, coffre ouvert.
 
@@ -138,9 +138,12 @@ réglages restaurés repassent par `keyforge-privacy`. L'historique n'est écrit
 L'extension ne reçoit que le nécessaire : un **instantané** scellé par la clé de remplissage,
 dans le trousseau partagé, contenant pour chaque entrée active son identifiant, titre, sites, nom
 d'utilisateur, mot de passe et sa date (un dépôt plus ancien ne le cache pas), lien OTP et passkeys,
-et si la synchronisation est active (pour le drapeau BS des passkeys). Ni notes, ni documents, ni clés, ni identités, ni
-coffres. Ce qu'elle enregistre (nouvel identifiant, passkey, compteur) va dans une **boîte de
-dépôt** scellée par la même clé, que l'app verse dans le coffre à l'ouverture suivante.
+si elle est favorite (l'extension la met en tête, à site égal), la date de sa dernière modification (pour
+reprendre l'instantané, § 9), et si la synchronisation est active (pour le drapeau BS des passkeys). Ni
+notes, ni documents, ni clés, ni identités, ni coffres. `vectors/autofill/` fige l'instantané et les dépôts :
+un champ ajouté est facultatif à la lecture, sinon le format change de version. Ce qu'elle enregistre
+(nouvel identifiant, passkey, compteur) va dans une **boîte de dépôt** scellée par la même clé, que l'app
+verse dans le coffre à l'ouverture suivante.
 
 ## 8. API des crates
 
@@ -257,7 +260,11 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
 - **Chaque changement** est une transaction qui contient aussi l'événement du journal, et la trace
   de tout ce qu'elle a fait disparaître, trouvée en comparant l'avant et l'après : aucune opération
   n'a à y penser. Après elle, l'appelant range `generation()`.
-  Une action sur plusieurs entrées est entière ou nulle, avec une seule ligne de journal.
+  Une action sur plusieurs entrées est entière ou nulle, avec une seule ligne de journal ; `save_items`
+  en a une pour les entrées créées et une pour les modifiées.
+- **Sans version** : l'historique est borné, donc ce qui ne remplace aucun contenu n'y prend pas de place :
+  un état (favori, archive, corbeille), un code consommé (`use_recovery_code`) ou rendu
+  (`release_recovery_code`), un compteur, le projet et l'environnement d'un secret (`assign_secret`).
 - **Panne à la validation** : la session rouvre la base elle-même et rend l'issue réelle, `Ok` si le
   changement est sur le disque. Si elle ne peut pas la rouvrir, tout appel rend `NeedsReopen` :
   verrouiller et rouvrir.
@@ -304,6 +311,29 @@ l'extension n'écrivent jamais le même élément. `ingest(dépôts, autre clé,
 rend les identifiants traités, que l'app efface ensuite. Reverser un dépôt déjà versé ne change rien.
 Un mot de passe remplacé par l'extension passe par l'historique de l'entrée.
 
+**Reprendre un instantané** (app réinstallée, coffre abîmé ou mis de côté) :
+`import_autofill(clé, instantané, dépôts, coffre, now) -> AutofillImport`, à la demande de l'utilisateur et
+après la première fusion iCloud, comme une restauration. Identifiants, codes, passkeys et dépôts non rangés,
+en une transaction ; la refaire ne change rien. Altéré, d'un autre format ou trop gros (64 Mio, 100 000
+entrées), l'instantané est refusé en entier ; une entrée contraire aux règles du coffre, elle seule (`refused`),
+comme celle qu'un faux instantané répéterait jusqu'à chasser les vraies versions de l'historique.
+- Même identifiant : la version la plus récente est en place, l'autre dans l'historique. Un champ vide ne
+  remplace rien, un code qui manquait s'ajoute, un compteur ne recule jamais, la corbeille rend l'entrée. Ce
+  que l'instantané ignore (notes, champs, dossier) reste. Plus récent, il remet en place même un contenu que
+  l'historique avait déjà : l'utilisateur y était revenu.
+- Deux passkeys différentes sous un même identifiant deviennent deux entrées : dans un historique, une
+  passkey ne servirait pas. L'identifiant de la seconde se déduit des deux : deux appareils qui reprennent le
+  même instantané n'en font qu'une. Seul le nom affiché diffère : c'est la même passkey.
+- Autre identifiant, même compte (nom d'utilisateur, mot de passe, site et code ; ou passkey ; ou générateur) :
+  pas de doublon, et un compteur déposé avance celui du coffre. Mais si un dépôt change l'une des
+  deux, elles restent deux : chacune garde son contenu.
+- Une entrée créée porte la date de sa version, moins une milliseconde : la version entière qu'iCloud ou une
+  sauvegarde ramènerait ensuite l'emporte. Un instantané d'une version d'avant ne date que le mot de passe ;
+  sans même cette date, l'entrée est datée de 1970, sauf si elle a un compteur, qui ne doit pas reculer : à l'app
+  de taire une modification antérieure à la création. Aucune suppression d'avant ne la reprend.
+- `verified` : tout a été relu sur le disque et retrouvé. L'app n'efface l'ancien instantané qu'à la demande de
+  l'utilisateur, si `verified` est vrai et `refused` nul.
+
 ### Synchronisation
 `sync(clé, éléments, sources KeyForge 1, now) -> SyncReport` fusionne (§ 11) et applique tout en une
 transaction ; le rapport dit quoi publier et effacer dans le trousseau, ce qui a été ignoré, et si
@@ -319,10 +349,12 @@ l'instantané est à refaire. `leave_sync(now)` quand la clé a disparu du trous
   l'historique, d'où qu'elle vienne. Un simple changement d'état (favori, corbeille) n'est pas une version.
 - Revenir à une version passée rend le contenu, pas la place : coffre, favori, archivage, projet et
   environnement restent ceux d'aujourd'hui.
-- Une sauvegarde de KeyForge 1 s'ouvre par `open_backup` ; `import` la lit aussi, sans jamais rien
-  remplacer. Le calcul demandé par la phrase est borné par l'appelant ; `inspect_backup` le donne avant.
+- Une sauvegarde de KeyForge 1 s'ouvre par `open_backup` et se vérifie par `verify_backup`, jamais « connue »
+  ici ; `import` la lit aussi, sans jamais rien remplacer. Le calcul demandé par la phrase est borné par
+  l'appelant ; `inspect_backup` le donne avant.
 - `tracked(suivi, |session| …)` suit une sauvegarde, une vérification, une ouverture de sauvegarde, un
-  aperçu, une restauration ou une relecture des documents, et l'arrête depuis un autre fil, au bloc près
+  aperçu, une restauration, une relecture des documents, l'ajout, le remplacement ou la copie d'un document,
+  une recherche de fuites, et l'arrête depuis un autre fil, au bloc près
   (le calcul d'une phrase et la transaction vont à leur terme). Arrêtée, elle rend `Cancelled` et ne laisse
   rien : ni fichier partiel, ni restauration à moitié faite. Une restauration déjà validée est entière ;
   seule sa relecture s'arrête, et `verified` est faux.
@@ -336,9 +368,15 @@ l'instantané est à refaire. `leave_sync(now)` quand la clé a disparu du trous
   description ; son exemplaire chiffré reste à la charge de l'app. Un message en attente n'entre **pas** dans
   une sauvegarde : c'est du courrier en transit, dont le fichier manquerait. `BackupReport.waiting_messages`
   le dit, pour ranger d'abord ; une restauration n'y touche pas.
+- `accept_item` range une entrée reçue ; `accept_item_archived`, directement dans les archives, donc hors du
+  remplissage automatique (au pont : `acceptItem(…, archived:)`). `ContactSummary.exchange_fingerprint` est
+  celle que portent les messages d'un contact.
+- `rename_identity` ne change que le nom : ni clé, ni empreinte (`IdentityUpdated`).
 - Une identité ne s'efface pas tant qu'une entrée y renvoie, corbeille comprise ; le message dit laquelle des
   deux effacer. La clé privée d'une identité Brocolis ne s'exporte pas : elle ne voyage que dans
   une sauvegarde.
+- `reorder_environments` veut chaque environnement une seule fois : une liste périmée est refusée, et n'en
+  supprime aucun. `assign_secret` rattache une clé d'API à un environnement, ou l'en détache.
 - Effacer le journal y laisse une ligne, avec le nombre de lignes effacées.
 - La politique de confidentialité est dans les réglages. Le cœur ne vérifie aucune authentification :
   l'app la demande quand `requires_authentication` ou `change_requires_authentication` le dit.
@@ -436,6 +474,11 @@ rien refaire.
   fixe, le même sur tous les appareils. Une suppression l'emporte sur ce qui la précède, jamais sur ce
   qui la suit, et sa trace vit un an. Le contenu local remplacé va dans l'historique de l'entrée : rien
   n'est perdu sans recours. Fusionner deux fois ne change rien, dans n'importe quel ordre.
+- **Projets et secrets d'accord** : après la fusion, un projet a tous les environnements que citent ses secrets
+  hors de la corbeille (ceux qui manquent reviennent à la fin de sa liste), et un secret d'un projet supprimé
+  en est détaché. Renommer, retirer ou supprimer d'un côté pendant qu'un secret y arrive de l'autre ne le
+  cache donc jamais. Un projet supprimé ici mais dont l'élément est illisible n'est pas tenu pour supprimé. Le
+  nom, la description et l'ordre sont ceux de la dernière version du projet.
 - **Élément** : `version (1) ‖ numéro de clé (8) ‖ sceau`, clair complété à une puissance de deux d'au
   moins 1 Kio ; 512 Kio au plus, au-delà l'enregistrement reste local et c'est signalé. Le trousseau
   laisse voir le nombre d'éléments, le moment des changements et leur taille arrondie.
@@ -485,7 +528,9 @@ rien refaire.
   scellé sous elle et arrivé après se verse encore.
 - `<clé>.aside-<uuid>` : les clés d'un coffre mis de côté, copiées avec lui, celles d'un renouvellement
   interrompu comprises. L'instantané du remplissage est gardé aussi (`snapshot.aside-<uuid>`) : c'est
-  peut-être la dernière copie lisible des mots de passe. Tout part avec « Effacer le coffre mis de côté ».
+  peut-être la dernière copie lisible des mots de passe. Le dossier, les clés et l'instantané d'un même
+  coffre portent le même identifiant. Avec le verrouillage biométrique, ces clés rejoignent elles aussi la
+  Secure Enclave.
 - Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
   cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
   l'instantané **avant** de promouvoir les clés neuves.
@@ -496,11 +541,26 @@ rien refaire.
 - **Les vues ne parlent qu'à `VaultStore`** et à `AppSettings`. `VaultStore` appelle `VaultKeeper` dans
   une file à part, jamais sur le fil principal ; `VaultKeeper` seul touche au cœur, aux clés, au dossier,
   à l'échange avec l'extension et à iCloud.
+- **Ordre de la file** : une demande y entre avant que l'appelant ne reprenne la main. Une fermeture demandée
+  après une ouverture passe donc toujours après elle ; sans cette règle, le coffre resterait ouvert.
+- L'état affiché peut dater d'avant la dernière ouverture : ouvrir, créer ou remplacer le relit d'abord.
 - **Démarrage** (`Startup`, règles pures) : installation neuve, mise à jour depuis KeyForge 1, coffre
   fermé, ou coffre qui ne s'ouvre pas ; chaque état dit ce qu'il faut proposer. Déverrouiller ne crée
   jamais de coffre dans une installation neuve : c'est un choix. Un coffre illisible n'est remplacé qu'à
   la demande, et sa base est **mise de côté** (`KeyForge.aside-<uuid>`), jamais effacée. Avant de le
   remplacer, l'app essaie encore de l'ouvrir : une panne passagère ne coûte pas un coffre sain.
+- **Coffres mis de côté** (`AsideShelf`) : les lister, regarder dedans (noms et nombres, sur une copie jetable
+  `KeyForge.apercu-<uuid>`), y revenir, ou les effacer pour de bon. Chacun garde une note
+  (`mis-de-cote.json` : la date, et s'il s'ouvrait alors).
+  - Revenir à l'un met l'autre de côté : à aucun instant un coffre n'est sans dossier ou sans clés.
+    `KeyForge.return` note un retour commencé ; coupé, il se termine à l'ouverture suivante. Devenu
+    impossible avant que rien n'ait bougé, il s'oublie, et le coffre en place s'ouvre.
+  - Une note illisible à l'instant n'est pas une note absente : c'est une panne passagère.
+  - Aucun ne s'efface tant que le coffre en place est en panne.
+- **Remplacer** un coffre par une sauvegarde propose d'abord une archive complète. L'app ne la dit suffisante
+  que si elle contient tout ce que le coffre contient encore.
+- **Effacer le coffre** : d'abord les coffres de côté, l'instantané et les suggestions, puis la base, puis les
+  clés. Coupée en route, l'app ne se dit pas neuve tant qu'il reste de quoi lire un mot de passe.
 - **Reprise de KeyForge 1** : `KeyForge.upgrade`, à côté de la base, dit où elle en est. L'ancien coffre
   local et l'ancienne identité ne sont effacés que lors d'un autre lancement, après une nouvelle
   vérification par le cœur (`migrate_v1` rejouée, `verified`). Ce que l'utilisateur a accepté de ne pas

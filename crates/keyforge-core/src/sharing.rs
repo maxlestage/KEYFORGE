@@ -63,6 +63,9 @@ pub struct ContactSummary {
     pub created_at: Millis,
     /// Dernière modification.
     pub updated_at: Millis,
+    /// L'empreinte de sa seule clé d'échange, celle que portent ses messages
+    /// ([`Sender::exchange_fingerprint`]). `None` si son paquet est illisible.
+    pub exchange_fingerprint: Option<String>,
 }
 
 /// Ce que dit un paquet de clés collé, avant d'en faire quoi que ce soit.
@@ -569,7 +572,17 @@ impl Session {
     /// Range une entrée reçue dans un coffre ; rend son identifiant. Son contenu est gardé tel
     /// que reçu, même un code de validation que KeyForge ne sait pas lire.
     pub fn accept_item(&mut self, shared: &SharedItem, vault: Id, now: Millis) -> Result<Id> {
-        let item = shared.clone().into_item(vault, now)?;
+        self.store_shared(shared, vault, false, now)
+    }
+
+    /// [`Session::accept_item`], directement dans les archives : l'entrée n'est à aucun instant proposée par
+    /// le remplissage automatique, avant que l'utilisateur ne l'ait regardée.
+    pub fn accept_item_archived(&mut self, shared: &SharedItem, vault: Id, now: Millis) -> Result<Id> {
+        self.store_shared(shared, vault, true, now)
+    }
+
+    fn store_shared(&mut self, shared: &SharedItem, vault: Id, archived: bool, now: Millis) -> Result<Id> {
+        let item = Item { archived, ..shared.clone().into_item(vault, now)? };
         self.change(now, |change| {
             change.tx.put(&item)?;
             change.log(EventKind::ItemCreated, Some(item.id), None)
@@ -708,6 +721,9 @@ fn summary(contact: &Contact, sessions: &[ShareSession]) -> ContactSummary {
         last_message_at: own.map(|session| session.last_used_at).max(),
         created_at: contact.created_at,
         updated_at: contact.updated_at,
+        exchange_fingerprint: PublicBundle::from_bytes(&contact.bundle)
+            .ok()
+            .map(|bundle| bundle.exchange_fingerprint()),
     }
 }
 

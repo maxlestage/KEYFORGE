@@ -285,8 +285,9 @@ impl Session {
 
     /// Fait une opération longue sous le suivi `tracker`, qu'un autre fil peut lire ou arrêter :
     /// [`Session::create_backup`], [`Session::verify_backup`], [`Session::open_backup`],
-    /// [`Session::preview_restore`], [`Session::restore_backup`], [`Session::damaged_documents`]. Les
-    /// autres ne le regardent pas.
+    /// [`Session::preview_restore`], [`Session::restore_backup`], [`Session::damaged_documents`],
+    /// [`Session::add_document`], [`Session::replace_document`], [`Session::export_document`],
+    /// [`Session::export_document_version`], [`Session::check_leaks`]. Les autres ne le regardent pas.
     ///
     /// Arrêtée, l'opération échoue avec [`ErrorCode::Cancelled`] et rien n'a changé : ni fichier partiel,
     /// ni restauration à moitié faite.

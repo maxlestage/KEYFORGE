@@ -16,6 +16,7 @@ struct Main {
         await run("codes : TOTP, HOTP, codes de secours", validationCodes)
         await run("générateur et analyse", generator)
         await run("remplissage : instantané, dépôt, passkey", autofill)
+        await run("remplissage : reprendre un instantané", autofillImport)
         await run("sauvegarde et restauration", backupAndRestore)
         await run("documents, import, export", documentsAndTransfer)
         await run("reprise de KeyForge 1", migration)

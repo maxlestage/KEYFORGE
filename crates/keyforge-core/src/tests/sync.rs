@@ -1,13 +1,14 @@
 //! Plusieurs sessions sur disque qui échangent par un trousseau simulé.
 
 use super::documents::add;
+use crate::developer::NewSecret;
 use crate::session::Source;
 use crate::testing::disk::{Fault, FaultyDisk};
 use crate::testing::*;
 use crate::{
-    Autofill, BackupRequest, BackupScope, Cost, Deposit, ErrorCode, ImportOptions, KeyCost, PasskeyFlags,
-    PasskeyRequest, PlaintextFormat, Policy, Preference, SaveRequest, Session, SessionKeys, SyncElement,
-    SyncKey, SyncReason, SyncReport, V1Sources, VaultDetails,
+    Autofill, BackupRequest, BackupScope, Cost, Deposit, Environment, ErrorCode, ImportOptions, KeyCost,
+    PasskeyFlags, PasskeyRequest, PlaintextFormat, Policy, Preference, SaveRequest, Session, SessionKeys,
+    SyncElement, SyncKey, SyncReason, SyncReport, V1Sources, VaultDetails,
 };
 use keyforge_crypto::SymmetricKey;
 use keyforge_domain::*;
@@ -1148,4 +1149,71 @@ fn cout_pour_5000_entrees() {
         bytes.len(),
         t.session.sync_state().to_parts().unwrap().len()
     );
+}
+
+/// Ordre des environnements, affectations, renommages et suppressions, chacun de son côté.
+#[test]
+fn projets_changes_des_deux_cotes() {
+    let (mut account, mut phone, mut pad) = pair();
+    let project = phone.session.create_project("App", "", NOW).unwrap();
+    let secret = |t: &mut TestSession, name: &str, environment: &str, now| {
+        let new = NewSecret { vault: t.home(), environment, name, service: "", value: "v".into() };
+        t.session.add_secret(project, new, now).unwrap()
+    };
+    let key = secret(&mut phone, "CLE", "test", NOW);
+    account.settle(&mut [&mut phone, &mut pad], later(1));
+    let to = |name| Some(Environment { project, name });
+    let shown = |t: &TestSession| -> Vec<(String, usize)> {
+        let project = t.session.projects().unwrap().remove(0);
+        project.environments.into_iter().map(|e| (e.name, e.secrets)).collect()
+    };
+    let order = ["production", "test", "développement"].map(str::to_owned);
+    phone.session.reorder_environments(project, &order, later(10)).unwrap();
+    pad.session.assign_secret(key, to("production"), later(10)).unwrap();
+    account.settle(&mut [&mut phone, &mut pad], later(20));
+    for t in [&phone, &pad] {
+        let expected = [("production", 1), ("test", 0), ("développement", 0)];
+        assert_eq!(shown(t), expected.map(|(name, count)| (name.to_owned(), count)));
+    }
+
+    // Renommé ici pendant qu'un secret arrive là : aucun des deux ne disparaît de l'écran.
+    phone.session.rename_environment(project, "test", "recette", later(30)).unwrap();
+    let late = secret(&mut pad, "AUTRE", "test", later(31));
+    account.settle(&mut [&mut pad, &mut phone], later(40));
+    for t in [&phone, &pad] {
+        assert_eq!(
+            shown(t)[1..],
+            [("recette", 0), ("développement", 0), ("test", 1)].map(|(n, c)| (n.to_owned(), c))
+        );
+    }
+
+    // Affecté là pendant que le projet est supprimé ici : le secret reste, détaché.
+    phone.session.delete_project(project, later(50)).unwrap();
+    pad.session.assign_secret(late, to("production"), later(51)).unwrap();
+    account.settle(&mut [&mut pad, &mut phone], later(60));
+    for t in [&mut phone, &mut pad] {
+        assert!(t.session.projects().unwrap().is_empty());
+        let Payload::ApiSecret(kept) = t.session.item(late).unwrap().payload else { panic!() };
+        assert_eq!((kept.project, kept.value.expose()), (None, "v"));
+        assert_eq!(account.sync(t, later(70)), SyncReport::default());
+    }
+}
+
+/// Une identité ne voyage pas, son nom non plus ; un code de secours rendu, si.
+#[test]
+fn renommer_et_rendre_un_code() {
+    let (mut account, mut phone, mut pad) = pair();
+    let identity = phone.session.create_identity("Moi", crate::NewIdentityKind::Signing, NOW).unwrap();
+    let codes = vec![RecoveryCode { code: "aaaa".into(), used_at: None }];
+    let codes = Payload::Recovery(RecoveryCodes { service: String::new(), codes });
+    let id = phone.save(Item::new(phone.home(), "Secours", codes, NOW));
+    phone.session.use_recovery_code(id, None, later(1)).unwrap();
+    account.settle(&mut [&mut phone, &mut pad], later(2));
+    phone.session.rename_identity(identity, "Téléphone", later(3)).unwrap();
+    assert_eq!(account.sync(&mut phone, later(3)).sent, 0);
+    assert!(pad.session.identities().unwrap().is_empty());
+    assert_eq!(code(pad.session.use_recovery_code(id, None, later(4))), ErrorCode::NotUsable);
+    phone.session.release_recovery_code(id, 0, later(5)).unwrap();
+    account.settle(&mut [&mut phone, &mut pad], later(6));
+    assert_eq!(pad.session.use_recovery_code(id, None, later(7)).unwrap().expose(), "aaaa");
 }

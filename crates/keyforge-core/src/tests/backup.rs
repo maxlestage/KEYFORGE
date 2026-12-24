@@ -415,10 +415,33 @@ fn restaurer_une_sauvegarde_de_keyforge_1() {
         assert_eq!(info.cost.is_none(), name == "backup-v1.txt", "{name}");
         let backup = t.session.open_backup(&vector(name), &phrase, LIMIT, NOW).unwrap();
         assert!(backup.preview().items > 0);
+        // La vérifier la lit autant que l'ouvrir, sans rien changer au contenu du coffre.
+        let before = titles(&t.session);
+        let verified = t.session.verify_backup(&vector(name), &phrase, LIMIT, NOW).unwrap();
+        assert!(!verified.known, "aucune trace d'elle ici");
+        assert_eq!(
+            (verified.preview.items, &verified.preview.items_by_kind),
+            (backup.preview().items, &backup.preview().items_by_kind)
+        );
+        assert_eq!(titles(&t.session), before);
+        let last = t.session.journal().last().unwrap();
+        assert_eq!((last.kind, last.subject), (EventKind::BackupVerified, None));
         let report = t.session.restore_backup(&backup, Strategy::Replace, later(1)).unwrap();
         assert!(report.verified && report.changes.deleted.is_empty());
-        assert_eq!(code(t.session.verify_backup(&vector(name), &phrase, LIMIT, NOW)), ErrorCode::Unsupported);
     }
+    // Abîmée, ou sous une autre phrase, elle ne passe pas pour bonne.
+    let generation = t.session.generation();
+    let wrong = t.session.verify_backup(&vector("backup-v4.txt"), "pas la bonne", LIMIT, NOW);
+    assert_eq!(code(wrong), ErrorCode::WrongPassphrase);
+    let text = fs::read_to_string(vector("backup-v4.txt")).unwrap();
+    let cut = outside(&t, "coupée.txt", &text.as_bytes()[..text.len() * 3 / 4]);
+    assert!(t.session.verify_backup(&cut, &phrase, LIMIT, NOW).is_err());
+    let low = KeyCost { memory_kib: 1, passes: 1 };
+    assert_eq!(
+        code(t.session.verify_backup(&vector("backup-v4.txt"), &phrase, low, NOW)),
+        ErrorCode::Refused
+    );
+    assert_eq!(t.session.generation(), generation);
     t.session.item(kept).unwrap();
     let wrong = t.session.open_backup(&vector("backup-v4.txt"), "pas la bonne", LIMIT, NOW);
     assert_eq!(code(wrong), ErrorCode::WrongPassphrase);

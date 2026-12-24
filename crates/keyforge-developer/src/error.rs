@@ -34,6 +34,9 @@ pub enum DeveloperError {
     /// L'environnement contient encore des secrets.
     #[error("environnement non vide : {0} secret(s) à déplacer ou supprimer d'abord")]
     EnvironmentNotEmpty(usize),
+    /// L'ordre demandé n'a pas exactement les environnements du projet.
+    #[error("l'ordre doit citer chaque environnement du projet, une seule fois")]
+    IncompleteOrder,
     /// Un secret du même nom existe déjà dans cet environnement.
     #[error("un secret de ce nom existe déjà dans cet environnement")]
     DuplicateSecret,

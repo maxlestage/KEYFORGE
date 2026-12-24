@@ -28,15 +28,23 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const DOCUMENT: &[u8] = b"Un fichier confidentiel, factice.";
+
+/// Ce qui a été ajouté au domaine depuis `next` : une petite base par dossier, avec le nouveau seulement.
+const ADDED: [&str; 1] = ["next-2"];
 
 /// Une entrée que seul l'état de la synchronisation connaît.
 const ELSEWHERE: Id = Id::from_bytes([8; 16]);
 
 fn folder() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/next")
+}
+
+/// Un des dossiers de [`ADDED`].
+fn added(name: &str) -> PathBuf {
+    folder().with_file_name(name)
 }
 
 fn masters() -> MasterKeys {
@@ -111,7 +119,29 @@ fn each<T: DeserializeOwned + std::fmt::Debug>() -> Vec<T> {
 }
 
 fn expected() -> Value {
-    serde_json::from_slice(&fs::read(folder().join("expected.json")).unwrap()).unwrap()
+    expected_in(&folder())
+}
+
+fn expected_in(folder: &Path) -> Value {
+    serde_json::from_slice(&fs::read(folder.join("expected.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn les_ajouts_se_relisent() {
+    for folder in ADDED.map(added) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keyforge.redb");
+        fs::copy(folder.join("keyforge.redb"), &path).unwrap();
+        let expected = expected_in(&folder);
+        let generation = expected["generation"].as_u64();
+        let mut vault = VaultEngine::open(Store::open(&path).unwrap(), &masters(), generation).unwrap();
+        vault.verify().unwrap();
+        let expected = expected["records"].as_object().unwrap();
+        assert!(!expected.is_empty());
+        for (name, actual) in kinds().map(|kind| records(kind, &vault)) {
+            assert!(expected.get(name).is_none_or(|expected| covers(&actual, expected)), "{name}");
+        }
+    }
 }
 
 #[test]
@@ -150,8 +180,10 @@ fn la_base_se_relit() {
 #[test]
 fn chaque_valeur_a_ses_vecteurs() {
     let records = &expected()["records"];
+    let added = ADDED.map(|name| expected_in(&added(name)));
     let found = |kind: &str, place: &str| -> BTreeSet<String> {
-        let records = records[kind].as_array().unwrap().iter();
+        let added = added.iter().filter_map(|added| added["records"][kind].as_array()).flatten();
+        let records = records[kind].as_array().unwrap().iter().chain(added);
         records.map(|record| record.pointer(place).unwrap().as_str().unwrap().to_owned()).collect()
     };
     let unknown = || Value::from("?");
@@ -245,6 +277,29 @@ fn la_sauvegarde_se_relit() {
     assert_eq!(json!(contents.settings), expected["records"]["settings"][0]["values"]);
     let staged = backup.staged_files().unwrap();
     assert_eq!(staged.read(&contents.files[0]).unwrap().expose(), DOCUMENT);
+}
+
+/// Écrit le dernier dossier de [`ADDED`], une seule fois. Le suivant aura le sien.
+#[test]
+#[ignore = "écrit vectors/next-2, une fois pour toutes"]
+fn ecrire_les_ajouts() {
+    let folder = added("next-2");
+    assert!(!folder.exists(), "les vecteurs existent déjà et ne se refont pas");
+    let work = tempfile::tempdir().unwrap();
+    let path = work.path().join("keyforge.redb");
+    let mut device = Device::on(Store::create(&path).unwrap(), &masters());
+    let (id, subject) = (Id::from_bytes([1; 16]), Some(Id::from_bytes([2; 16])));
+    let event = Event { id, at: NOW, kind: EventKind::IdentityUpdated, subject, count: None };
+    device.vault.transaction(|tx| tx.put(&event)).unwrap();
+    let expected = json!({
+        "generation": device.vault.generation(),
+        "records": { "events": all::<Event>(&device.vault) },
+    });
+    device.vault.compact().unwrap();
+    device.vault.close().unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("expected.json"), serde_json::to_string_pretty(&expected).unwrap() + "\n").unwrap();
+    fs::copy(&path, folder.join("keyforge.redb")).unwrap();
 }
 
 /// Écrit les vecteurs. À lancer une seule fois par format, dans un dossier neuf :

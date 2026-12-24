@@ -40,6 +40,8 @@ pub struct AutofillEntry {
     pub username: String,
     /// Le nom d'hôte de son premier site lisible, en ASCII : un nom qui en imite un autre se voit.
     pub site: Option<String>,
+    /// Favorite.
+    pub favorite: bool,
 }
 
 /// Ce que le champ attend.
@@ -54,10 +56,11 @@ pub enum Wanted {
 /// Les entrées à proposer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AutofillList {
-    /// Celles du site demandé, les plus sûres d'abord.
+    /// Celles du site demandé, les plus sûres d'abord ; aussi sûres l'une que l'autre, les favorites
+    /// d'abord.
     pub suggested: Vec<AutofillEntry>,
-    /// Les autres, que l'utilisateur peut chercher. Les remplir demande son accord
-    /// ([`Destination::ChosenByUser`]).
+    /// Les autres, que l'utilisateur peut chercher, les favorites d'abord. Les remplir demande son
+    /// accord ([`Destination::ChosenByUser`]).
     pub others: Vec<AutofillEntry>,
 }
 
@@ -210,11 +213,12 @@ impl Autofill {
                     .chain(&entry.sites)
                     .any(|t| fold(t).contains(&text))
             })
-            .map(|entry| (fit(entry, &asked), fold(&entry.title), entry))
+            .map(|entry| ((fit(entry, &asked), entry.favorite), fold(&entry.title), entry))
             .collect();
+        // Le site d'abord : une favorite d'un autre sous-domaine ne passe pas devant la bonne entrée.
         found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (&a.1, a.2.id).cmp(&(&b.1, b.2.id))));
         let mut list = AutofillList::default();
-        for (fit, _, entry) in found {
+        for ((fit, _), _, entry) in found {
             let section = if fit == Fit::None { &mut list.others } else { &mut list.suggested };
             section.push(entry.into());
         }
@@ -461,8 +465,10 @@ impl Autofill {
                 self.add(item, title, new_login(site, username, password, Some(at)));
             }
             Action::Passkey { item, title, passkey, .. } => {
+                let favorite = self.entries.iter().any(|entry| entry.id == item && entry.favorite);
                 self.entries.retain(|entry| entry.id != item);
                 self.add(item, title, Payload::Passkey(passkey));
+                self.entries.iter_mut().filter(|e| e.id == item).for_each(|entry| entry.favorite = favorite);
             }
             Action::Counter { item, otp } => {
                 if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == item)
@@ -488,6 +494,7 @@ impl From<&Entry> for AutofillEntry {
             title: entry.title.clone(),
             username: entry.username.clone(),
             site: entry.hosts().next().map(|host| host.to_string()),
+            favorite: entry.favorite,
         }
     }
 }

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// Tous les types d'événements, dans l'ordre d'affichage. Un type ajouté au domaine empêche
 /// [`label`] de compiler : l'ajouter ici en même temps.
-pub const ALL_KINDS: [EventKind; 40] = [
+pub const ALL_KINDS: [EventKind; 41] = [
     EventKind::Unlocked,
     EventKind::UnlockFailed,
     EventKind::Locked,
@@ -25,6 +25,7 @@ pub const ALL_KINDS: [EventKind; 40] = [
     EventKind::Exported,
     EventKind::IdentityCreated,
     EventKind::IdentityRotated,
+    EventKind::IdentityUpdated,
     EventKind::IdentityRevoked,
     EventKind::IdentityDeleted,
     EventKind::ContactAdded,
@@ -102,6 +103,7 @@ pub fn category(kind: EventKind) -> Category {
         | EventKind::Exported => Category::Backup,
         EventKind::IdentityCreated
         | EventKind::IdentityRotated
+        | EventKind::IdentityUpdated
         | EventKind::IdentityRevoked
         | EventKind::IdentityDeleted
         | EventKind::ContactAdded
@@ -168,6 +170,7 @@ pub fn label(kind: EventKind) -> &'static str {
         EventKind::Exported => "Données exportées",
         EventKind::IdentityCreated => "Identité créée",
         EventKind::IdentityRotated => "Identité renouvelée",
+        EventKind::IdentityUpdated => "Identité modifiée",
         EventKind::IdentityRevoked => "Identité révoquée",
         EventKind::IdentityDeleted => "Identité supprimée",
         EventKind::ContactAdded => "Contact ajouté",

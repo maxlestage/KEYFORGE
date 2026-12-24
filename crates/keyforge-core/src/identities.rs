@@ -201,6 +201,20 @@ impl Session {
         Ok(identity.id)
     }
 
+    /// Renomme une identité, quel que soit son état. Ses clés, son empreinte et ce qu'elle a signé ne
+    /// changent pas ; son nom ne sort de l'appareil que si elle est partagée ou exportée.
+    pub fn rename_identity(&mut self, id: Id, name: &str, now: Millis) -> Result<()> {
+        let identity = self.identity_record(id)?;
+        if identity.name == name.trim() {
+            return Ok(());
+        }
+        let renamed = Identity { name: name.trim().to_owned(), ..identity };
+        self.change(now, |change| {
+            change.tx.put(&renamed)?;
+            change.log(EventKind::IdentityUpdated, Some(id), None)
+        })
+    }
+
     /// La clé publique seule, dans le format qu'attendent les outils : paquet Brocolis en
     /// base64, ligne `authorized_keys`, `[[KEYFORGE-PUB:v1:…]]` ou PEM.
     pub fn identity_public_key(&self, id: Id) -> Result<String> {

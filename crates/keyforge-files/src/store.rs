@@ -157,9 +157,20 @@ impl BlobStore {
     /// n'est parfois découvert qu'à son dernier bloc. En cas d'erreur, l'appelant doit jeter
     /// ce qu'il a reçu ; [`BlobStore::export_to_path`] s'en charge.
     pub fn export(&self, record: &FileRecord, writer: &mut (impl Write + ?Sized)) -> Result<()> {
+        self.export_tracked(record, writer, &Tracker::new())
+    }
+
+    /// [`BlobStore::export`], suivi : chaque bloc écrit avance l'étape en cours.
+    fn export_tracked(
+        &self,
+        record: &FileRecord,
+        writer: &mut (impl Write + ?Sized),
+        tracker: &Tracker,
+    ) -> Result<()> {
         let mut blob = self.open(record)?;
         while let Some(chunk) = blob.next_chunk()? {
             writer.write_all(&chunk)?;
+            tracker.advance(chunk.len())?;
         }
         Ok(writer.flush()?)
     }
@@ -168,7 +179,12 @@ impl BlobStore {
     /// dossier, renommé seulement une fois tout vérifié, effacé sinon : `path` contient le
     /// fichier entier, ou n'a pas changé. Un fichier déjà à cet endroit est remplacé.
     pub fn export_to_path(&self, record: &FileRecord, path: &Path) -> Result<()> {
-        write_atomically(path, |file| self.export(record, file))
+        self.export_to_path_tracked(record, path, &Tracker::new())
+    }
+
+    /// [`BlobStore::export_to_path`], suivi. Arrêté, il n'écrit rien.
+    pub fn export_to_path_tracked(&self, record: &FileRecord, path: &Path, tracker: &Tracker) -> Result<()> {
+        write_atomically(path, |file| self.export_tracked(record, file, tracker))
     }
 
     /// Un fichier entier en mémoire, pour un aperçu. [`READ_MAX`] octets au plus.

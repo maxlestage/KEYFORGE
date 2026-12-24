@@ -54,20 +54,34 @@ pub struct DamagedFile {
 #[uniffi::export]
 impl KeyForgeSession {
     /// Chiffre et range un fichier, et crée l'entrée qui le montre ; rend son identifiant.
-    /// L'original n'est pas touché.
-    pub fn add_document(&self, file: FilePath, document: NewDocument) -> Result<Id> {
-        self.call(|session, now| session.add_document(&file, &document, now))
+    /// L'original n'est pas touché. `tracker` le suit et l'arrête : il n'en reste alors rien.
+    #[uniffi::method(default(tracker = None))]
+    pub fn add_document(
+        &self,
+        file: FilePath,
+        document: NewDocument,
+        tracker: Option<Arc<OperationTracker>>,
+    ) -> Result<Id> {
+        self.call(|session, now| {
+            self.tracked(session, tracker, |session| session.add_document(&file, &document, now))
+        })
     }
 
     /// Remplace le fichier d'un document. L'ancien reste dans l'historique.
+    #[uniffi::method(default(tracker = None))]
     pub fn replace_document(
         &self,
         id: Id,
         file: FilePath,
         file_name: String,
         mime: String,
+        tracker: Option<Arc<OperationTracker>>,
     ) -> Result<SaveOutcome> {
-        self.call(|session, now| session.replace_document(id, &file, &file_name, &mime, now))
+        self.call(|session, now| {
+            self.tracked(session, tracker, |session| {
+                session.replace_document(id, &file, &file_name, &mime, now)
+            })
+        })
     }
 
     /// Le fichier d'un document. `damaged` s'il n'est pas dans KeyForge.
@@ -88,14 +102,23 @@ impl KeyForgeSession {
     }
 
     /// Déchiffre un document dans une copie de travail, **en clair**. À effacer avec
-    /// `clearExports` dès qu'elle a servi ; `lock` le fait aussi.
-    pub fn export_document(&self, id: Id) -> Result<FilePath> {
-        self.call(|session, now| session.export_document(id, now))
+    /// `clearExports` dès qu'elle a servi ; `lock` le fait aussi. `tracker` suit la copie et l'arrête :
+    /// rien n'en reste alors sur le disque.
+    #[uniffi::method(default(tracker = None))]
+    pub fn export_document(&self, id: Id, tracker: Option<Arc<OperationTracker>>) -> Result<FilePath> {
+        self.call(|session, now| self.tracked(session, tracker, |session| session.export_document(id, now)))
     }
 
     /// `exportDocument`, pour le fichier que l'entrée avait dans une version passée.
-    pub fn export_document_version(&self, revision: Id) -> Result<FilePath> {
-        self.call(|session, now| session.export_document_version(revision, now))
+    #[uniffi::method(default(tracker = None))]
+    pub fn export_document_version(
+        &self,
+        revision: Id,
+        tracker: Option<Arc<OperationTracker>>,
+    ) -> Result<FilePath> {
+        self.call(|session, now| {
+            self.tracked(session, tracker, |session| session.export_document_version(revision, now))
+        })
     }
 
     /// Efface toutes les copies de travail en clair : documents, exports, fichiers `.env`.

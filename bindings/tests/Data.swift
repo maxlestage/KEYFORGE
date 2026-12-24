@@ -74,6 +74,19 @@ import Foundation
     let version = try some(try session.revisions(id: id).first)
     let copy = try session.exportDocumentVersion(revision: version.id)
     try equal(try String(contentsOf: copy, encoding: .utf8), "un")
+    // Suivis, et arrêtés : rien ne reste.
+    let tracker = OperationTracker(), stopped = OperationTracker()
+    _ = try session.exportDocument(id: id, tracker: tracker)
+    try check(tracker.progress().step == .finished && tracker.progress().fraction == 1)
+    stopped.cancel()
+    let document = NewDocument(vault: vault, mime: "text/plain")
+    try fails(.cancelled) { try session.addDocument(file: first, document: document, tracker: stopped) }
+    try fails(.cancelled) { try session.exportDocument(id: id, tracker: stopped) }
+    try fails(.cancelled) { try session.exportDocumentVersion(revision: version.id, tracker: stopped) }
+    try fails(.cancelled) {
+        try session.replaceDocument(id: id, file: first, fileName: "a.txt", mime: "text/plain", tracker: stopped)
+    }
+    try equal(try session.active().count, 1)
     try session.clearExports()
     try check(!FileManager.default.fileExists(atPath: copy.path), "copie en clair effacée")
 
@@ -158,6 +171,10 @@ import Foundation
         file: folder.appendingPathComponent("backup-v4.txt"), phrase: SecretString(try some(secrets["phrase"])),
         limit: nil)
     try check(backup.preview().items > 0)
+    let verified = try session.verifyBackup(
+        file: folder.appendingPathComponent("backup-v4.txt"), phrase: SecretString(try some(secrets["phrase"])),
+        limit: nil)
+    try check(!verified.known && verified.preview.items == backup.preview().items)
 }
 
 @Sendable func projects(_ workspace: Workspace) throws {
@@ -166,6 +183,9 @@ import Foundation
     let project = try session.createProject(name: "Boutique")
     let names = try some(try session.projects().first).environments.map(\.name)
     try equal(names, ["développement", "test", "production"])
+    try session.reorderEnvironments(project: project, order: ["production", "test", "développement"])
+    try equal(try some(try session.projects().first).environments.first?.name, "production")
+    try fails(.invalid) { try session.reorderEnvironments(project: project, order: ["production"]) }
     let file = try Dotenv.parse(text: "export API_KEY='abc # d'\nVIDE=\nfaux\nPORT=80 # commentaire\n")
     try equal(file.names(), ["API_KEY", "PORT", "VIDE"])
     try equal(file.issues().map(\.line), [3])
@@ -187,6 +207,12 @@ import Foundation
     _ = try session.addSecret(
         project: project, secret: NewSecret(vault: vault, environment: "production", name: "API_KEY", value: "v"))
     try fails(.refused) { try session.removeEnvironment(project: project, name: "production") }
+    try fails(.alreadyExists) { try session.assignSecret(id: key, project: project, environment: "production") }
+    let other = try session.createProject(name: "Autre")
+    try equal(try session.assignSecret(id: key, project: other, environment: "test"), .updated)
+    try equal(try session.environmentSecrets(project: other, environment: "test").map(\.item.id), [key])
+    try equal(try session.assignSecret(id: key, project: nil), .updated)
+    try equal(try session.assignSecret(id: key, project: project, environment: "test"), .updated)
     try equal(try session.deleteProject(id: project), 5)
 }
 
@@ -205,6 +231,11 @@ import Foundation
     // SHA-1 de « azerty ».
     let list = try workspace.write("fuites.txt", "9CF95DACD226DCF43DA376CDB6CBBA7035218921:42\n")
     try equal(try session.checkLeaks(list: list).exposed, [LeakedPassword(item: id, seen: 42)])
+    let tracker = OperationTracker(), stopped = OperationTracker()
+    try equal(try session.checkLeaks(list: list, tracker: tracker).hashes, 1)
+    try equal(tracker.progress().done, tracker.progress().total)
+    stopped.cancel()
+    try fails(.cancelled) { try session.checkLeaks(list: list, tracker: stopped) }
 
     let journal = try session.journal(filter: JournalFilter(kinds: [.secretAccessed]))
     try equal(journal.map(\.subject), [id])

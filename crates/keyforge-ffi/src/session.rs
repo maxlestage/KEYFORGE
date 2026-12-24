@@ -196,8 +196,9 @@ impl KeyForgeSession {
     }
 
     /// Annonce un verrouillage, et revient aussitôt, sans attendre l'appel en cours : une sauvegarde, une
-    /// vérification, une ouverture de sauvegarde, une restauration ou une relecture des documents s'arrête
-    /// au lieu d'aller à son terme, comme toute autre qui commencerait ensuite. Rien n'en reste, et son
+    /// vérification, une ouverture de sauvegarde, une restauration, une relecture des documents, l'ajout ou
+    /// la copie d'un document, une recherche de fuites s'arrête au lieu d'aller à son terme, comme toute
+    /// autre qui commencerait ensuite. Rien n'en reste, et son
     /// appel échoue avec `locked`. Une restauration déjà écrite est entière, mais pas relue.
     ///
     /// Les autres appels marchent encore, le temps de finir. Puis `lock`, sans quoi cette session ne fera
@@ -327,6 +328,12 @@ impl KeyForgeSession {
         self.call(|session, now| session.save_item(item, now))
     }
 
+    /// `saveItem` pour plusieurs entrées, en une fois : toutes, ou aucune si une seule est refusée. Rend le
+    /// sort de chacune, dans l'ordre.
+    pub fn save_items(&self, items: Vec<Item>) -> Result<Vec<SaveOutcome>> {
+        self.call(|session, now| session.save_items(items, now))
+    }
+
     /// Met des entrées à la corbeille, d'où elles seront effacées après trente jours.
     pub fn trash(&self, ids: Vec<Id>) -> Result<Count> {
         self.call(|session, now| session.trash(&ids, now))
@@ -415,5 +422,10 @@ impl KeyForgeSession {
     /// valable.
     pub fn use_recovery_code(&self, id: Id, index: Option<Count>) -> Result<SecretString> {
         self.call(|session, now| session.use_recovery_code(id, index, now))
+    }
+
+    /// Rend de nouveau valable un code de secours coché par erreur. Ne crée pas de version.
+    pub fn release_recovery_code(&self, id: Id, index: Count) -> Result<()> {
+        self.call(|session, now| session.release_recovery_code(id, index, now))
     }
 }

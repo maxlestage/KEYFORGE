@@ -292,6 +292,20 @@ impl KeyForgeSession {
         self.call(|session, now| session.remove_environment(project, &name, now))
     }
 
+    /// Range les environnements d'un projet dans l'ordre choisi. `order` les cite tous, une seule fois ;
+    /// sinon, `invalid`.
+    pub fn reorder_environments(&self, project: Id, order: Vec<String>) -> Result<()> {
+        self.call(|session, now| session.reorder_environments(project, &order, now))
+    }
+
+    /// Rattache une clé d'API à un environnement d'un projet, où qu'elle soit maintenant. `project` absent :
+    /// l'en détache, et `environment` ne sert pas. Ne crée pas de version.
+    #[uniffi::method(default(environment = ""))]
+    pub fn assign_secret(&self, id: Id, project: Option<Id>, environment: String) -> Result<SaveOutcome> {
+        let destination = project.map(|project| Environment { project, name: &environment });
+        self.call(|session, now| session.assign_secret(id, destination, now))
+    }
+
     /// Les secrets en usage d'un environnement, par nom. `soon_days` : à partir de quand une
     /// échéance est proche.
     #[uniffi::method(default(soon_days = 30))]

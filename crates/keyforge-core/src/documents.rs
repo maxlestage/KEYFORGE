@@ -96,9 +96,9 @@ impl Session {
             let same = (&old.sha256, old.size, &old.file_name, &old.mime)
                 == (&file.sha256, file.size, &file.file_name, &file.mime);
             // Le même fichier, donné à nouveau, répare celui qui est endommagé.
-            same && self.blobs().verify(&old).is_ok()
+            same && self.blobs().verify_tracked(&old, self.tracker()).is_ok()
         });
-        if same {
+        if same && !self.tracker().is_cancelled() {
             let _ = self.sweep();
             return Ok(Saved::Unchanged);
         }
@@ -163,13 +163,19 @@ impl Session {
     fn import_file(&self, path: &Path, vault: Id, name: &str, mime: &str, now: Millis) -> Result<FileRecord> {
         let of_path = path.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
         let name = if name.trim().is_empty() { &*of_path } else { name };
-        Ok(self.blobs().import(&mut open_regular(path)?, NewFile::new(vault, name, mime, now))?)
+        let source = open_regular(path)?;
+        self.tracker().begin(Step::Installing, source.metadata()?.len())?;
+        let mut source = self.tracker().reader(source);
+        Ok(self.blobs().import(&mut source, NewFile::new(vault, name, mime, now))?)
     }
 
     fn save_document(&mut self, file: &FileRecord, item: Item, now: Millis) -> Result<Saved> {
-        let saved = self.change(now, |change| {
-            change.tx.put(file)?;
-            change.save_item(item)
+        // Dernier moment pour l'arrêter : le fichier est rangé, l'entrée pas encore.
+        let saved = self.tracker().check().map_err(CoreError::from).and_then(|()| {
+            self.change(now, |change| {
+                change.tx.put(file)?;
+                change.save_item(item)
+            })
         });
         if saved.is_err() {
             let _ = self.sweep();
@@ -189,7 +195,9 @@ impl Session {
     fn export_file(&mut self, item: &Item, now: Millis) -> Result<PathBuf> {
         let file = self.file_of(item)?;
         self.export_copy(&file.file_name, Some(item.id), None, now, |session, path| {
-            Ok(session.blobs().export_to_path(&file, path)?)
+            let tracker = session.tracker();
+            tracker.begin(Step::Writing, file.size)?;
+            Ok(session.blobs().export_to_path_tracked(&file, path, tracker)?)
         })
     }
 

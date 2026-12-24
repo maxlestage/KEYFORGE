@@ -46,6 +46,10 @@ pub struct ContactSummary {
     pub created_at: Millis,
     /// Dernière modification.
     pub updated_at: Millis,
+    /// L'empreinte de sa seule clé d'échange : celle de l'expéditeur de ses messages. `nil` si son paquet
+    /// est illisible.
+    #[uniffi(default)]
+    pub exchange_fingerprint: Option<String>,
 }
 
 /// Un paquet de clés lu, sans rien changer.
@@ -421,9 +425,17 @@ impl KeyForgeSession {
         self.call(|session, now| session.settle_message(id, now))
     }
 
-    /// Range une entrée reçue dans un coffre ; rend son identifiant.
-    pub fn accept_item(&self, item: SharedItem, vault: Id) -> Result<Id> {
-        self.call(|session, now| session.accept_item(&item, vault, now))
+    /// Range une entrée reçue dans un coffre ; rend son identifiant. `archived` : directement dans les
+    /// archives, donc jamais proposée par le remplissage automatique tant que l'utilisateur ne l'en sort pas.
+    #[uniffi::method(default(archived = false))]
+    pub fn accept_item(&self, item: SharedItem, vault: Id, archived: bool) -> Result<Id> {
+        self.call(|session, now| {
+            if archived {
+                session.accept_item_archived(&item, vault, now)
+            } else {
+                session.accept_item(&item, vault, now)
+            }
+        })
     }
 
     /// Fait d'un fichier reçu un document du coffre. `blob` est le fichier chiffré joint au message.
