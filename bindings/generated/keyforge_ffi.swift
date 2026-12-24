@@ -8047,6 +8047,10 @@ public struct GeneratorLimits: Equatable, Hashable {
      * La taille d'un groupe.
      */
     public var recoveryGroupLength: Bounds
+    /**
+     * Le nombre d'UUID.
+     */
+    public var uuidCount: Bounds
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -8077,7 +8081,10 @@ public struct GeneratorLimits: Equatable, Hashable {
          */recoveryGroups: Bounds,
         /**
          * La taille d'un groupe.
-         */recoveryGroupLength: Bounds) {
+         */recoveryGroupLength: Bounds,
+        /**
+         * Le nombre d'UUID.
+         */uuidCount: Bounds) {
         self.passwordLength = passwordLength
         self.passphraseWords = passphraseWords
         self.pinLength = pinLength
@@ -8087,6 +8094,7 @@ public struct GeneratorLimits: Equatable, Hashable {
         self.recoveryCodes = recoveryCodes
         self.recoveryGroups = recoveryGroups
         self.recoveryGroupLength = recoveryGroupLength
+        self.uuidCount = uuidCount
     }
 
 
@@ -8113,7 +8121,8 @@ public struct FfiConverterTypeGeneratorLimits: FfiConverterRustBuffer {
                 tokenBytes: FfiConverterTypeBounds.read(from: &buf),
                 recoveryCodes: FfiConverterTypeBounds.read(from: &buf),
                 recoveryGroups: FfiConverterTypeBounds.read(from: &buf),
-                recoveryGroupLength: FfiConverterTypeBounds.read(from: &buf)
+                recoveryGroupLength: FfiConverterTypeBounds.read(from: &buf),
+                uuidCount: FfiConverterTypeBounds.read(from: &buf)
         )
     }
 
@@ -8127,6 +8136,7 @@ public struct FfiConverterTypeGeneratorLimits: FfiConverterRustBuffer {
         FfiConverterTypeBounds.write(value.recoveryCodes, into: &buf)
         FfiConverterTypeBounds.write(value.recoveryGroups, into: &buf)
         FfiConverterTypeBounds.write(value.recoveryGroupLength, into: &buf)
+        FfiConverterTypeBounds.write(value.uuidCount, into: &buf)
     }
 }
 
@@ -16751,21 +16761,45 @@ public func FfiConverterTypeUnreadableKeyForge1Source_lift(_ buf: RustBuffer) th
 
 
 /**
- * Un UUID.
+ * Des UUID, un par ligne.
  */
 public struct UuidRecipe: Equatable, Hashable {
     /**
      * La version.
      */
     public var version: UuidVersion
+    /**
+     * Le nombre d'UUID.
+     */
+    public var count: UInt32
+    /**
+     * En majuscules.
+     */
+    public var uppercase: Bool
+    /**
+     * Avec ses quatre tirets.
+     */
+    public var hyphens: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(
         /**
          * La version.
-         */version: UuidVersion) {
+         */version: UuidVersion,
+        /**
+         * Le nombre d'UUID.
+         */count: UInt32 = UInt32(1),
+        /**
+         * En majuscules.
+         */uppercase: Bool = false,
+        /**
+         * Avec ses quatre tirets.
+         */hyphens: Bool = true) {
         self.version = version
+        self.count = count
+        self.uppercase = uppercase
+        self.hyphens = hyphens
     }
 
 
@@ -16784,12 +16818,18 @@ public struct FfiConverterTypeUuidRecipe: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UuidRecipe {
         return
             try UuidRecipe(
-                version: FfiConverterTypeUuidVersion.read(from: &buf)
+                version: FfiConverterTypeUuidVersion.read(from: &buf),
+                count: FfiConverterUInt32.read(from: &buf),
+                uppercase: FfiConverterBool.read(from: &buf),
+                hyphens: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: UuidRecipe, into buf: inout [UInt8]) {
         FfiConverterTypeUuidVersion.write(value.version, into: &buf)
+        FfiConverterUInt32.write(value.count, into: &buf)
+        FfiConverterBool.write(value.uppercase, into: &buf)
+        FfiConverterBool.write(value.hyphens, into: &buf)
     }
 }
 

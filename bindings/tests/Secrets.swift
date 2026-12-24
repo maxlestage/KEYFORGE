@@ -66,6 +66,10 @@ import Foundation
     try equal(phrase.value.value.split(separator: ".").count, 6)
     try equal(passphraseWords().count, 1024)
     try fails(.invalid) { try forgeSecret(recipe: .template(TemplateRecipe(pattern: "abc"))) }
+    let uuids = try forgeSecret(recipe: .uuid(UuidRecipe(version: .v7, count: 900, uppercase: true, hyphens: false)))
+    let lines = uuids.value.value.split(separator: "\n")
+    try equal(lines.count, Int(limits.uuidCount.max))
+    try check(lines.allSatisfy { $0.count == 32 && $0.allSatisfy { "0123456789ABCDEF".contains($0) } })
 
     let weak = try reviewPassword(password: "azerty")
     try check(weak.strength.level == .veryWeak && !weak.suggestions.isEmpty)

@@ -143,10 +143,20 @@ final class ScreenshotTests: XCTestCase {
         ])
         stage.generator.mode = .recoveryCodes
         try await shoot(stage, [shot("generer-secours", GeneratorView())])
+        stage.generator.uuid.count = 4
+        stage.generator.mode = .uuid
+        try await shoot(stage, [shot("generer-uuid", GeneratorView(), size: Self.tall)])
+        // Chaque mode montre son curseur.
+        for info in secretModes() {
+            stage.generator.mode = info.mode
+            try await shoot(stage, [shot("options-\(info.mode)", ToolScroll { GeneratorOptionsCard() }, styles: [.light])])
+        }
         stage.generator.mode = .template
         try await shoot(stage, [
             shot("generer-modele", GeneratorView()), shot("generer-modele", GeneratorView(), size: Self.tall, isLarge: true),
         ])
+        stage.generator.template.isWritten = true
+        try await shoot(stage, [shot("options-modele-ecrit", ToolScroll { GeneratorOptionsCard() }, styles: [.light])])
     }
 
     /// Développeur et Récupération.

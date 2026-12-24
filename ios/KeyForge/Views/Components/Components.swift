@@ -272,6 +272,8 @@ struct SecretText: View {
     /// Des points à la place du secret : VoiceOver le dit au lieu de les compter.
     var isMasked = false
     var font: Font = .system(.title2, design: .monospaced).weight(.semibold)
+    /// Brouille les caractères un instant quand le secret change.
+    var isAnimated = true
     @State private var shown: [Character] = []
     @State private var task: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -296,7 +298,7 @@ struct SecretText: View {
     private func scramble(to target: String) {
         task?.cancel()
         let final = Array(target)
-        guard !reduceMotion, final.count <= 140 else {
+        guard isAnimated, !reduceMotion, final.count <= 140 else {
             shown = final
             return
         }

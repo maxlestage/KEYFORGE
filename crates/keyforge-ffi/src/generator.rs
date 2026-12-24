@@ -181,11 +181,20 @@ pub enum UuidVersion {
     V7,
 }
 
-/// Un UUID.
+/// Des UUID, un par ligne.
 #[uniffi::remote(Record)]
 pub struct UuidRecipe {
     /// La version.
     pub version: UuidVersion,
+    /// Le nombre d'UUID.
+    #[uniffi(default = 1)]
+    pub count: u32,
+    /// En majuscules.
+    #[uniffi(default = false)]
+    pub uppercase: bool,
+    /// Avec ses quatre tirets.
+    #[uniffi(default = true)]
+    pub hyphens: bool,
 }
 
 /// Un modèle personnalisé (`XXXXX-XXXXX`).
@@ -367,6 +376,8 @@ pub struct GeneratorLimits {
     pub recovery_groups: Bounds,
     /// La taille d'un groupe.
     pub recovery_group_length: Bounds,
+    /// Le nombre d'UUID.
+    pub uuid_count: Bounds,
 }
 
 /// Les bornes de chaque recette, pour les curseurs.
@@ -382,6 +393,7 @@ pub fn generator_limits() -> GeneratorLimits {
         recovery_codes: RecoveryCodesRecipe::COUNT.into(),
         recovery_groups: RecoveryCodesRecipe::GROUPS.into(),
         recovery_group_length: RecoveryCodesRecipe::GROUP_LENGTH.into(),
+        uuid_count: UuidRecipe::COUNT.into(),
     }
 }
 

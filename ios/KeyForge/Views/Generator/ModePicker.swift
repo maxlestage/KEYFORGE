@@ -6,6 +6,7 @@ struct ModePicker: View {
     @Environment(GeneratorModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var cellHeight: CGFloat = 62
+    @ScaledMetric(relativeTo: .footnote) private var symbolHeight: CGFloat = 18
     @Namespace private var selection
 
     private static let modes = secretModes()
@@ -36,7 +37,7 @@ struct ModePicker: View {
     }
 
     private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4, alignment: .top), count: 3), spacing: 4) {
             ForEach(Self.modes, id: \.mode) { cell($0) }
         }
         .padding(5)
@@ -51,14 +52,16 @@ struct ModePicker: View {
             withAnimation(.spring(response: 0.4, dampingFraction: 0.78)) { model.mode = info.mode }
         } label: {
             VStack(spacing: 5) {
-                Image(systemName: info.mode.symbol)
+                // Une hauteur commune : sur une rangée, icônes et noms restent alignés.
+                Image(systemName: info.mode.symbol).frame(height: symbolHeight)
                 // Deux lignes : « Mot de passe » passe à la ligne entre deux mots plutôt que de rétrécir.
                 Text(info.shortTitle).lineLimit(2).multilineTextAlignment(.center)
             }
             .font(.footnote.weight(.semibold))
             .foregroundStyle(isSelected ? Color.onAccent : Color.textSecondary)
             .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, minHeight: cellHeight)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: cellHeight, alignment: .top)
             .background {
                 if isSelected {
                     RoundedRectangle(cornerRadius: Theme.corner - 5, style: .continuous)

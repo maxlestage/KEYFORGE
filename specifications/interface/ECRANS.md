@@ -28,7 +28,7 @@ l'analyse d'un mot de passe, dans Générer.
 | Module | Écrans | Action principale |
 |---|---|---|
 | **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, historique d'une entrée, gestion des coffres, actions en lot | ajouter |
-| **Générateur** | tous les modes, profils, longueur, historique de séance, analyse d'un mot de passe | copier, enregistrer |
+| **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils, historique de séance, analyse d'un mot de passe | copier, enregistrer |
 | **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture | créer |
 | **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR ou lien, codes de secours à cocher | copier le code |
 | **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |

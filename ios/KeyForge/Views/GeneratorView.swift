@@ -8,6 +8,7 @@ struct GeneratorView: View {
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var pinSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .title3) private var listHeight: CGFloat = 170
 
     @State private var spin = 0.0
     @State private var copied = 0
@@ -34,9 +35,10 @@ struct GeneratorView: View {
                         ModePicker().entrance(delay: 0.05)
                         secretCard.entrance(delay: 0.1)
                         actions.entrance(delay: 0.15)
-                        brocolisCard.entrance(delay: 0.18)
-                        shortcuts.entrance(delay: 0.19)
-                        GeneratorOptionsCard().entrance(delay: 0.2)
+                        // Près du mode et du secret : chaque mode se règle, et cela se voit sans chercher.
+                        GeneratorOptionsCard().entrance(delay: 0.17)
+                        brocolisCard.entrance(delay: 0.19)
+                        shortcuts.entrance(delay: 0.21)
                         history.entrance(delay: 0.25)
                     }
                     .padding(.horizontal, 20)
@@ -155,15 +157,40 @@ struct GeneratorView: View {
     private var secretFont: Font {
         switch model.secret.mode {
         case .pin: .system(size: pinSize, weight: .bold, design: .monospaced)
+        // Plusieurs : assez petits pour tenir chacun sur sa ligne.
+        case .uuid where model.uuid.count > 1: .system(.footnote, design: .monospaced).weight(.semibold)
         case .apiKey, .token, .recoveryCodes, .uuid: .system(.title3, design: .monospaced).weight(.semibold)
         default: .system(.title2, design: .monospaced).weight(.semibold)
         }
     }
 
-    private var secretContents: some View {
-        VStack(spacing: 18) {
+    /// Une liste défile dans une hauteur fixe : en ajouter un ne pousse pas le curseur sous le doigt.
+    @ViewBuilder
+    private var secretText: some View {
+        switch model.secret.mode {
+        case .recoveryCodes, .uuid:
+            let lines = model.secret.value.value.components(separatedBy: "\n")
+            ScrollView {
+                // Un texte par ligne : replié sur deux, chacun se distingue encore du suivant.
+                VStack(spacing: 10) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        SecretText(value: line, font: secretFont, isAnimated: lines.count <= 4)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: listHeight)
+            }
+            .scrollIndicators(.visible)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: listHeight)
+        default:
             SecretText(value: model.secret.value.value, font: secretFont)
                 .frame(maxWidth: .infinity, minHeight: 90)
+        }
+    }
+
+    private var secretContents: some View {
+        VStack(spacing: 18) {
+            secretText
                 .padding(.top, 6)
                 .overlay { SparkBurst(trigger: copied) }
 

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Les réglages du mode choisi.
+/// Les réglages du mode choisi : son curseur d'abord, le reste ensuite.
 struct GeneratorOptionsCard: View {
     @Environment(GeneratorModel.self) private var model
 
@@ -56,13 +56,7 @@ struct GeneratorOptionsCard: View {
         @Bindable var model = model
         LengthSlider(title: "Nombre de mots", value: $model.passphrase.wordCount, range: PassphraseOptions.wordRange, unit: "mots")
         line
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Séparateur").font(.subheadline.weight(.medium))
-            Picker("Séparateur", selection: $model.passphrase.separator) {
-                ForEach(PassphraseSeparator.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-        }
+        separator($model.passphrase.separator)
         OptionToggle(title: "Capitaliser", detail: "Chaque mot commence par une majuscule", isOn: $model.passphrase.capitalize)
         OptionToggle(title: "Ajouter un chiffre", detail: "Un chiffre au hasard dans un mot", isOn: $model.passphrase.includeNumber)
         note("Liste de \(Self.words) mots français\u{A0}: \(Int(log2(Double(Self.words)))) bits par mot.")
@@ -89,17 +83,19 @@ struct GeneratorOptionsCard: View {
     @ViewBuilder
     private var apiKey: some View {
         @Bindable var model = model
-        TextOption(title: "Préfixe", text: $model.apiKey.prefix, hint: "key_")
-        choice("Alphabet", $model.apiKey.alphabet)
         LengthSlider(title: "Partie aléatoire", value: $model.apiKey.length, range: ApiKeyOptions.lengthRange, unit: "caractères")
+        line
+        choice("Alphabet", $model.apiKey.alphabet)
+        TextOption(title: "Préfixe", text: $model.apiKey.prefix, hint: "key_")
         note("Le préfixe dit à quoi sert la clé. Il est public, et ne compte pas dans la robustesse.")
     }
 
     @ViewBuilder
     private var token: some View {
         @Bindable var model = model
-        choice("Écriture", $model.token.encoding)
         LengthSlider(title: "Octets aléatoires", value: $model.token.bytes, range: TokenOptions.bytesRange, unit: "octets")
+        line
+        choice("Écriture", $model.token.encoding)
         note("Pour une session, un webhook, une clé de signature\u{A0}: 32 octets suffisent partout.")
     }
 
@@ -112,6 +108,7 @@ struct GeneratorOptionsCard: View {
             title: "Taille d'un groupe", value: $model.recoveryCodes.groupLength,
             range: RecoveryCodesOptions.groupLengthRange, unit: "caractères"
         )
+        line
         choice("Alphabet", $model.recoveryCodes.alphabet)
         note("Un code par ligne, chacun utilisable une fois. La robustesse affichée est celle d'un seul code.")
     }
@@ -119,7 +116,12 @@ struct GeneratorOptionsCard: View {
     @ViewBuilder
     private var uuid: some View {
         @Bindable var model = model
+        LengthSlider(title: "Nombre d'UUID", value: $model.uuid.count, range: UuidOptions.countRange, unit: "UUID")
+        line
         choice("Version", $model.uuid.version)
+        OptionToggle(title: "Majuscules", detail: "A–F au lieu de a–f", isOn: $model.uuid.uppercase)
+        OptionToggle(title: "Tirets", detail: "En cinq groupes\u{A0}: 8-4-4-4-12", isOn: $model.uuid.hyphens)
+        if model.uuid.count > 1 { note("Un UUID par ligne. La robustesse affichée est celle d'un seul.") }
         note(model.uuid.version == .v4
             ? "Entièrement aléatoire. Un UUID sert à nommer sans doublon, plutôt qu'à protéger."
             : "Commence par la date du tirage, que tout le monde peut lire\u{A0}: pratique pour trier, à éviter comme secret.")
@@ -128,8 +130,21 @@ struct GeneratorOptionsCard: View {
     @ViewBuilder
     private var template: some View {
         @Bindable var model = model
-        TextOption(title: "Modèle", text: $model.template.pattern, hint: "XXXXX-XXXXX")
+        if model.template.isWritten {
+            TextOption(title: "Modèle", text: $model.template.written, hint: "XXXXX-XXXXX")
+            legend
+        } else {
+            LengthSlider(title: "Nombre de groupes", value: $model.template.groups.count, range: TemplateGroups.countRange, unit: "groupes")
+            LengthSlider(title: "Taille d'un groupe", value: $model.template.groups.length, range: TemplateGroups.lengthRange, unit: "caractères")
+            line
+            choice("Caractères", $model.template.groups.draw)
+            if model.template.groups.count > 1 { separator($model.template.groups.separator) }
+        }
         OptionToggle(title: "Exclure les caractères ambigus", detail: "0 O o 1 l I |", isOn: $model.template.excludeAmbiguous)
+        OptionToggle(title: "Écrire le modèle", detail: "Un format à vous, comme AAA-999-xxxx", isOn: $model.template.isWritten)
+    }
+
+    private var legend: some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(TemplateOptions.legend, id: \.symbol) { entry in
@@ -147,6 +162,16 @@ struct GeneratorOptionsCard: View {
             .padding(.top, 10)
         } label: {
             Text("Ce que chaque caractère tire").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+        }
+    }
+
+    private func separator(_ selection: Binding<PassphraseSeparator>) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Séparateur").font(.subheadline.weight(.medium))
+            Picker("Séparateur", selection: selection) {
+                ForEach(PassphraseSeparator.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
         }
     }
 

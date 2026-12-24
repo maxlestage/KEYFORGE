@@ -140,7 +140,12 @@ final class GeneratorModel {
                 groupLength: Int(recipe.groupLength)
             )
             mode = .recoveryCodes
-        case .uuid(let recipe): (uuid, mode) = (UuidOptions(version: recipe.version), .uuid)
+        case .uuid(let recipe):
+            uuid = UuidOptions(
+                version: recipe.version, count: Int(recipe.count), uppercase: recipe.uppercase,
+                hyphens: recipe.hyphens
+            )
+            mode = .uuid
         case .template(let recipe):
             template = TemplateOptions(pattern: recipe.pattern, excludeAmbiguous: recipe.excludeAmbiguous)
             mode = .template

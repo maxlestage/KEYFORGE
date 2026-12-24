@@ -119,13 +119,90 @@ struct RecoveryCodesOptions: Codable, Equatable, Sendable {
     }
 }
 
+/// Des UUID, un par ligne.
 struct UuidOptions: Codable, Equatable, Sendable {
-    @Stored var version = UuidVersion.v4
+    static let countRange = generatorLimits().uuidCount.closed
 
-    var recipe: SecretRecipe { .uuid(UuidRecipe(version: version)) }
+    @Stored var version = UuidVersion.v4
+    var count = 1
+    var uppercase = false
+    var hyphens = true
+
+    var recipe: SecretRecipe {
+        .uuid(UuidRecipe(version: version, count: UInt32(clamping: count), uppercase: uppercase, hyphens: hyphens))
+    }
 }
 
-/// Un modèle écrit par l'utilisateur : `AAA-999-xxxx`.
+extension UuidOptions {
+    /// Les réglages d'avant ne portaient que la version.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            version: try container.decode(Stored<UuidVersion>.self, forKey: .version).wrappedValue,
+            count: try container.decodeIfPresent(Int.self, forKey: .count) ?? 1,
+            uppercase: try container.decodeIfPresent(Bool.self, forKey: .uppercase) ?? false,
+            hyphens: try container.decodeIfPresent(Bool.self, forKey: .hyphens) ?? true
+        )
+    }
+}
+
+/// Ce que tire chaque caractère d'un modèle réglé aux curseurs ; sa valeur est son écriture pour le cœur.
+enum TemplateDraw: String, Codable, NamedChoice {
+    case upperOrDigit = "X"
+    case lowerOrDigit = "x"
+    case letterOrDigit = "*"
+    case upper = "A"
+    case lower = "a"
+    case digit = "9"
+    case hex = "h"
+    case symbol = "#"
+    case any = "?"
+
+    var label: String {
+        switch self {
+        case .upperOrDigit: "Majuscules et chiffres"
+        case .lowerOrDigit: "Minuscules et chiffres"
+        case .letterOrDigit: "Lettres et chiffres"
+        case .upper: "Majuscules"
+        case .lower: "Minuscules"
+        case .digit: "Chiffres"
+        case .hex: "Hexadécimal"
+        case .symbol: "Symboles"
+        case .any: "Tous les caractères"
+        }
+    }
+}
+
+/// Des groupes réguliers : `XXXXX-XXXXX`.
+struct TemplateGroups: Codable, Equatable, Sendable {
+    // Au plus 199 caractères : le cœur en accepte 256.
+    static let countRange = 1...8
+    static let lengthRange = 1...24
+
+    var count = 4
+    var length = 5
+    var draw = TemplateDraw.upperOrDigit
+    var separator = PassphraseSeparator.hyphen
+
+    var pattern: String {
+        Array(repeating: String(repeating: draw.rawValue, count: length), count: count)
+            .joined(separator: separator.rawValue)
+    }
+}
+
+extension TemplateGroups {
+    /// Les groupes qu'écrit ce modèle ; `nil` s'il n'est pas régulier.
+    init?(pattern: String) {
+        guard let draw = pattern.first.flatMap({ TemplateDraw(rawValue: String($0)) }) else { return nil }
+        let mark = pattern.first { String($0) != draw.rawValue }
+        let separator = mark.flatMap { PassphraseSeparator(rawValue: String($0)) } ?? .hyphen
+        let parts = pattern.components(separatedBy: separator.rawValue)
+        self.init(count: parts.count, length: parts[0].count, draw: draw, separator: separator)
+        guard Self.countRange ~= count, Self.lengthRange ~= length, self.pattern == pattern else { return nil }
+    }
+}
+
+/// Un modèle : des groupes réglés aux curseurs, ou écrit par l'utilisateur (`AAA-999-xxxx`).
 struct TemplateOptions: Codable, Equatable, Sendable {
     /// Ce que chaque caractère d'un modèle tire, tel que le cœur le lit.
     static let legend: [(symbol: String, meaning: String)] = [
@@ -136,11 +213,55 @@ struct TemplateOptions: Codable, Equatable, Sendable {
         ("\\", "écrit tel quel le caractère suivant"),
     ]
 
-    var pattern = "XXXXX-XXXXX-XXXXX-XXXXX"
+    var groups = TemplateGroups()
+    /// Le modèle écrit à la main, gardé quand on revient aux curseurs.
+    var written = ""
+    /// Écrire part des groupes affichés, plutôt que d'un champ vide. Laissés tels quels, ils ne comptent
+    /// pas pour un modèle écrit : la fois d'après repart des groupes du moment.
+    var isWritten = false {
+        didSet {
+            if isWritten {
+                if written.isEmpty { written = groups.pattern }
+            } else if written == groups.pattern {
+                written = ""
+            }
+        }
+    }
     var excludeAmbiguous = true
+
+    var pattern: String { isWritten ? written : groups.pattern }
 
     var recipe: SecretRecipe {
         .template(TemplateRecipe(pattern: pattern, excludeAmbiguous: excludeAmbiguous))
+    }
+}
+
+extension TemplateOptions {
+    /// Un modèle régulier se règle aux curseurs ; un autre reste tel qu'il est écrit.
+    init(pattern: String, excludeAmbiguous: Bool = true) {
+        if let groups = TemplateGroups(pattern: pattern) {
+            self.init(groups: groups, excludeAmbiguous: excludeAmbiguous)
+        } else {
+            self.init(written: pattern, isWritten: true, excludeAmbiguous: excludeAmbiguous)
+        }
+    }
+
+    private enum FormerKeys: String, CodingKey { case pattern, excludeAmbiguous }
+
+    /// Les réglages d'avant les curseurs ne portaient que le modèle.
+    init(from decoder: any Decoder) throws {
+        let former = try decoder.container(keyedBy: FormerKeys.self)
+        if let pattern = try former.decodeIfPresent(String.self, forKey: .pattern) {
+            self.init(pattern: pattern, excludeAmbiguous: try former.decode(Bool.self, forKey: .excludeAmbiguous))
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            groups: try container.decode(TemplateGroups.self, forKey: .groups),
+            written: try container.decode(String.self, forKey: .written),
+            isWritten: try container.decode(Bool.self, forKey: .isWritten),
+            excludeAmbiguous: try container.decode(Bool.self, forKey: .excludeAmbiguous)
+        )
     }
 }
 

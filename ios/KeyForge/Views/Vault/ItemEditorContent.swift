@@ -204,7 +204,7 @@ private struct ApiSection: View {
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            SecretInput(title: "Valeur", text: $secret.value.value)
+            SecretInput(title: "Valeur", text: $secret.value.value, allowsLines: true)
             TextField("Service", text: $secret.service, prompt: .hint("Service (ex. Stripe)"))
             TextField("Environnement", text: $secret.environment, prompt: .hint("Environnement (ex. production)"))
                 .textInputAutocapitalization(.never)

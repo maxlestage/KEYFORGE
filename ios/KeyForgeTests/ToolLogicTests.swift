@@ -62,14 +62,15 @@ final class ToolLogicTests: XCTestCase {
     func testRefusedTemplate() throws {
         let model = GeneratorModel(settings: AppSettings(defaults: try FakeDevice(self).defaults))
         model.mode = .template
-        model.template.pattern = "AAA-999"
+        model.template.isWritten = true
+        model.template.written = "AAA-999"
         XCTAssertNil(model.problem)
         XCTAssertEqual(model.secret.value.value.count, 7)
         let kept = model.secret
-        model.template.pattern = "abc"
+        model.template.written = "abc"
         XCTAssertNotNil(model.problem)
         XCTAssertEqual(model.secret, kept)
-        model.template.pattern = "A{8}"
+        model.template.written = "A{8}"
         XCTAssertNil(model.problem)
         XCTAssertEqual(model.secret.value.value.count, 8)
         // La légende dit vrai : chaque caractère annoncé est lu par le cœur.
@@ -78,6 +79,99 @@ final class ToolLogicTests: XCTestCase {
         }
         XCTAssertNoThrow(try forgeSecret(recipe: TemplateOptions(pattern: "\\Q-A{3}").recipe))
         XCTAssertThrowsError(try forgeSecret(recipe: ApiKeyOptions(prefix: "clé ").recipe))
+    }
+
+    /// Chaque mode a au moins un curseur, et le bouger change le secret.
+    @MainActor
+    func testEveryModeHasItsSlider() throws {
+        let model = GeneratorModel(settings: AppSettings(defaults: try FakeDevice(self).defaults))
+        func text(_ mode: SecretMode, _ change: () -> Void) -> String {
+            model.mode = mode
+            change()
+            XCTAssertNil(model.problem)
+            XCTAssertEqual(model.secret.mode, mode)
+            return model.secret.value.value
+        }
+        for mode in secretModes().map(\.mode) {
+            switch mode {
+            case .password: XCTAssertEqual(text(mode) { model.password.length = 33 }.count, 33)
+            case .passphrase: XCTAssertEqual(text(mode) { model.passphrase.wordCount = 9 }.split(separator: "-").count, 9)
+            case .pin: XCTAssertEqual(text(mode) { model.pin.length = 11 }.count, 11)
+            case .gibberish: XCTAssertEqual(text(mode) { model.gibberish.length = 70 }.count, 70)
+            case .apiKey: XCTAssertEqual(text(mode) { model.apiKey.length = 50 }.count, 4 + 50)
+            case .token:
+                model.token.encoding = .hex
+                XCTAssertEqual(text(mode) { model.token.bytes = 48 }.count, 96)
+            case .recoveryCodes:
+                XCTAssertEqual(text(mode) { model.recoveryCodes.count = 7 }.split(separator: "\n").count, 7)
+            case .uuid: XCTAssertEqual(text(mode) { model.uuid.count = 3 }.split(separator: "\n").count, 3)
+            case .template: XCTAssertEqual(text(mode) { model.template.groups.count = 6 }.split(separator: "-").count, 6)
+            }
+        }
+    }
+
+    /// Un modèle régulier se règle aux curseurs ; un autre reste écrit, au caractère près.
+    func testTemplateGroups() throws {
+        XCTAssertEqual(TemplateOptions().recipe, secretModes().first { $0.mode == .template }?.recipe)
+        for draw in TemplateDraw.allCases {
+            for separator in PassphraseSeparator.allCases {
+                for (count, length) in [(1, 1), (1, 24), (2, 3), (8, 1), (8, 24)] {
+                    let groups = TemplateGroups(count: count, length: length, draw: draw, separator: separator)
+                    let secret = try forgeSecret(recipe: TemplateOptions(groups: groups).recipe)
+                    XCTAssertEqual(secret.value.value.count, count * (length + 1) - 1)
+                    let read = try XCTUnwrap(TemplateGroups(pattern: groups.pattern), groups.pattern)
+                    XCTAssertEqual(read.pattern, groups.pattern)
+                    // Un seul groupe ne dit rien de son séparateur.
+                    if count > 1 { XCTAssertEqual(read, groups) }
+                }
+            }
+        }
+        let irregular = [
+            "", "-", "abc", "XX-XXX", "XX-XX.XX", "XX--XX", "XX-", "-XX", "XX-xx", "A{8}", "\\X", "XX:XX",
+            String(repeating: "X", count: 25), Array(repeating: "X", count: 9).joined(separator: "-"),
+        ]
+        for pattern in irregular {
+            XCTAssertNil(TemplateGroups(pattern: pattern), pattern)
+            let options = TemplateOptions(pattern: pattern)
+            XCTAssertTrue(options.isWritten)
+            XCTAssertEqual(options.pattern, pattern)
+        }
+        // Écrire part des groupes affichés ; revenir aux curseurs garde ce qui a été écrit.
+        var options = TemplateOptions(pattern: "99-99")
+        options.isWritten = true
+        XCTAssertEqual(options.pattern, "99-99")
+        options.isWritten = false
+        options.groups.count = 3
+        options.isWritten = true
+        XCTAssertEqual(options.pattern, "99-99-99")
+        options.isWritten = false
+        options.groups.count = 2
+        options.isWritten = true
+        options.written = "AAA-999"
+        options.isWritten = false
+        XCTAssertEqual(options.pattern, "99-99")
+        options.isWritten = true
+        XCTAssertEqual(options.pattern, "AAA-999")
+    }
+
+    /// Les réglages rangés par le build d'avant se relisent ; ceux d'aujourd'hui aussi.
+    func testFormerOptionsAreKept() throws {
+        func read<T: Decodable>(_ json: String) throws -> T { try JSONDecoder().decode(T.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try read(#"{"version":"v7"}"#), UuidOptions(version: .v7))
+        XCTAssertEqual(
+            try read(#"{"pattern":"9999 9999","excludeAmbiguous":false}"#),
+            TemplateOptions(
+                groups: TemplateGroups(count: 2, length: 4, draw: .digit, separator: .space), excludeAmbiguous: false)
+        )
+        let written: TemplateOptions = try read(#"{"pattern":"AAA-999-xxxx","excludeAmbiguous":true}"#)
+        XCTAssertEqual(written, TemplateOptions(written: "AAA-999-xxxx", isWritten: true))
+        let uuid = UuidOptions(version: .v7, count: 5, uppercase: true, hyphens: false)
+        XCTAssertEqual(try JSONDecoder().decode(UuidOptions.self, from: JSONEncoder().encode(uuid)), uuid)
+        var kept = written
+        kept.isWritten = false
+        for options in [written, kept, TemplateOptions()] {
+            XCTAssertEqual(try JSONDecoder().decode(TemplateOptions.self, from: JSONEncoder().encode(options)), options)
+        }
     }
 
     @MainActor

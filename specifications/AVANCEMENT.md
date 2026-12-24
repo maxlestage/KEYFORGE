@@ -38,7 +38,7 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       feuille de route et documentation à jour pour KeyForge 2. Le build suivant prend le numéro 2.0, avec les
       retouches d'après (textes entiers sur iPad, titre de l'ordre des environnements).
 
-896 tests passent dans l'espace de travail le 24 décembre.
+898 tests passent dans l'espace de travail le 24 décembre.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.
