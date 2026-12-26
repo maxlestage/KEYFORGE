@@ -170,6 +170,11 @@ extension FindingKind {
         case .insecureSite: "globe"
         case .unverifiedContact: "person.crop.circle.badge.questionmark"
         case .backupMissing, .backupStale, .backupUnverified, .backupOutdated: "externaldrive.fill"
+        case .weakSecret: "lock.open.fill"
+        case .sharedSecret: "doc.on.doc.fill"
+        case .weakKey: "exclamationmark.shield.fill"
+        case .notYetValid: "calendar"
+        case .recoveryCodesLow: "lifepreserver.fill"
         }
     }
 }
