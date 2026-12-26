@@ -450,7 +450,9 @@ impl Session {
 /// Réceptions.
 impl Session {
     /// Ouvre les messages d'un texte collé, dans l'ordre : un résultat par message, un refus
-    /// n'empêchant pas les suivants. [`ErrorCode::Invalid`] s'il n'y en a aucun.
+    /// n'empêchant pas les suivants. S'il n'y en a aucun : [`ErrorCode::Invalid`], ou
+    /// [`ErrorCode::Unsupported`] et [`ErrorCode::NewerVersion`] pour un message d'un format Brocolis plus
+    /// ancien ou plus récent que la v4.
     ///
     /// Quand cette méthode rend un contenu, il est déjà marqué comme lu : le rouvrir sera
     /// refusé ([`ErrorCode::Replay`]). Une identité remplacée lit encore, une identité révoquée
@@ -462,7 +464,7 @@ impl Session {
     pub fn receive(&mut self, text: &str, now: Millis) -> Result<Vec<Result<ReceivedMessage>>> {
         let messages = keyforge_share::find_messages(text);
         if messages.is_empty() {
-            return Err(ShareError::NoMessage.into());
+            return Err(keyforge_share::no_message(text).into());
         }
         if messages.len() > MAX_MESSAGES {
             return Err(CoreError::new(ErrorCode::TooLarge, "trop de messages d'un coup"));

@@ -335,8 +335,10 @@ impl From<ShareError> for CoreError {
             ShareError::TooManySkipped | ShareError::Exhausted | ShareError::NotShareable => {
                 ErrorCode::Refused
             }
-            ShareError::UnsupportedContent | ShareError::NotPostQuantum => ErrorCode::Unsupported,
-            ShareError::NewerVersion => ErrorCode::NewerVersion,
+            ShareError::UnsupportedContent | ShareError::NotPostQuantum | ShareError::OlderFormat => {
+                ErrorCode::Unsupported
+            }
+            ShareError::NewerVersion | ShareError::NewerFormat => ErrorCode::NewerVersion,
             ShareError::KnownContact(_) => ErrorCode::AlreadyExists,
             ShareError::IdentityChanged | ShareError::FingerprintMismatch => ErrorCode::FingerprintMismatch,
             ShareError::ContactRevoked(_) => ErrorCode::NotUsable,

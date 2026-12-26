@@ -395,7 +395,8 @@ impl KeyForgeSession {
 impl KeyForgeSession {
     /// Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
     /// attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
-    /// (`refused`) **sans être ouvert**, donc sans être perdu.
+    /// (`refused`) **sans être ouvert**, donc sans être perdu. Aucun message : `invalid`, ou `unsupported` et
+    /// `newerVersion` pour un message d'un format Brocolis plus ancien ou plus récent que la v4.
     pub fn receive(&self, text: String) -> Result<Vec<ReceivedResult>> {
         self.call(|session, now| {
             let results = session.receive(&text, now)?.into_iter();
