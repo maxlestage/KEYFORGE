@@ -64,6 +64,10 @@ zone qu'il rend, tampons du pont et des bibliothèques compris, y compris l'anci
 Restent hors de sa portée la pile et les registres, une app tuée avant d'avoir libéré, et ce que Swift garde :
 dès qu'un secret est affiché ou rempli, il devient une `String` Swift, qu'iOS ne permet pas d'effacer de façon
 garantie. KeyForge n'en demande une qu'au moment de l'usage, et l'oublie au verrouillage.
+Les trois clés maîtresses (coffre, identités, remplissage) passent elles aussi par Swift, du trousseau et de la
+Secure Enclave jusqu'au cœur. L'app remet à zéro les copies de travail qu'elle fait elle-même, au mieux ; celles du
+trousseau, de CryptoKit et du pont, et la série gardée en mémoire le temps d'ouvrir ou de renouveler, ne sont pas
+effacées de façon garantie. Un iOS compromis qui lit la mémoire de l'app pendant qu'elle s'ouvre peut les y trouver.
 
 ## Cryptographie
 

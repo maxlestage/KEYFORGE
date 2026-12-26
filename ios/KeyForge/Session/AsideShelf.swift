@@ -266,7 +266,7 @@ struct AsideShelf {
                 try folder.withCopy(of: id) { copy in
                     let session: KeyForgeSession
                     do {
-                        session = try KeyForgeSession.open(directory: copy, keys: keys.forCore, expectedGeneration: nil)
+                        session = try keys.lend { try KeyForgeSession.open(directory: copy, keys: $0, expectedGeneration: nil) }
                     } catch let error as KeyForgeError where error.code == .wrongKey {
                         return nil
                     } catch let error as KeyForgeError {

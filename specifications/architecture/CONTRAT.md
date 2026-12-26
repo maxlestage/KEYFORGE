@@ -536,6 +536,9 @@ rien refaire.
 - Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
   cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
   l'instantané **avant** de promouvoir les clés neuves.
+- Les copies de travail des clés que l'app fait elle-même (ouvrir l'enveloppe, ranger, prêter au cœur par
+  `Keys.lend`) sont remises à zéro (`Data.wipe`). Un tampon partagé est recopié avant : jamais une clé en usage
+  n'est touchée. C'est au mieux : `SECURITY.md` dit ce qui reste (SEC-005).
 - Les clés survivent à une désinstallation, la base non : un repère dans le conteneur distingue une
   installation neuve d'une base disparue. Une base disparue n'est jamais recréée en silence.
 

@@ -48,7 +48,7 @@ enum VaultKeyWrap {
         let ephemeralPublic = ephemeral.publicKey.x963Representation
         let shared = try ephemeral.sharedSecretFromKeyAgreement(with: recipient)
         let sealed = try AES.GCM.seal(
-            Data(key),
+            key,
             using: wrappingKey(shared, ephemeralPublic: ephemeralPublic, recipient: recipient),
             authenticating: info
         )
@@ -68,12 +68,13 @@ enum VaultKeyWrap {
               let box = try? AES.GCM.SealedBox(combined: Data(wrapped.dropFirst(publicKeyLength)))
         else { throw VaultEnclaveError.format }
         let shared = try agree(peer)
-        guard let key = try? AES.GCM.open(
+        guard var key = try? AES.GCM.open(
             box,
             using: wrappingKey(shared, ephemeralPublic: ephemeralPublic, recipient: recipient),
             authenticating: info
-        ), key.count == 32
-        else { throw VaultEnclaveError.format }
+        ) else { throw VaultEnclaveError.format }
+        defer { key.wipe() }
+        guard key.count == 32 else { throw VaultEnclaveError.format }
         return [UInt8](key)
     }
 

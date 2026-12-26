@@ -119,6 +119,33 @@ final class KeyRingTests: XCTestCase {
         }
     }
 
+    /// Effacer une copie de travail ne touche jamais celle d'un autre : le trousseau, le cœur, l'appelant.
+    func testWipingLeavesSharedBytesAlone() throws {
+        var own = Data([1, 2, 3] + [UInt8](repeating: 7, count: 40))
+        let shared = own, slice = own.dropFirst(3)
+        own.wipe()
+        XCTAssertEqual(own, Data(count: 43))
+        XCTAssertEqual(shared, Data([1, 2, 3] + [UInt8](repeating: 7, count: 40)))
+        XCTAssertEqual([UInt8](slice), [UInt8](repeating: 7, count: 40))
+        var part = shared.dropFirst(3)
+        part.wipe()
+        XCTAssertEqual([UInt8](part), [UInt8](repeating: 0, count: 40))
+        XCTAssertEqual(shared.first, 1)
+        var nothing = Data()
+        nothing.wipe()
+        XCTAssertTrue(nothing.isEmpty)
+
+        let keys = KeyRing.Keys.random()
+        XCTAssertFalse(keys.vault.allSatisfy { $0 == 0 })
+        var kept: SessionKeys?
+        keys.lend { lent in
+            XCTAssertEqual([UInt8](lent.vault.value), keys.vault)
+            kept = lent
+        }
+        XCTAssertEqual(kept, keys.forCore, "gardée ailleurs, elle reste entière")
+        XCTAssertThrowsError(try keys.lend { _ in throw KeyRingError.invalid })
+    }
+
     func testKeysAreMasked() {
         let keys = KeyRing.Keys(vault: [201], identity: [202], autofill: [203])
         var dumped = ""
