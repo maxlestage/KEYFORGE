@@ -111,7 +111,7 @@ struct CodesView: View {
 
     private func row(_ item: ItemSummary) -> some View {
         NavigationLink(value: VaultRoute.item(item.id)) {
-            AdaptiveRow(spacing: 14) {
+            AdaptiveRow(spacing: 14, column: .leading) {
                 ItemBadge(kind: item.kind, title: item.title, side: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title.isEmpty ? "Sans titre" : item.title)

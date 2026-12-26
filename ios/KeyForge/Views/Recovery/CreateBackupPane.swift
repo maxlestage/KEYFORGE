@@ -414,8 +414,12 @@ private struct ChoiceRow: View {
     var body: some View {
         HStack(spacing: 12) {
             AnimatedCheck(checked: isChosen).accessibilityHidden(true)
+            Image(systemName: symbol)
+                .foregroundStyle(Color.ember)
+                .frame(minWidth: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Label(title.isEmpty ? "Sans titre" : title, systemImage: symbol).foregroundStyle(Color.textPrimary)
+                Text(title.isEmpty ? "Sans titre" : title).foregroundStyle(Color.textPrimary)
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Color.textSecondary) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

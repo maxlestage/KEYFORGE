@@ -374,7 +374,7 @@ struct RecoveryCodesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            AdaptiveRow {
+            AdaptiveRow(column: .leading) {
                 Label(codes.service.isEmpty ? "Codes de secours" : codes.service, systemImage: "lifepreserver.fill")
                     .font(.headline)
                 Spacer(minLength: 0)

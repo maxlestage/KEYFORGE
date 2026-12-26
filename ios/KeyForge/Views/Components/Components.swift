@@ -112,6 +112,8 @@ struct EmberButtonStyle: ButtonStyle {
                 .font(.headline)
                 .foregroundStyle(Color.onAccent)
                 .multilineTextAlignment(.center)
+                // Un libellé long passe à la ligne au lieu de se couper.
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, compact ? 10 : 16)
                 .padding(.horizontal, compact ? 16 : 22)
                 .frame(maxWidth: compact ? nil : .infinity, minHeight: 44)

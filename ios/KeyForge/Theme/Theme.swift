@@ -291,12 +291,14 @@ struct ForgeCard: ViewModifier {
 struct AdaptiveRow<Content: View>: View {
     var alignment: VerticalAlignment = .center
     var spacing: CGFloat? = 12
+    /// Où se rangent les éléments une fois en colonne.
+    var column: HorizontalAlignment = .center
     @ViewBuilder let content: Content
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: spacing))
+            ? AnyLayout(VStackLayout(alignment: column, spacing: spacing))
             : AnyLayout(HStackLayout(alignment: alignment, spacing: spacing))
         layout { content }
     }

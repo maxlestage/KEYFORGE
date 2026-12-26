@@ -320,7 +320,7 @@ private struct CustomFieldsSection: View {
                 let title = name.isEmpty ? "Valeur" : name
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"))
+                        TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"), axis: .vertical)
                             .font(.subheadline.weight(.semibold))
                         Button {
                             field.isHidden.toggle()

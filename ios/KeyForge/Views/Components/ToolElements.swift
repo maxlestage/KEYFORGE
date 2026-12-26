@@ -191,7 +191,7 @@ struct ProgressBlock: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                AdaptiveRow {
+                AdaptiveRow(column: .leading) {
                     Text(step)
                     Spacer(minLength: 0)
                     if let detail { Text(detail).monospacedDigit() }

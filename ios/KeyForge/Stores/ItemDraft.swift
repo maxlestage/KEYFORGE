@@ -162,7 +162,12 @@ struct ItemDraft: Equatable, Sendable {
 /// Un champ libre, en cours de saisie.
 struct FieldDraft: Equatable, Identifiable, Sendable {
     let id: UUID
-    var label = ""
+    /// Sur une ligne : le champ de saisie en montre plusieurs quand le nom est long, et la touche Retour en ajouterait.
+    var label = "" {
+        didSet {
+            if label.contains(where: \.isNewline) { label = label.split(whereSeparator: \.isNewline).joined(separator: " ") }
+        }
+    }
     var value: SecretString = ""
     var isHidden = true
 

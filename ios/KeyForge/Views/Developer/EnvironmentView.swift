@@ -158,7 +158,7 @@ struct AddSecretView: View {
 
     var body: some View {
         FormSheet(
-            title: "Nouveau secret", action: "Ajouter", canSave: !name.isEmpty && forge.isReady && home != nil,
+            title: "Secret", action: "Ajouter", canSave: !name.isEmpty && forge.isReady && home != nil,
             hasChanged: !name.isEmpty || !forge.value.isEmpty || !service.isEmpty, needsVault: true, save: save
         ) {
             Section {

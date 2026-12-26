@@ -18,7 +18,7 @@ enum ItemTemplate: CaseIterable, Hashable, Sendable {
     var shortLabel: String {
         switch self {
         case .identityDocument: "Pièce"
-        case .contactDetails: label
+        case .contactDetails: "Contact"
         case .bankAccount: "Compte"
         }
     }

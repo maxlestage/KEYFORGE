@@ -117,7 +117,7 @@ private struct JournalList: View {
                     .font(.headline)
                     .foregroundStyle(Color.textPrimary)
                 if let first = page.summary.first {
-                    Text("Depuis \(first.formatted(date: .long, time: .shortened))")
+                    Text("Depuis le \(first.formatted(date: .long, time: .shortened))")
                         .font(.footnote)
                         .foregroundStyle(Color.textSecondary)
                 }

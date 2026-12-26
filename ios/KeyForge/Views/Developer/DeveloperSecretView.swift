@@ -95,7 +95,7 @@ private struct DeveloperSecretSheet: View {
                     .minimumScaleFactor(0.6)
                 }
             } else {
-                Button { isDating = true } label: { Text("Ajouter une échéance").linkLabel() }
+                Button { isDating = true } label: { Text("Ajouter une échéance").multilineTextAlignment(.leading).linkLabel() }
             }
             CardPicker(
                 title: "Rythme", selection: Binding(get: { secret.secret.rotateEveryDays }, set: setRotation)

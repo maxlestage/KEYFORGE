@@ -71,6 +71,17 @@ final class ScreenLogicTests: XCTestCase {
         XCTAssertEqual(changed, note)
     }
 
+    /// Le nom d'un champ tient sur une ligne, même après la touche Retour ou un collage.
+    func testFieldNamesStayOnOneLine() {
+        var field = FieldDraft()
+        field.label = "Numéro\n"
+        XCTAssertEqual(field.label, "Numéro")
+        field.label = "Numéro\r\nde la pièce\n"
+        XCTAssertEqual(field.label, "Numéro de la pièce")
+        field.label = "Numéro  de "
+        XCTAssertEqual(field.label, "Numéro  de ")
+    }
+
     func testWhatCanBeSaved() {
         let blank = LoginDraft()
         XCTAssertFalse(blank.canBeSaved(since: blank))
