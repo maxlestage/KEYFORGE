@@ -1,9 +1,7 @@
 import SwiftUI
-import Vision
-import VisionKit
 
 // Les codes de validation (2FA) dans l'app : le code du moment sur la fiche d'une
-// entrée, le scanner de QR code, et l'accueil d'un lien `otpauth://` ouvert par iOS.
+// entrée, son QR code, et l'accueil d'un lien `otpauth://` ouvert par iOS.
 
 /// Le code du moment et le temps qu'il lui reste, ou le suivant d'un générateur à compteur.
 struct OneTimeCodeCard: View {
@@ -222,95 +220,27 @@ struct OneTimeCodeCard: View {
     }
 }
 
-// MARK: - Scanner
+// MARK: - Le donner
 
-/// L'appareil photo, à la recherche d'un QR code.
-struct QRScannerView: UIViewControllerRepresentable {
-    let onCode: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
-
-    func makeUIViewController(context: Context) -> DataScannerViewController {
-        let scanner = DataScannerViewController(
-            recognizedDataTypes: [.barcode(symbologies: [.qr])],
-            qualityLevel: .balanced,
-            recognizesMultipleItems: false,
-            isHighFrameRateTrackingEnabled: false,
-            isHighlightingEnabled: true
-        )
-        scanner.delegate = context.coordinator
-        return scanner
-    }
-
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
-        if !scanner.isScanning { try? scanner.startScanning() }
-    }
-
-    static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
-        scanner.stopScanning()
-    }
-
-    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
-        private let onCode: (String) -> Void
-        private var done = false
-
-        init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
-
-        func dataScanner(
-            _ dataScanner: DataScannerViewController, didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]
-        ) {
-            for item in addedItems {
-                guard !done, case .barcode(let barcode) = item, let text = barcode.payloadStringValue else { continue }
-                done = true
-                onCode(text)
-            }
-        }
-    }
-}
-
-/// La feuille du scanner : le premier QR code lu est rendu, puis elle se ferme.
-struct QRScannerSheet: View {
-    var hint = "Visez le QR code affiché par le site. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge."
-    var unavailable = "Cet appareil ne peut pas scanner de QR code\u{A0}: collez la clé secrète affichée par le site."
-    let onCode: (String) -> Void
+/// Le QR code d'un code déjà rangé, pour une autre app ou un autre appareil. À n'ouvrir qu'une fois
+/// `authorize(.reveal)` accordé ; il se referme comme un secret révélé se masque.
+struct CodeQRView: View {
+    let link: SecretString
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if DataScannerViewController.isSupported {
-                    QRScannerView { text in
-                        Haptics.success()
-                        onCode(text)
-                        dismiss()
-                    }
-                    .ignoresSafeArea(edges: .bottom)
-                    .overlay(alignment: .bottom) {
-                        Text(hint)
-                            .font(.footnote)
-                            .foregroundStyle(Color.textPrimary)
-                            .multilineTextAlignment(.center)
-                            .padding(14)
-                            // Presque opaque : l'image de l'appareil photo peut être noire ou blanche.
-                            .background(Color.surface.opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .padding(20)
-                    }
-                } else {
-                    ContentUnavailableView {
-                        Label("Scanner indisponible", systemImage: "qrcode.viewfinder")
-                    } description: {
-                        Text(unavailable).formNote()
-                    }
-                }
-            }
-            .background(Color.ink)
-            .navigationTitle("Scanner le QR code")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuler") { dismiss() }
-                }
-            }
+        ForgeSheet(title: "QR code", close: "Fermer") {
+            QRCodeImage(text: link.value, label: "QR code du code de validation")
+                .frame(maxWidth: 320)
+                .padding(12)
+                .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
+            RemarkLine.warning("Quiconque scanne ce QR code obtient les mêmes codes que vous, aujourd'hui et plus tard.")
+            ForgeNote("Scannez-le avec l'app d'authentification de l'autre appareil. Il se referme tout seul au bout de \(durationLabel(settings.policy.revealTimeout)).")
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(settings.policy.revealTimeout))
+            if !Task.isCancelled { dismiss() }
         }
     }
 }
