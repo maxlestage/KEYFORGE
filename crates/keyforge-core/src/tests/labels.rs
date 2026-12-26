@@ -80,8 +80,8 @@ fn renommer_un_dossier() {
     assert_eq!(folders(&t, &ids[5..]), ["Maison/Travail", ""]);
     for (rank, id) in ids.iter().enumerate() {
         let item = t.session.item(*id).unwrap();
-        // Datée, pour l'emporter sur les autres appareils ; sans user l'historique.
-        assert_eq!(item.updated_at == later(5), rank < 3, "{rank}");
+        // Ni datée, un vrai changement fait ailleurs l'emporte ; ni gardée dans l'historique.
+        assert_ne!(item.updated_at, later(5), "{rank}");
         assert!(t.session.revisions(*id).unwrap().is_empty());
         assert_eq!((item.archived, item.trashed_at.is_some()), (rank == 1, rank == 2));
     }
@@ -153,7 +153,7 @@ fn etiquettes() {
     assert_eq!(tags(&t, 1), ["vacances", "a/b"]);
     assert_eq!(tags(&t, 2), ["vacances"], "réunies, sans doublon");
     assert_eq!(tags(&t, 3), ["Étéis"]);
-    assert_eq!(t.session.item(ids[0]).unwrap().updated_at, later(1));
+    assert_ne!(t.session.item(ids[0]).unwrap().updated_at, later(1));
     assert!(t.session.revisions(ids[0]).unwrap().is_empty());
 
     let generation = t.session.generation();
@@ -162,10 +162,8 @@ fn etiquettes() {
     assert_eq!(t.session.delete_tag("absente", later(2)).unwrap(), 0);
     assert_eq!(t.session.generation(), generation);
 
-    // Supprimer perd une information : chaque entrée garde sa version d'avant.
+    // Sans version : l'historique est borné, et sert aux contenus.
     assert_eq!(t.session.delete_tag("Vacances", later(3)).unwrap(), 3);
     assert_eq!((tags(&t, 0), tags(&t, 2)), (vec!["Papiers".to_owned()], Vec::new()));
-    let version = t.session.revisions(ids[0]).unwrap()[0].id;
-    t.session.restore_revision(version, later(4)).unwrap();
-    assert_eq!(tags(&t, 0), ["vacances", "Papiers"]);
+    assert!(t.session.revisions(ids[0]).unwrap().is_empty());
 }

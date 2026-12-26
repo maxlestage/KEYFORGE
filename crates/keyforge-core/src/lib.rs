@@ -99,4 +99,6 @@ pub use keyforge_privacy::{Action, Level, LockReason, Policy, SessionTimes, Sett
 pub use keyforge_recovery as recovery;
 pub use keyforge_share::{Body, Delivery, IdentityChange, Sender, SharedFile, SharedItem, Trust};
 pub use keyforge_sync::{Element as SyncElement, Ignored as SyncIgnored, Reason as SyncReason, SyncKey};
-pub use keyforge_vault::{HISTORY_MAX, ItemFilter, ItemState, KeyDates, Saved, TRASH_DAYS, VerifyReport};
+pub use keyforge_vault::{
+    HISTORY_MAX, ItemFilter, ItemState, KeyDates, Saved, TRASH_DAYS, VerifyReport, fold,
+};

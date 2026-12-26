@@ -517,9 +517,40 @@ final class VaultModuleTests: XCTestCase {
             XCTFail("Il n'existe plus")
         } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .notFound) }
 
+        // Le cœur réunit « Cœur » et « Coeur » : la question vient avant.
+        let heart = EntryLabel(kind: .tag, summary: LabelSummary(name: "Cœur", active: 1, archived: 0, trashed: 0))
+        XCTAssertEqual(team.merging(into: "COEUR", among: [heart])?.name, "Cœur")
+        // Supprimer « Travail » fait remonter « Clients » jusqu'à un autre « Clients ».
+        let root = EntryLabel(kind: .folder, summary: LabelSummary(name: "Clients", active: 1, archived: 0, trashed: 0))
+        XCTAssertTrue(work0.deletionNote(among: [work0, clients, root]).contains("«\u{A0}Clients\u{A0}» existe déjà"))
+        XCTAssertFalse(work0.deletionNote(among: [work0, clients]).contains("existe déjà"))
+
         let kept = try await store.items(ItemListing(state: .all).query())
         XCTAssertEqual(kept.map(\.title), ["A", "B", "C", "D"])
         XCTAssertEqual(kept.map(\.folder), ["", "Clients", "Travaux", "Clients"])
+    }
+
+    /// Le dossier des messages reçus n'est pas à ranger : sans lui, ils ne se retrouveraient plus.
+    @MainActor
+    func testReceivedMessagesKeepTheirFolder() async throws {
+        let store = try await openStore()
+        let id = try await store.add(title: "Reçu", payload: .secureNote(SecureNote(content: "x")))
+        let other = try await store.add(title: "Autre", payload: .secureNote(SecureNote(content: "y")))
+        try await store.setFolder(Inbox.folder, of: [id])
+        try await store.setFolder("Perso", of: [other])
+        try await store.setArchived([id], true)
+        let labels = try await store.read { try $0.entryLabels() }
+        XCTAssertEqual(labels.map(\.name), ["Perso"])
+        for name in ["messages recus", " Messages reçus / x "] {
+            XCTAssertTrue(labels[0].isReserved(name), name)
+            do {
+                try await store.rename(labels[0], to: name)
+                XCTFail(name)
+            } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .refused) }
+        }
+        XCTAssertFalse(labels[0].isReserved("Messages reçus hier"))
+        let waiting = try await store.items(Inbox.query)
+        XCTAssertEqual(waiting.map(\.title), ["Reçu"])
     }
 
     func testSearchSortsByRelevance() {

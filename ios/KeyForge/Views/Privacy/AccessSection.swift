@@ -22,7 +22,7 @@ struct AccessSection: View {
         } header: {
             Text("Accès").formNote()
         } footer: {
-            Text("KeyForge ne demande aucune autre autorisation à iOS. Un fichier ou une photo ne lui arrive que si vous le choisissez.").formNote()
+            Text("KeyForge ne demande rien d'autre à iOS, sauf de coller un texte quand vous touchez «\u{A0}Coller\u{A0}». Un fichier ou une photo ne lui arrive que si vous le choisissez.").formNote()
         }
         .listRowBackground(Color.surface)
         // Au retour des Réglages d'iOS, l'état est relu.

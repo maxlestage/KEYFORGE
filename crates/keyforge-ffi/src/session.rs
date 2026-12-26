@@ -421,7 +421,7 @@ impl KeyForgeSession {
     }
 
     /// Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
-    /// Chacune garde sa version d'avant.
+    /// Ne crée pas de version.
     pub fn delete_tag(&self, tag: String) -> Result<Count> {
         self.call(|session, now| session.delete_tag(&tag, now))
     }

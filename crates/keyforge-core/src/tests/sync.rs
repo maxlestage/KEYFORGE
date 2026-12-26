@@ -224,6 +224,38 @@ fn deux_appareils() {
     assert!(phone.has(contract));
 }
 
+/// Un dossier renommé partout ne rend pas « plus récentes » des entrées que personne n'a ouvertes : un mot
+/// de passe changé sur un appareil hors ligne l'emporte encore.
+#[test]
+fn un_dossier_renomme_n_ecrase_pas_un_changement() {
+    let (mut account, mut phone, mut pad) = pair();
+    let home = phone.home();
+    let [bank, forum] = ["Banque", "Forum"].map(|title| {
+        let mut item = login(home, title, "ada", "ancien", "");
+        (item.folder, item.tags) = ("Perso".into(), vec!["à trier".into()]);
+        phone.save(item)
+    });
+    account.settle(&mut [&mut phone, &mut pad], later(1));
+
+    pad.save_at(with_password(pad.session.item(bank).unwrap(), "nouveau"), later(100));
+    pad.session.trash(&[forum], later(100)).unwrap();
+    phone.session.rename_folder("Perso", "Maison", later(200)).unwrap();
+    phone.session.delete_tag("à trier", later(210)).unwrap();
+    account.sync(&mut phone, later(300));
+    account.settle(&mut [&mut pad, &mut phone], later(400));
+    for t in [&phone, &pad] {
+        assert_eq!(password(&t.session.item(bank).unwrap()), "nouveau");
+        assert!(t.session.item(forum).unwrap().trashed_at.is_some());
+    }
+
+    // Sans autre changement, le nom voyage.
+    phone.session.rename_folder("Perso", "Maison", later(500)).unwrap();
+    account.settle(&mut [&mut phone, &mut pad], later(600));
+    for t in [&phone, &pad] {
+        assert_eq!([bank, forum].map(|id| t.session.item(id).unwrap().folder), ["Maison", "Maison"]);
+    }
+}
+
 #[test]
 fn coffres() {
     let (mut account, mut phone, mut pad) = pair();

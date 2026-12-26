@@ -258,6 +258,9 @@ final class AutoFillModelTests: XCTestCase {
             clientDataHash: Data(repeating: 2, count: 32), requiresVerification: true
         )
         model.start(.create(creation))
+        // Verrouillé, cet écran-là dit le compte : enregistré, il se couvre déjà.
+        XCTAssertTrue(model.isCovered(isCaptured: true))
+        XCTAssertFalse(model.isCovered(isCaptured: false))
         await settled(model)
         guard case .created(let passkey, creation)? = answers.first else { return XCTFail("\(model.phase)") }
         XCTAssertEqual(try device.autofill.depositIDs().count, 1)

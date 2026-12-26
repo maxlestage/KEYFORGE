@@ -458,6 +458,13 @@ pub fn passphrase_words() -> Vec<String> {
     WordList::bundled().words().to_vec()
 }
 
+/// Un texte sans casse ni accents, tel que le cœur compare les noms : deux dossiers ou deux étiquettes au
+/// même pliage n'en font qu'un.
+#[uniffi::export]
+pub fn folded_name(text: String) -> String {
+    keyforge_core::fold(&text)
+}
+
 /// Une règle de l'analyse.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct PasswordRule {

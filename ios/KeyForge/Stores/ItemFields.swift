@@ -131,14 +131,15 @@ extension Item {
 
 extension Item {
     /// Son code de validation, en un lien complet que n'importe quelle app sait lire. `nil` : elle n'en a pas,
-    /// ou il est à compteur : deux copies ne donneraient bientôt plus les mêmes codes.
+    /// il est à compteur, et deux copies ne donneraient bientôt plus les mêmes codes, ou c'est un code de Steam,
+    /// que les autres apps liraient de travers.
     var codeLink: SecretString? {
         let (text, account): (SecretString, String) = switch payload {
         case .login(let login): (login.otp ?? "", login.username)
         case .otp(let otp): (otp.uri, "")
         default: ("", "")
         }
-        guard !text.isBlank, let code = try? readOtp(text: text), code.period != nil else { return nil }
+        guard !text.isBlank, let code = try? readOtp(text: text), code.period != nil, code.digits >= 6 else { return nil }
         return otpNamed(code.uri, issuer: title, account: account)
     }
 }

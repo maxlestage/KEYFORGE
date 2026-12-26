@@ -74,6 +74,9 @@ extension VaultStore {
 
     /// Renomme un dossier ou une étiquette partout ; un nom déjà pris réunit les deux.
     func rename(_ label: EntryLabel, to name: String) async throws {
+        guard !label.isReserved(name) else {
+            throw KeyForgeError.Core(code: .refused, message: "KeyForge réserve ce nom aux messages reçus.")
+        }
         try await relabel {
             switch label.kind {
             case .folder: try $0.renameFolder(folder: label.name, newName: name)

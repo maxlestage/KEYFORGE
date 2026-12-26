@@ -1240,6 +1240,11 @@ RustBuffer uniffi_keyforge_ffi_fn_func_journal_events(RustCallStatus *_Nonnull o
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_FN_FUNC_FOLDED_NAME
+#define UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_FN_FUNC_FOLDED_NAME
+RustBuffer uniffi_keyforge_ffi_fn_func_folded_name(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_FN_FUNC_FORGE_SECRET
 #define UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_FN_FUNC_FORGE_SECRET
 RustBuffer uniffi_keyforge_ffi_fn_func_forge_secret(RustBuffer recipe, RustCallStatus *_Nonnull out_status
@@ -1709,6 +1714,12 @@ uint16_t uniffi_keyforge_ffi_checksum_func_read_recovery_codes(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_CHECKSUM_FUNC_JOURNAL_EVENTS
 #define UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_CHECKSUM_FUNC_JOURNAL_EVENTS
 uint16_t uniffi_keyforge_ffi_checksum_func_journal_events(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_CHECKSUM_FUNC_FOLDED_NAME
+#define UNIFFI_FFIDEF_UNIFFI_KEYFORGE_FFI_CHECKSUM_FUNC_FOLDED_NAME
+uint16_t uniffi_keyforge_ffi_checksum_func_folded_name(void
 
 );
 #endif

@@ -284,12 +284,13 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
 - **Sans version** : l'historique est borné, donc ce qui ne remplace aucun contenu n'y prend pas de place :
   un état (favori, archive, corbeille), un code consommé (`use_recovery_code`) ou rendu
   (`release_recovery_code`), un compteur, le projet et l'environnement d'un secret (`assign_secret`), le
-  nouveau nom d'un dossier ou d'une étiquette (`rename_folder`, `rename_tag`).
+  nom d'un dossier ou d'une étiquette, changé ou retiré partout (`rename_folder`, `rename_tag`…).
 - **Dossiers et étiquettes** : ce ne sont que des noms portés par les entrées. Les renommer ou les supprimer
   vaut pour tous les coffres, archives et corbeille comprises, sans casse ni accents, sous-dossiers
-  compris ; `Travaux` n'est pas dans `Travail`. Les entrées changées sont datées, pour l'emporter dans
-  iCloud. Un nom déjà pris réunit les deux. Supprimer un dossier remonte son contenu d'un cran ; supprimer
-  une étiquette garde une version de chaque entrée. `folder_summaries` et `tag_summaries` les comptent.
+  compris ; `Travaux` n'est pas dans `Travail`. Les entrées gardent leur date : iCloud porte le nouveau nom,
+  mais un vrai changement fait ailleurs l'emporte sur lui. Un nom déjà pris réunit les deux. Supprimer un
+  dossier remonte son contenu d'un cran. `folder_summaries` et `tag_summaries` les comptent. L'app n'y
+  montre pas son dossier « Messages reçus » : renommé, ses messages en attente ne se retrouveraient plus.
 - **Dupliquer** un secret de développement en sort la copie du projet : deux fois le même nom dans un
   environnement, et l'export `.env` n'en garderait qu'un.
 - **Panne à la validation** : la session rouvre la base elle-même et rend l'issue réelle, `Ok` si le

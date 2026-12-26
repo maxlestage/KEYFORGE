@@ -129,13 +129,15 @@ struct RenameLabelView: View {
     var body: some View {
         let other = label.merging(into: name, among: labels)
         FormSheet(
-            title: "Renommer", action: other == nil ? "Valider" : "Réunir", canSave: hasChanged && !newName.isEmpty,
+            title: "Renommer", action: other == nil ? "Valider" : "Réunir", canSave: hasChanged && !newName.isEmpty && !label.isReserved(name),
             hasChanged: hasChanged, save: save
         ) {
             Section {
                 TextField("Nom", text: $name, prompt: .hint(isFolder ? "Travail/Clients" : "Nom"))
                     .autocorrectionDisabled()
-                if let other {
+                if label.isReserved(name) {
+                    RemarkLine.warning("KeyForge réserve ce nom aux messages reçus. Choisissez-en un autre.")
+                } else if let other {
                     RemarkLine.warning(
                         "«\u{A0}\(other.name)\u{A0}» existe déjà (\(other.contents)). Les deux seront réunis, sans pouvoir être séparés ensuite."
                     )

@@ -675,6 +675,11 @@ fn la_cle_de_signature_d_un_contact() {
     assert_eq!(named.status, ContactStatus::Revoked);
     let refused = bob.test.session.set_contact_signing_key(to_ada, &seen.public_key, &compared, NOW);
     assert_eq!(code(refused), ErrorCode::NotUsable);
+    // Réintégré, tout se compare de nouveau : sa clé de signature a pu être volée avec le reste.
+    bob.test.session.reinstate_contact(to_ada, NOW).unwrap();
+    assert_eq!(bob.test.session.verify_text("contrat", &signature).unwrap().contact, None);
+    bob.test.session.set_contact_signing_key(to_ada, &seen.public_key, &compared, NOW).unwrap();
+    bob.test.session.revoke_contact(to_ada, NOW).unwrap();
     bob.test.session.remove_contact_signing_key(to_ada, NOW).unwrap();
     assert_eq!(bob.last_event(), (EventKind::ContactUpdated, Some(to_ada)));
     assert_eq!(bob.test.session.verify_text("contrat", &signature).unwrap().contact, None);

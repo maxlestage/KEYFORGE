@@ -1656,7 +1656,7 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
-     * Chacune garde sa version d'avant.
+     * Ne crée pas de version.
      */
     func deleteTag(tag: String) throws  -> Count
 
@@ -3299,7 +3299,7 @@ open func deleteFolder(folder: String)throws  -> Count  {
 
     /**
      * Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
-     * Chacune garde sa version d'avant.
+     * Ne crée pas de version.
      */
 open func deleteTag(tag: String)throws  -> Count  {
     return try  FfiConverterTypeCount_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -28176,6 +28176,18 @@ public func journalEvents() -> [JournalEventInfo]  {
 })
 }
 /**
+ * Un texte sans casse ni accents, tel que le cœur compare les noms : deux dossiers ou deux étiquettes au
+ * même pliage n'en font qu'un.
+ */
+public func foldedName(text: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_func_folded_name(
+        FfiConverterString.lower(text),uniffiCallStatus
+    )
+})
+}
+/**
  * Tire un secret au hasard.
  */
 public func forgeSecret(recipe: SecretRecipe)throws  -> ForgedSecret  {
@@ -28561,6 +28573,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_func_journal_events() != 40934) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_func_folded_name() != 38189) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_func_forge_secret() != 6951) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -28927,7 +28942,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_folder() != 6866) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_tag() != 25415) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_tag() != 47067) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_vault() != 24986) {

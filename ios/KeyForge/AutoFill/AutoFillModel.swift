@@ -182,9 +182,11 @@ final class AutoFillModel {
 
     /// Vrai si l'écran se couvre : il a de quoi montrer un secret, un code ou un compte, et il est enregistré,
     /// recopié ou diffusé, ou l'app qui demande n'est plus devant. Toujours : l'extension ne voit pas les
-    /// réglages de l'app. L'écran verrouillé, lui, ne montre rien et dit pourquoi Face ID se présente.
+    /// réglages de l'app. L'écran verrouillé, lui, dit pourquoi Face ID se présente, et ne montre rien, sauf le
+    /// compte d'une passkey à créer : enregistré, il se couvre aussi.
     func isCovered(isCaptured: Bool) -> Bool {
-        phase == .ready && request != .configuration && (isCaptured || host != .active)
+        if case .create = request, isCaptured { return phase != .answered }
+        return phase == .ready && request != .configuration && (isCaptured || host != .active)
     }
 
     /// Les passkeys du site, filtrées par la recherche.

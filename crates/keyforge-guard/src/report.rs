@@ -113,7 +113,9 @@ impl FindingKind {
             FindingKind::Expired => "Son échéance est passée. Renouvelez cette entrée ou archivez-la.",
             FindingKind::ExpiringSoon => "Son échéance tombe dans les 30 jours. Préparez son remplacement.",
             FindingKind::CertificateExpired => "Les logiciels le refusent. Demandez-en un nouveau.",
-            FindingKind::IdentityExpired => "Elle ne peut plus servir. Remplacez-la par une identité neuve.",
+            FindingKind::IdentityExpired => {
+                "Son échéance est passée. Donnez-lui-en une autre, ou remplacez-la."
+            }
             FindingKind::RotationDue => "Le délai de renouvellement que vous avez choisi est dépassé.",
             FindingKind::MissingSecondFactor => {
                 "Si ce site propose la validation en deux étapes ou une passkey, activez-la. KeyForge ne peut pas le savoir hors ligne."

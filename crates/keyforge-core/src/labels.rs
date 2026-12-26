@@ -77,7 +77,8 @@ impl Session {
     /// réunis. Rend le nombre d'entrées changées, 0 si le dossier n'existe pas.
     ///
     /// Sans version : aucun contenu n'est perdu, et l'historique est borné. Une version passée garde
-    /// donc le nom d'alors.
+    /// donc le nom d'alors. Les entrées gardent leur date : un vrai changement, fait sur un autre appareil
+    /// pas encore synchronisé, l'emporte sur un simple nom de dossier.
     pub fn rename_folder(&mut self, from: &str, to: &str, now: Millis) -> Result<usize> {
         let (filter, depth) = inside(from)?;
         self.relabel(&filter, now, |item| {
@@ -111,14 +112,15 @@ impl Session {
         })
     }
 
-    /// Retire une étiquette de toutes les entrées, corbeille et archives comprises. Chacune garde sa
-    /// version d'avant, comme avec [`Session::remove_tag`].
+    /// Retire une étiquette de toutes les entrées, corbeille et archives comprises. Sans version, comme
+    /// [`Session::rename_folder`] : dans un historique plein, elle chasserait un ancien mot de passe.
     pub fn delete_tag(&mut self, tag: &str, now: Millis) -> Result<usize> {
-        let ids = self.ids(&tagged(tag.trim()))?;
-        self.remove_tag(&ids, tag, now)
+        let old = fold(tag.trim());
+        self.relabel(&tagged(tag.trim()), now, |item| item.tags.retain(|tag| fold(tag) != old))
     }
 
-    /// Change le rangement des entrées qui passent le filtre, sans version.
+    /// Change le rangement des entrées qui passent le filtre, sans version ni nouvelle date : iCloud voit
+    /// le changement, et le date juste après ce qu'il connaît.
     fn relabel(&mut self, filter: &ItemFilter, now: Millis, edit: impl Fn(&mut Item)) -> Result<usize> {
         let ids = self.ids(filter)?;
         self.each(&ids, EventKind::ItemUpdated, now, |tx, id| {
@@ -126,7 +128,6 @@ impl Session {
             let mut item = old.clone();
             edit(&mut item);
             if item != *old {
-                item.updated_at = now;
                 tx.put(&item)?;
             }
             Ok(())

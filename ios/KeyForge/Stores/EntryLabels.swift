@@ -28,6 +28,15 @@ struct EntryLabel: Equatable, Identifiable, Sendable {
         kind == .folder ? Self.path(typed).joined(separator: "/") : typed.trimmed
     }
 
+    /// Vrai si ce nom est celui du dossier où KeyForge garde les messages reçus, pas encore rangés.
+    func isReserved(_ typed: String) -> Bool { kind == .folder && Self.isInbox(tidied(typed)) }
+
+    /// Ce dossier, ou un nom qu'il contient.
+    fileprivate static func isInbox(_ folder: String) -> Bool {
+        let inbox = Inbox.folder.folded
+        return folder.folded == inbox || folder.folded.hasPrefix(inbox + "/")
+    }
+
     /// Celui qui porte déjà ce nom, et à qui le renommer le réunirait. Ni la casse ni les accents ne
     /// comptent. Son propre nom, ou un nom qu'il contient, n'en est pas un autre.
     func merging(into typed: String, among labels: [EntryLabel]) -> EntryLabel? {
@@ -42,22 +51,31 @@ struct EntryLabel: Equatable, Identifiable, Sendable {
         if kind == .tag {
             return "Aucune entrée n'est effacée\u{A0}: l'étiquette est retirée de \(counted(total, "entrée", "entrées")). \(scope)"
         }
-        let hasFolders = labels.contains { $0.kind == .folder && $0.name.folded.hasPrefix(name.folded + "/") }
+        let inside = labels.filter { $0.kind == .folder && $0.name.folded.hasPrefix(name.folded + "/") }
+        let hasFolders = !inside.isEmpty
         let above = path.dropLast().joined(separator: "/")
         let what = hasFolders ? "ses entrées et ses sous-dossiers" : "ses entrées"
         let place = above.isEmpty ? "sortent de ce dossier" : "remontent dans «\u{A0}\(above)\u{A0}»"
-        return "Aucune entrée n'est effacée\u{A0}: \(what) \(place). \(scope)"
+        // Remontés, ceux du premier niveau peuvent en retrouver un du même nom.
+        let met = inside.filter { $0.depth == depth + 1 }.compactMap { folder in
+            let new = (path.dropLast() + [folder.shortName]).joined(separator: "/").folded
+            return labels.first { $0.kind == .folder && $0.name.folded == new && $0.name.folded != name.folded }?.name
+        }
+        let merged = met.first.map { " «\u{A0}\($0)\u{A0}» existe déjà\u{A0}: les deux seront réunis, sans pouvoir être séparés ensuite." }
+        return "Aucune entrée n'est effacée\u{A0}: \(what) \(place).\(merged ?? "") \(scope)"
     }
 }
 
 private extension String {
-    var folded: String { folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+    /// Comme le cœur compare les noms : « Cœur » et « Coeur » n'en font qu'un.
+    var folded: String { foldedName(text: self) }
 }
 
 extension KeyForgeSession {
-    /// Les dossiers, chacun suivi de ses sous-dossiers, puis les étiquettes.
+    /// Les dossiers, chacun suivi de ses sous-dossiers, puis les étiquettes. Sans celui des messages reçus :
+    /// renommé ou supprimé, il laisserait des messages que l'écran Recevoir ne retrouverait plus.
     func entryLabels() throws -> [EntryLabel] {
-        try folderSummaries().map { EntryLabel(kind: .folder, summary: $0) }
+        try folderSummaries().filter { !EntryLabel.isInbox($0.name) }.map { EntryLabel(kind: .folder, summary: $0) }
             + tagSummaries().map { EntryLabel(kind: .tag, summary: $0) }
     }
 }

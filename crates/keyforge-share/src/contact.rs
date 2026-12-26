@@ -102,7 +102,14 @@ pub fn revoke_contact(contact: &Contact, now: Millis) -> Contact {
 /// Lève une révocation. Le contact redevient « non vérifié » : l'empreinte est à comparer
 /// de nouveau.
 pub fn reinstate_contact(contact: &Contact, now: Millis) -> Contact {
-    Contact { status: ContactStatus::Unverified, verified_at: None, updated_at: now, ..contact.clone() }
+    Contact {
+        status: ContactStatus::Unverified,
+        verified_at: None,
+        // La raison de la révocation vaut aussi pour elle : elle se compare de nouveau.
+        signing_key: None,
+        updated_at: now,
+        ..contact.clone()
+    }
 }
 
 /// Remplace le paquet d'un contact.
@@ -144,6 +151,7 @@ pub fn update_bundle(
     if identity_changed {
         updated.status = ContactStatus::Unverified;
         updated.verified_at = None;
+        updated.signing_key = None;
         let old_key = old.map(|o| o.identity_key());
         removed_sessions = sessions
             .iter()
