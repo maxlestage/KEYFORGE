@@ -48,7 +48,10 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 Rien d'autre que ce qui revient au propriétaire.
 
 ## Revient au propriétaire
-- Suite des essais sur un vrai iPhone (Face ID, remplissage automatique, passkeys, iCloud) et sur un vrai iPad.
+- Suite des essais sur un vrai iPhone (Face ID, remplissage automatique, passkeys, iCloud) et sur un vrai iPad :
+  étapes et tableau des résultats dans `ESSAIS-APPAREIL.md`.
+- Protéger `master` par une règle de GitHub (*Settings → Rules*) : TestFlight refuse déjà un commit sans
+  vérifications vertes, mais rien n'empêche encore d'y pousser.
 - Audit de sécurité externe.
 - Licence de Brocolis, réponses de conformité à l'export, publication sur l'App Store.
 
