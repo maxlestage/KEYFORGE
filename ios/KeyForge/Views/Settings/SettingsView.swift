@@ -58,6 +58,7 @@ private struct SettingsForm: View {
                 Text("Appareils et apps").formNote()
             }
             .listRowBackground(Color.surface)
+            RemindersSection()
             preferences
             VaultSection(open: open)
             AboutSection(open: open)

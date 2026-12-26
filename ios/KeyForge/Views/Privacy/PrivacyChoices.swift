@@ -193,6 +193,8 @@ struct SystemAccess: Equatable, Sendable {
     var biometry = Biometry.unused
     /// KeyForge est choisi pour le remplissage automatique. `nil` : iOS ne l'a pas encore dit.
     var fillsPasswords: Bool?
+    /// Pour les rappels. `nil` : iOS ne l'a pas encore dit.
+    var notifications: ReminderPermission?
 
     func lines(sync: SyncStatus) -> [Line] {
         let camera = switch camera {
@@ -212,10 +214,17 @@ struct SystemAccess: Equatable, Sendable {
         case false?: "Pas activé dans iOS."
         case nil: "…"
         }
+        let notifications = switch notifications {
+        case .unasked?: Line(title: "Notifications", detail: "Pas encore demandées. iOS posera la question si vous activez les rappels.", symbol: "bell.fill")
+        case .granted?: Line(title: "Notifications", detail: "Autorisées, pour les rappels que vous activez dans Réglages.", symbol: "bell.fill", link: .systemSettings)
+        case .refused?: Line(title: "Notifications", detail: "Refusées\u{A0}: aucun rappel ne s'affiche. Touchez pour les autoriser dans Réglages.", symbol: "bell.fill", isRefused: true, link: .systemSettings)
+        case nil: Line(title: "Notifications", detail: "…", symbol: "bell.fill")
+        }
         return [
             camera, biometry,
             Line(title: "Remplissage automatique", detail: fill, symbol: "rectangle.and.pencil.and.ellipsis", link: .page(.autofill)),
             Line(title: "iCloud", detail: sync.title, symbol: sync.symbol, isRefused: sync.isIncomplete, link: .page(.sync)),
+            notifications,
         ]
     }
 }

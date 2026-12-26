@@ -289,7 +289,7 @@ struct ExpiryRows: View {
     }
 }
 
-private struct ExpiryPicker: View {
+struct ExpiryPicker: View {
     @Binding var date: Date
 
     var body: some View {

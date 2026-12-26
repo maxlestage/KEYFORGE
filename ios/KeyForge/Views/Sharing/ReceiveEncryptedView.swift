@@ -322,7 +322,7 @@ private struct LooseCard: View {
     var body: some View {
         ForgeSection(title: message.item.title, symbol: "exclamationmark.triangle.fill") {
             ErrorLine(message: message.problem)
-            RemarkLine.warning("Ce message n'a pas pu entrer dans le coffre. KeyForge le garde à part trente jours et réessaiera chaque fois que vous ouvrirez cet écran\u{202F}; passé ce délai, il s'efface.")
+            RemarkLine.warning(message.fate)
             ReceivedFields(item: message.item)
             WorkButton(title: "Réessayer", symbol: "arrow.clockwise") {
                 await retry()

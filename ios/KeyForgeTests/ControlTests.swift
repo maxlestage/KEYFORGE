@@ -86,6 +86,49 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(titles, [["A", "B"], ["C", "D"]])
     }
 
+    /// Le même secret dans deux environnements : un constat, ses deux entrées ensemble.
+    @MainActor
+    func testSharedSecretsStayTogether() async throws {
+        let (store, _) = await started(try FakeDevice(self))
+        let file = try Dotenv.parse(text: SecretString("DB_PASSWORD=\"\(strong)\"\n"))
+        try await store.change { session in
+            let project = try session.createProject(name: "Boutique", description: "")
+            for environment in ["test", "production"] {
+                _ = try session.importDotenv(project: project, environment: environment, vault: session.firstVault(), file: file)
+            }
+        }
+        let digest = try await store.read { try $0.securityDigest() }
+        let shared = try XCTUnwrap(digest.groups.first { $0.id.kind == .sharedSecret })
+        XCTAssertTrue(shared.isShared)
+        let named = try XCTUnwrap(shared.clusters.first).map { digest.names[$0.id] }
+        XCTAssertEqual(Set(named.compactMap { $0?.detail }), ["test", "production"], "chacun dit son environnement")
+        XCTAssertTrue(named.allSatisfy { $0?.route != nil })
+    }
+
+    @MainActor
+    func testBrocolisOnTheHome() async throws {
+        let (store, _) = await started(try FakeDevice(self))
+        let first = try await store.read { try $0.homeDigest() }.brocolis
+        XCTAssertEqual(first, BrocolisStanding(identity: nil, toFile: 0, toVerify: 0))
+        XCTAssertEqual(first.lines.map(\.title), ["Identité à créer"])
+        let own = try await store.change(.none) { try $0.identityPublicKey(id: $0.ensureIdentity().id) }
+
+        let (friend, _) = await started(try FakeDevice(self))
+        let folder = FileManager.default.temporaryDirectory
+        let (token, bundle) = try await friend.change(.none) { session in
+            let sealed = try session.seal(.text("x"), for: .bundle(own, name: "Ada"), directory: folder)
+            return (sealed.token, try session.identityPublicKey(id: session.ensureIdentity().id))
+        }
+        try await store.change {
+            _ = try $0.openMessages(token)
+            _ = try $0.addContact(name: "Grace", bundle: bundle)
+        }
+        let standing = try await store.read { try $0.homeDigest() }.brocolis
+        XCTAssertEqual(standing, BrocolisStanding(identity: .inService, toFile: 1, toVerify: 1))
+        XCTAssertEqual(standing.lines.map(\.title), ["Identité prête", "1 message à ranger", "1 contact à vérifier"])
+        XCTAssertEqual(standing.lines.map(\.needsCare), [false, true, true])
+    }
+
     func testBackupStanding() {
         let now = Date()
         func record(_ days: Double, verified: Bool) -> BackupRecord {
@@ -177,6 +220,17 @@ final class ControlTests: XCTestCase {
         navigation.open(.generator)
         XCTAssertEqual(navigation.destination, .generator)
         XCTAssertEqual(navigation.vaultPath, [.codes], "changer d'écran garde celui qu'on quitte")
+
+        // Un outil : poussé depuis la page Outils sur iPhone, déplié dans la barre latérale sur iPad.
+        XCTAssertFalse(ControlRoute.tool(.sharing).isPage)
+        navigation.open(.tool(.sharing))
+        XCTAssertEqual(navigation.destination, .tools)
+        XCTAssertEqual(navigation.tool, .sharing)
+        let pad = AppNavigation()
+        pad.hasSidebar = true
+        pad.open(.tool(.sharing))
+        XCTAssertEqual(pad.destination, .tool(.sharing))
+        navigation.open(.generator)
 
         // La fiche de ce qui vient d'être ajouté ; plusieurs à la fois ne déplacent personne.
         let id = UUID()
@@ -364,16 +418,21 @@ final class ControlTests: XCTestCase {
         for camera in [SystemAccess.Camera.unasked, .allowed, .refused, .restricted] {
             for biometry in [SystemAccess.Biometry.allowed("Face ID"), .refused("Face ID"), .unused, .noPasscode] {
                 let lines = SystemAccess(camera: camera, biometry: biometry, fillsPasswords: true).lines(sync: SyncStatus())
-                XCTAssertEqual(lines.count, 4)
-                XCTAssertEqual(Set(lines.map(\.id)).count, 4)
+                XCTAssertEqual(lines.count, 5)
+                XCTAssertEqual(Set(lines.map(\.id)).count, 5)
                 XCTAssertTrue(lines.allSatisfy { !$0.detail.isEmpty })
                 XCTAssertEqual(lines[0].isRefused, camera == .refused || camera == .restricted)
                 XCTAssertEqual(lines[2].link, .page(.autofill))
                 XCTAssertEqual(lines[3].link, .page(.sync))
             }
         }
-        let refused = SystemAccess(camera: .refused, biometry: .refused("Face ID")).lines(sync: SyncStatus(mode: .on))
-        XCTAssertEqual(refused.map(\.link), [.systemSettings, .systemSettings, .page(.autofill), .page(.sync)])
+        let refused = SystemAccess(camera: .refused, biometry: .refused("Face ID"), notifications: .refused)
+            .lines(sync: SyncStatus(mode: .on))
+        XCTAssertEqual(refused.map(\.link), [.systemSettings, .systemSettings, .page(.autofill), .page(.sync), .systemSettings])
+        XCTAssertTrue(refused[4].isRefused)
+        for permission in [ReminderPermission.unasked, .granted] {
+            XCTAssertFalse(SystemAccess(notifications: permission).lines(sync: SyncStatus())[4].isRefused)
+        }
         XCTAssertEqual(refused[1].title, "Face ID")
         XCTAssertEqual(refused[3].detail, "Coffre synchronisé")
     }

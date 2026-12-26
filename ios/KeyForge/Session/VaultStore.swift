@@ -69,6 +69,7 @@ final class VaultStore {
     private let owner: any OwnerAuthentication
     private let queue = SessionQueue()
     private let keeper: VaultKeeper
+    private let reminders: ReminderPlanner
     /// Le temps de regrouper plusieurs changements avant d'écrire l'instantané et de fusionner.
     private let groupingDelay: Duration
 
@@ -83,12 +84,14 @@ final class VaultStore {
 
     init(
         settings: AppSettings, services: VaultKeeper.Services = VaultKeeper.Services(),
-        owner: any OwnerAuthentication = DeviceOwner(), groupingDelay: Duration = .seconds(2)
+        owner: any OwnerAuthentication = DeviceOwner(), reminders: any ReminderCenter = NoReminders(),
+        groupingDelay: Duration = .seconds(2)
     ) {
         self.settings = settings
         self.owner = owner
         self.groupingDelay = groupingDelay
         keeper = VaultKeeper(services)
+        self.reminders = ReminderPlanner(settings: settings, center: reminders)
         // Avant toute ouverture : une copie en clair ne survit pas à une app tuée.
         queue.submit { [keeper] in keeper.sweepExports() }
         settings.onSharedChange = { [weak self] in self?.scheduleCatchUp() }
@@ -403,6 +406,7 @@ final class VaultStore {
         guard phase == .open else { return }
         let keeper = keeper
         await apply(await queue.value { keeper.catchUp() })
+        await planReminders()
     }
 
     private func settle(_ choices: Int) async {
@@ -414,6 +418,7 @@ final class VaultStore {
         // Après la fusion : ce que le compte a déjà l'emporte sur ce qu'un appareil neuf y verserait.
         await adoptSettings()
         await lookForCopies()
+        await planReminders()
     }
 
     private func apply(_ changes: VaultKeeper.Changes) async {
@@ -566,6 +571,26 @@ final class VaultStore {
             throw error
         }
         await refresh()
+    }
+
+    // MARK: Rappels
+
+    /// Active ou coupe les rappels, coffre ouvert ou fermé ; fermé, ils se programment à l'ouverture suivante.
+    /// Faux : iOS refuse les notifications, et le réglage reste coupé.
+    func setReminders(_ isOn: Bool) async -> Bool {
+        guard isOn else {
+            await reminders.turnOff()
+            return true
+        }
+        guard await reminders.turnOn() else { return false }
+        await planReminders()
+        return true
+    }
+
+    func reminderPermission() async -> ReminderPermission { await reminders.permission() }
+
+    private func planReminders() async {
+        await reminders.replan { try await read { try $0.reminders(zone: TimeZone.current.reminderShifts()) } }
     }
 
     // MARK: Synchronisation
@@ -990,6 +1015,8 @@ final class VaultStore {
         let keeper = keeper
         keeper.prepareToClose()
         defer { phase = .closed }
+        // Même si l'effacement échoue : l'ouverture suivante les refera.
+        await reminders.clear()
         do {
             try await queue.runToTheEnd { try keeper.eraseEverything(includingCloud: includingCloud) }
         } catch {

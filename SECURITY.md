@@ -54,6 +54,7 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 | Autre app sur l'appareil | Bac à sable d'iOS, groupe de trousseau privé, presse-papiers local et expirant | Une copie reste lisible tant qu'elle n'a pas expiré |
 | Clavier tiers, qui lit et peut envoyer ce qui se tape | L'app les refuse : seul le clavier d'iOS s'y affiche. Le réglage est actif par défaut, et le couper demande de s'authentifier | Il se coupe, pour qui dépend d'un clavier ajouté (langue, accessibilité). L'extension de remplissage suit iOS, qui n'impose son clavier que dans un champ masqué |
 | Suggestions au-dessus du clavier, une fois KeyForge activé dans le remplissage automatique | iOS reçoit le site et le nom d'utilisateur de chaque identifiant, code et passkey, et la référence des passkeys ; jamais un mot de passe, un code ni une clé privée | iOS garde cette liste de son côté, hors du chiffrement de KeyForge et coffre verrouillé compris. Elle se vide quand vous effacez le coffre |
+| Rappels d'échéance, si l'utilisateur les active (coupés par défaut) | iOS reçoit, pour chaque rappel, un jour, une heure, la même pour tous, et une phrase neutre : une échéance dans un mois, dans une semaine ou aujourd'hui, un renouvellement, une sauvegarde à refaire. Ni titre, ni site, ni nom, ni nombre, ni identifiant du coffre | iOS garde ces jours hors du chiffrement de KeyForge, coffre verrouillé compris, et montre la phrase sur l'écran verrouillé : elle dit que KeyForge sert ici, et quand une échéance tombe. Couper les rappels ou effacer le coffre les retire tous |
 | Extension de remplissage compromise | Elle ne possède ni la clé du coffre ni celle des identités, seulement un instantané des identifiants, codes et passkeys. Ses dépôts, ou un instantané que vous reprenez, passent par les règles du coffre : tailles bornées, et rien n'est remplacé sans garder la version d'avant | Cet instantané contient des mots de passe |
 | Regard par-dessus l'épaule, sélecteur d'apps, écran enregistré ou recopié | Secrets masqués, écran couvert, verrouillage automatique. L'extension de remplissage se couvre toujours, quel que soit le réglage de l'app | Une photo de l'écran, ou une capture faite à l'instant où un secret est montré |
 | Fuite par un journal | Le journal ne contient ni titre, ni site, ni secret ; il est chiffré | |
@@ -81,6 +82,7 @@ l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 | SEC-010 à SEC-012, SEC-014 | Biométrie, masquage, presse-papiers, verrouillage | app, `keyforge-privacy` | tests des décisions |
 | SEC-013 | Journal local | `keyforge-audit` | tests |
 | SEC-015 | Extension limitée | instantané de remplissage | contrat §7 |
+| Rappels | Seuls des jours et des natures neutres sortent du coffre vers les notifications d'iOS | `keyforge-guard` (`reminders.rs`), `ios/…/Session/Reminders.swift` | tests du cœur et `ReminderTests` |
 | Réseau | Aucun client réseau dans le cœur ni dans l'app | `scripts/verifier-hors-ligne.sh` | CI, à chaque changement |
 
 **Limite de SEC-005** : dans l'app et l'extension, l'allocateur du cœur (`zeroizing-alloc`) met à zéro chaque

@@ -38,7 +38,7 @@ struct IdentitiesView: View {
 
 private struct IdentityList: View {
     private enum Sheet: Identifiable {
-        case create, importSsh, importCertificate, verify
+        case create, importSsh, importSigning, importCertificate, verify
         var id: Self { self }
     }
 
@@ -72,6 +72,7 @@ private struct IdentityList: View {
             switch sheet {
             case .create: CreateIdentityView { added($0, "Identité créée") }
             case .importSsh: ImportSshKeyView { added($0, "Clé SSH importée") }
+            case .importSigning: ImportSigningKeyView { added($0, "Clé de signature importée") }
             case .importCertificate: ImportCertificateView { added($0, "Certificat importé") }
             case .verify: VerifySignatureView()
             }
@@ -82,6 +83,7 @@ private struct IdentityList: View {
     private var additions: some View {
         Button { sheet = .create } label: { Label("Créer une identité", systemImage: "sparkles") }
         Button { sheet = .importSsh } label: { Label("Importer une clé SSH", systemImage: "terminal") }
+        Button { sheet = .importSigning } label: { Label("Importer une clé de signature", systemImage: "signature") }
         Button { sheet = .importCertificate } label: { Label("Importer un certificat", systemImage: "checkmark.seal") }
     }
 

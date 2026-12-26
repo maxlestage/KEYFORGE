@@ -15,10 +15,18 @@ struct IdentityDetailView: View {
         var successors: [IdentitySummary]
         /// Le nom de celle qui l'a remplacée.
         var successor: String?
+        /// Celles dont elle a pris la place.
+        var predecessors: [IdentitySummary]
+        var history: [IdentityEvent]
+        /// Ceux avec qui une identité Brocolis garde une conversation.
+        var contacts: [ContactSummary] = []
+
+        /// L'avertissement et l'empreinte, sans la clé : elle ne doit plus se retrouver chez personne.
+        var notice: String { shareText.components(separatedBy: "\n\n")[0] }
     }
 
     private enum Sheet: Identifiable {
-        case sign, exportKey, rename, replace, revoke
+        case sign, exportKey, rename, expiry, replace, revoke
         var id: Self { self }
     }
 
@@ -56,8 +64,11 @@ struct IdentityDetailView: View {
         return ForgePage {
             header(card).entrance()
             keys(card).forgeCard().entrance(delay: 0.06)
+            if case .expired = identity.state(), identity.canRenew { renewal(identity) }
             if let certificate = card.certificate { details(certificate).entrance(delay: 0.1) }
             uses(identity)
+            if !card.contacts.isEmpty { correspondents(card.contacts) }
+            history(card)
             management(card)
         }
         .sheet(item: $sheet, onDismiss: {
@@ -67,8 +78,10 @@ struct IdentityDetailView: View {
             case .sign: SignView(identity: identity)
             case .exportKey: ExportPrivateKeyView(identity: identity)
             case .rename: RenameIdentityView(identity: identity)
-            case .replace: ReplaceIdentityView(identity: identity, successors: card.successors) { next = $0 }
-            case .revoke: RevokeIdentityView(identity: identity)
+            case .expiry: IdentityExpiryView(identity: identity)
+            case .replace:
+                ReplaceIdentityView(identity: identity, successors: card.successors, toWarn: card.contacts.toWarn) { next = $0 }
+            case .revoke: RevokeIdentityView(identity: identity, toWarn: card.contacts.toWarn)
             }
         }
         .confirmationDialog(
@@ -76,7 +89,7 @@ struct IdentityDetailView: View {
         ) {
             Button("Créer la nouvelle", role: .destructive) { renew(identity) }
         } message: {
-            Text(identity.identityType.renewalWarning)
+            Text([identity.identityType.renewalWarning, card.contacts.toWarn].compactMap { $0 }.joined(separator: " "))
         }
         .confirmationDialog(
             "Supprimer «\u{A0}\(identity.name)\u{A0}»\u{202F}?", isPresented: $isConfirmingDeletion, titleVisibility: .visible
@@ -115,7 +128,7 @@ struct IdentityDetailView: View {
             case .inService:
                 if let date = identity.expiresAt { note("Expire le \(date.formatted(date: .long, time: .omitted))") }
             case .expired(let date):
-                note("Depuis le \(date.formatted(date: .long, time: .omitted)). Elle ne doit plus servir.")
+                note("Depuis le \(date.formatted(date: .long, time: .omitted)).")
             case .replaced(let date, let successor):
                 note("Le \(date.formatted(date: .long, time: .omitted)). Ne partagez plus cette clé.")
                 if let name = card.successor {
@@ -142,26 +155,62 @@ struct IdentityDetailView: View {
     }
 
     private func keys(_ card: Card) -> some View {
-        let identity = card.identity, isBundle = identity.identityType == .brocolis
+        let identity = card.identity, isBundle = identity.identityType == .brocolis, isInService = identity.state() == .inService
         return VStack(spacing: 16) {
             // Un certificat entier ne tient pas dans un QR code.
-            if identity.identityType != .certificate {
+            if isInService, identity.identityType != .certificate {
                 QRCodeCard(text: card.publicKey, title: isBundle ? "Paquet de clés" : "Clé publique")
             }
             FactRow(title: "Empreinte", value: identity.fingerprint, symbol: "touchid", isCode: true)
             if let exchange = card.exchangeFingerprint {
                 FactRow(title: "Clé d'échange", value: exchange, symbol: "key.horizontal.fill", isCode: true)
             }
-            PublicTextBlock(text: card.publicKey, name: isBundle ? "Paquet de clés" : "Clé publique")
-            AdaptiveRow {
-                ShareLink(item: isBundle ? card.publicKey : card.shareText) {
-                    Label("Partager", systemImage: "square.and.arrow.up").wideLabel()
+            if isInService {
+                PublicTextBlock(text: card.publicKey, name: isBundle ? "Paquet de clés" : "Clé publique")
+                AdaptiveRow {
+                    ShareLink(item: isBundle ? card.publicKey : card.shareText) {
+                        Label("Partager", systemImage: "square.and.arrow.up").wideLabel()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.ember)
+                    CopyPublicButton(text: card.publicKey, done: isBundle ? "Paquet de clés copié" : "Clé publique copiée")
                 }
-                .buttonStyle(.bordered)
-                .tint(.ember)
-                CopyPublicButton(text: card.publicKey, done: isBundle ? "Paquet de clés copié" : "Clé publique copiée")
+                ForgeNote(identity.identityType.sharingNote)
+            } else {
+                formerKeys(card)
             }
-            ForgeNote(identity.identityType.sharingNote)
+        }
+    }
+
+    /// Hors service : ni paquet, ni QR code. De quoi le dire à ceux qui l'ont, et la clé publique tant qu'elle
+    /// sert encore à quelque chose, avec son avertissement.
+    @ViewBuilder
+    private func formerKeys(_ card: Card) -> some View {
+        let identity = card.identity, isPersonal = [.brocolis, .signing].contains(identity.identityType)
+        RemarkLine.warning(identity.outOfServiceNote)
+        if !identity.isActive, isPersonal {
+            ShareLink(item: card.notice) {
+                Label("Prévenir mes contacts", systemImage: "megaphone.fill").wideLabel()
+            }
+            .buttonStyle(.bordered)
+            .tint(.ember)
+            if let names = card.contacts.toWarn { ForgeNote(names) }
+        }
+        if let use = identity.identityType.formerKeyUse {
+            CopyPublicButton(text: card.shareText, title: "Copier la clé publique", done: "Clé publique copiée")
+            ForgeNote(use)
+        }
+    }
+
+    /// Une identité expirée : lui rendre du temps, ou en changer.
+    private func renewal(_ identity: IdentitySummary) -> some View {
+        ForgeSection(title: "Elle a expiré", symbol: "calendar.badge.exclamationmark") {
+            ActionRow(
+                title: "Lui donner une autre échéance", symbol: "calendar.badge.clock", detail: "Ses clés et son empreinte ne changent pas."
+            ) { sheet = .expiry }
+            ActionRow(
+                title: "La renouveler", symbol: "arrow.triangle.2.circlepath", detail: "Une neuve prend sa place, sans échéance."
+            ) { isConfirmingRenewal = true }
         }
     }
 
@@ -177,6 +226,10 @@ struct IdentityDetailView: View {
             )
             FactRow(title: "Au", value: certificate.notAfter.formatted(date: .long, time: .omitted), symbol: "calendar.badge.clock")
             FactRow(title: "Clé", value: certificate.key, symbol: "key.fill")
+            FactRow(title: "Signature", value: certificate.signature, symbol: "signature")
+            if certificate.isWeak {
+                RemarkLine.warning("Trop faible\u{A0}: sa clé RSA a moins de 2\u{202F}048 bits, ou sa signature est en MD5, en SHA-1 ou fausse. Il peut être contrefait. Demandez-en un autre.")
+            }
             if certificate.isAuthority {
                 FactRow(title: "Usage", value: "Autorité\u{A0}: il peut en signer d'autres", symbol: "building.columns")
             }
@@ -225,6 +278,31 @@ struct IdentityDetailView: View {
         }
     }
 
+    // MARK: Son histoire
+
+    private func correspondents(_ contacts: [ContactSummary]) -> some View {
+        ForgeSection(title: "Contacts", symbol: "person.2.fill") {
+            ForEach(contacts) { contact in
+                FactRow(title: contact.name, value: contact.status.label, symbol: "person.fill")
+            }
+            ForgeNote("Ceux avec qui cette identité garde une conversation. D'autres ont pu recevoir son paquet\u{A0}: un message autonome ne laisse pas de conversation, et les vieilles s'effacent.")
+        }
+    }
+
+    private func history(_ card: Card) -> some View {
+        ForgeSection(title: "Historique", symbol: "clock.arrow.circlepath") {
+            ForEach(Array(card.history.enumerated()), id: \.offset) { _, event in
+                let day = event.at.formatted(date: .abbreviated, time: .omitted)
+                FactRow(
+                    title: event.label, value: event.count > 1 ? "\(event.count) fois, le \(day)" : day, symbol: event.symbol
+                )
+            }
+            ForEach(card.predecessors) { former in
+                ActionRow(title: "Voir l'ancienne\u{A0}: \(former.name)", symbol: "arrow.backward.circle") { follow(former.id) }
+            }
+        }
+    }
+
     // MARK: Sa fin
 
     private func management(_ card: Card) -> some View {
@@ -234,6 +312,10 @@ struct IdentityDetailView: View {
                 title: "Renommer", symbol: "pencil", detail: "Ses clés et son empreinte ne changent pas."
             ) { sheet = .rename }
             if identity.canRenew {
+                ActionRow(
+                    title: "Changer l'échéance", symbol: "calendar.badge.clock",
+                    detail: identity.expiresAt.map { "Le \($0.formatted(date: .long, time: .omitted))" } ?? "Elle n'en a pas."
+                ) { sheet = .expiry }
                 ActionRow(
                     title: "Remplacer par une neuve", symbol: "arrow.triangle.2.circlepath",
                     detail: "Même nom, même type, clés neuves."
@@ -271,9 +353,11 @@ struct IdentityDetailView: View {
                 let publicKey = try session.identityPublicKey(id: id)
                 var card = Card(
                     identity: identity, publicKey: publicKey, shareText: try session.identityShareText(id: id),
-                    successors: identity.successors(in: all)
+                    successors: identity.successors(in: all), predecessors: identity.predecessors(in: all),
+                    history: identity.history(try session.journal(filter: JournalFilter(subject: id, limit: 200)))
                 )
                 if identity.identityType == .brocolis {
+                    card.contacts = try session.correspondents(of: id)
                     card.exchangeFingerprint = try session.readBundle(text: publicKey).exchangeFingerprint
                 }
                 if identity.identityType == .certificate { card.certificate = try session.identityCertificate(id: id) }

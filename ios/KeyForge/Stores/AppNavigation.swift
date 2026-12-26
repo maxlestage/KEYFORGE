@@ -108,13 +108,18 @@ enum AppSheet: Identifiable, Hashable, Sendable {
 final class AppNavigation {
     var destination = AppDestination.generator
     var vaultPath: [VaultRoute] = []
+    /// L'outil ouvert depuis la page Outils, sur iPhone.
+    var tool: AppTool?
+    /// L'iPad montre les outils dépliés dans sa barre latérale : il n'a pas de page Outils.
+    @ObservationIgnored var hasSidebar = false
     var sheet: AppSheet?
     /// L'entrée qui vient d'être ajoutée, à montrer dans le coffre dès que sa liste est là.
     var arriving: UUID?
 
     /// Le premier écran. Le générateur sert sans ouvrir le coffre ; un coffre à créer, à mettre à jour ou en
-    /// panne se règle à l'accueil.
-    func start(_ state: StartupState?) {
+    /// panne se règle à l'accueil, où mène aussi un rappel touché.
+    func start(_ state: StartupState?, fromReminder: Bool = false) {
+        if fromReminder { return destination = .home }
         guard let state else { return destination = .generator }
         destination = state.isPlainlyClosed ? .generator : .home
     }
@@ -126,6 +131,10 @@ final class AppNavigation {
         case .trash: showVault([.list(.trashed)])
         case .codes: showVault([.codes])
         case .generator: destination = .generator
+        case .tool(let tool):
+            if hasSidebar { return destination = .tool(tool) }
+            self.tool = tool
+            destination = .tools
         case .newItem(let kind, let template): sheet = .newItem(kind, template)
         case .share: sheet = .send
         case .backUp: sheet = .backUp

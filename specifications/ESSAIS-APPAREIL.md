@@ -61,11 +61,16 @@ qui échoue vaut une capture d'écran ; aucun vrai secret dessus.
 19. **KeyForge 1** (ACC-010). Sur un appareil qui a encore le coffre de KeyForge 1, installer cette version par-dessus,
     ouvrir. → Une demande d'authentification, un compte rendu, et toutes les entrées.
 
+20. **Rappels**. *Réglages → Rappeler les échéances*, accepter la demande d'iOS. Donner à une entrée une échéance
+    dans sept jours, fermer le coffre, verrouiller l'appareil avant 9 h, attendre. → À 9 h, « Une échéance tombe
+    dans une semaine. », sans titre ni nom ; un toucher ouvre l'Accueil. Refuser ensuite les notifications dans les
+    réglages d'iOS : la page de KeyForge le dit, et y mène.
+
 ## Sur iPad
 
-20. **Les écrans** (ACC-014). En paysage, en portrait, puis à côté d'une autre app. Ouvrir chaque ligne de la barre
+21. **Les écrans** (ACC-014). En paysage, en portrait, puis à côté d'une autre app. Ouvrir chaque ligne de la barre
     latérale. → Rien de coupé ; la barre se replie quand la place manque, sans perdre une saisie en cours.
-21. **Les gestes** (ACC-014). Refaire sur l'iPad les étapes 2, 5, 11 et 16.
+22. **Les gestes** (ACC-014). Refaire sur l'iPad les étapes 2, 5, 11 et 16.
 
 ## Résultats
 

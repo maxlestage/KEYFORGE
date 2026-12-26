@@ -270,6 +270,181 @@ final class SharingTests: XCTestCase {
         }
     }
 
+    /// Un message que le coffre refuse attend à part, et l'écran dit jusqu'à quand.
+    func testAWaitingMessageSaysUntilWhen() throws {
+        let phone = try peer(), tablet = try peer()
+        let sealed = try seal(.text("plus de place"), phone, .bundle(tablet.bundle, name: "Ada"))
+        try tablet.keeper.use(.none) { session in
+            _ = try session.receive(text: sealed.token)
+            let waiting = try XCTUnwrap(session.waitingMessages().first)
+            XCTAssertEqual(try session.messagesToFile(), 1)
+            let item = newItem(vault: try session.firstVault(), title: "x", payload: .secureNote(SecureNote(content: "x")))
+            let loose = Reception.Loose(item: item, problem: "plein", expiresAt: waiting.expiresAt)
+            let year = Calendar.current.component(.year, from: waiting.expiresAt)
+            XCTAssertTrue(loose.fate.contains("jusqu'au ") && loose.fate.contains(String(year)), loose.fate)
+            XCTAssertGreaterThan(waiting.expiresAt.timeIntervalSinceNow, 89 * 86_400)
+            XCTAssertTrue(Reception.Loose(item: item, problem: "").fate.contains("quatre-vingt-dix jours"))
+        }
+    }
+
+    /// Un message d'un autre format n'est pas « aucun message » : l'écran dit lequel, et quoi faire.
+    func testOtherFormatsAreNamed() throws {
+        let tablet = try peer()
+        try tablet.keeper.use(.entries) { session in
+            func failure(_ text: String) -> KeyForgeError? {
+                do { _ = try session.openMessages(text) } catch { return error as? KeyForgeError }
+                return nil
+            }
+            let old = try XCTUnwrap(failure("[[BROCOLIS:v3:QUJD]]")), new = try XCTUnwrap(failure("[[BROCOLIS:v5:QUJD]]"))
+            XCTAssertEqual(old.code, .unsupported)
+            XCTAssertTrue(old.localizedDescription.hasPrefix("Message d'un ancien format"), old.localizedDescription)
+            XCTAssertEqual(new.code, .newerVersion)
+            XCTAssertTrue(new.localizedDescription.contains("plus récent"), new.localizedDescription)
+            XCTAssertEqual(failure("bonjour")?.code, .invalid)
+            XCTAssertEqual(try session.messagesToFile(), 0)
+        }
+    }
+
+    // MARK: Identités et contacts
+
+    /// La dernière conversation dit de quelle identité écrire, et qui prévenir quand elle s'en va.
+    func testTheSenderFollowsTheConversation() throws {
+        let phone = try peer(), tablet = try peer()
+        let other = try phone.keeper.use(.none) { try $0.createIdentity(name: "Travail", kind: .brocolis) }
+        let ada = try seal(.text("bonjour"), phone, .bundle(tablet.bundle, name: "Ada")).contact.id
+        let folder = try folder()
+        try phone.keeper.use(.none) { session in
+            var senders = try session.senders()
+            XCTAssertEqual(Set(senders.map(\.id)), [phone.identity.id, other])
+            XCTAssertEqual(senders.sender(to: ada, sessions: try session.shareSessions()), senders.first?.id, "un message autonome ne dit rien")
+            XCTAssertEqual(try session.correspondents(of: other), [])
+
+            // Celle qui n'est pas proposée d'abord.
+            let used = try XCTUnwrap(senders.last?.id)
+            _ = try session.seal(.text("suite"), for: .contact(ada), from: used, delivery: .conversation, directory: folder)
+            XCTAssertEqual(senders.sender(to: ada, sessions: try session.shareSessions()), used)
+            XCTAssertEqual(senders.sender(to: UUID(), sessions: try session.shareSessions()), senders.first?.id)
+            XCTAssertEqual(senders.sender(to: nil, sessions: try session.shareSessions()), senders.first?.id)
+            XCTAssertEqual(try session.correspondents(of: used).map(\.name), ["Ada"])
+            XCTAssertTrue(try XCTUnwrap(session.correspondents(of: used).toWarn).hasPrefix("À prévenir\u{A0}: Ada."))
+            XCTAssertEqual(try session.deviceNames().count, 2)
+
+            // Remplacée, elle ne se propose plus.
+            _ = try session.renewIdentity(id: used)
+            senders = try session.senders()
+            XCTAssertNotEqual(senders.sender(to: ada, sessions: try session.shareSessions()), used)
+            try session.revokeContact(id: ada)
+            XCTAssertNil(try session.correspondents(of: used).toWarn, "un contact révoqué n'est pas à prévenir")
+        }
+        try tablet.keeper.use(.none) { XCTAssertEqual(try $0.deviceNames(), [:], "une seule identité n'a pas à se nommer") }
+    }
+
+    func testWhoToWarn() {
+        func contact(_ name: String) -> ContactSummary {
+            ContactSummary(
+                id: UUID(), name: name, fingerprint: "", status: .verified, verifiedAt: nil, bundleAt: Date(),
+                lastMessageAt: nil, createdAt: Date(), updatedAt: Date(), exchangeFingerprint: nil, signingFingerprint: nil
+            )
+        }
+        XCTAssertNil([ContactSummary]().toWarn)
+        let text = (1...7).map { contact("C\($0)") }.toWarn
+        XCTAssertEqual(text?.hasPrefix("À prévenir\u{A0}: C1, C2, C3, C4, C5 et 2 autres."), true, text ?? "")
+    }
+
+    /// Une signature juste d'une clé inconnue ; gardée après comparaison, elle nomme le contact.
+    func testAKeptSigningKeyNamesItsContact() throws {
+        let phone = try peer(), tablet = try peer()
+        let (signature, fingerprint) = try phone.keeper.use(.none) { session in
+            let id = try session.createIdentity(name: "Contrats", kind: .signing)
+            return (try session.signText(id: id, text: "D'accord"), try session.identity(id: id).fingerprint)
+        }
+        try tablet.keeper.use(.none) { session in
+            let ada = try session.addContact(name: "Ada", bundle: phone.bundle)
+            let first = try session.verifyText(text: "D'accord", signature: signature)
+            XCTAssertNil(first.contact)
+            XCTAssertNil(first.identity)
+            // L'écran compare les quatre groupes de l'empreinte de la clé.
+            let comparison = FingerprintComparison(expected: first.fingerprint, read: fingerprint.lowercased())
+            XCTAssertTrue(comparison.isSame)
+            XCTAssertEqual(comparison.blocks.count, 4)
+            XCTAssertThrowsError(try session.setContactSigningKey(id: ada, publicKey: first.publicKey, comparedFingerprint: "0000-0000-0000-0000"))
+            try session.setContactSigningKey(id: ada, publicKey: first.publicKey, comparedFingerprint: comparison.read)
+            let again = try session.verifyText(text: "D'accord", signature: signature)
+            XCTAssertEqual(again.contact?.id, ada)
+            XCTAssertEqual(again.contact?.signingFingerprint, fingerprint)
+            XCTAssertEqual(again.contact?.status, .unverified, "le paquet de clés, lui, reste à vérifier")
+            try session.removeContactSigningKey(id: ada)
+            XCTAssertNil(try session.verifyText(text: "D'accord", signature: signature).contact)
+        }
+    }
+
+    // MARK: Échéance et historique
+
+    func testAnExpiryIsSetAtCreationAndChanged() throws {
+        let phone = try peer()
+        let soon = Date().addingTimeInterval(3)
+        try phone.keeper.use(.none) { session in
+            let count = try session.identities().count
+            XCTAssertThrowsError(try session.createIdentity(name: "Hier", kind: .signing, expiresAt: Date().addingTimeInterval(-60)))
+            XCTAssertEqual(try session.identities().count, count, "refusée, elle ne laisse rien")
+
+            let signer = try session.createIdentity(name: "Contrats", kind: .signing, expiresAt: soon)
+            XCTAssertNotNil(try session.identity(id: signer).expiresAt)
+            XCTAssertNil(try session.identity(id: session.createIdentity(name: "Sans", kind: .signing, expiresAt: nil)).expiresAt)
+            try session.setIdentityExpiry(id: phone.identity.id, expiresAt: soon)
+            Thread.sleep(until: soon.addingTimeInterval(0.1))
+
+            // Expirée, elle n'envoie plus, mais aucune autre n'est créée à sa place.
+            XCTAssertThrowsError(try session.signText(id: signer, text: "x"))
+            XCTAssertEqual(try session.senders(), [])
+            XCTAssertEqual(try session.currentIdentity()?.id, phone.identity.id)
+            XCTAssertEqual(try session.ensureIdentity().id, phone.identity.id)
+            guard case .expired? = try session.homeDigest().brocolis.identity else { return XCTFail("l'accueil le dit") }
+
+            try session.setIdentityExpiry(id: phone.identity.id, expiresAt: nil)
+            XCTAssertEqual(try session.senders().map(\.id), [phone.identity.id])
+        }
+    }
+
+    func testAnExportedSigningKeyComesBack() throws {
+        try peer().keeper.use(.none) { session in
+            let id = try session.createIdentity(name: "Contrats", kind: .signing)
+            let fingerprint = try session.identity(id: id).fingerprint
+            let key = try session.exportIdentityPrivateKey(id: id, passphrase: nil)
+            XCTAssertThrowsError(try session.importSigningIdentity(name: "Double", privateKey: key))
+            try session.deleteIdentity(id: id)
+            let back = try session.importSigningIdentity(name: "Contrats", privateKey: SecretString("\(key.value)\n"))
+            XCTAssertEqual(try session.identity(id: back).fingerprint, fingerprint)
+        }
+    }
+
+    func testIdentityHistory() throws {
+        let phone = try peer(), id = phone.identity.id
+        try phone.keeper.use(.none) { session in
+            func history(_ id: UUID) throws -> [IdentityEvent] {
+                try session.identity(id: id).history(session.journal(filter: JournalFilter(subject: id, limit: 200)))
+            }
+            XCTAssertEqual(try history(id).map(\.label), ["Créée ou importée"])
+            for _ in 0..<3 {
+                try session.rotatePrekeys(id: id)
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            try session.renameIdentity(id: id, name: "Téléphone")
+            Thread.sleep(forTimeInterval: 0.005)
+            let new = try session.renewIdentity(id: id)
+            let events = try history(id)
+            XCTAssertEqual(events.map(\.label), ["Remplacée", "Nom ou échéance modifiés", "Paquet de clés renouvelé", "Créée ou importée"])
+            XCTAssertEqual(events.map(\.count), [1, 1, 3, 1], "le remplacement n'est pas un renouvellement de plus")
+            let all = try session.identities()
+            XCTAssertEqual(try session.identity(id: new).predecessors(in: all).map(\.id), [id])
+            XCTAssertEqual(try session.identity(id: id).predecessors(in: all), [])
+
+            // Le journal effacé, la création et la fin restent.
+            _ = try session.clearJournal()
+            XCTAssertEqual(try history(id).map(\.label), ["Remplacée", "Créée ou importée"])
+        }
+    }
+
     /// Renommer une identité ne change ni ses clés, ni son empreinte, ni ce que ses contacts reconnaissent.
     func testRenamingAnIdentity() throws {
         let phone = try peer(), id = phone.identity.id

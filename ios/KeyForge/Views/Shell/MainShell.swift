@@ -12,6 +12,7 @@ struct MainShell: View {
         Group {
             if isPad { SidebarShell() } else { TabShell() }
         }
+        .onAppear { navigation.hasSidebar = isPad }
         .background { ShellShortcuts(destinations: isPad ? AppDestination.sidebar : AppDestination.tabs) }
         .sheet(item: $navigation.sheet) { sheet in
             switch sheet {

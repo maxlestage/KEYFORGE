@@ -223,7 +223,7 @@ private struct FindingCard: View {
                 ForEach(Array(shown.enumerated()), id: \.offset) { _, cluster in
                     if group.isShared {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(shared(cluster.count))
+                            Text(shared)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Color.textSecondary)
                             rows(cluster)
@@ -262,9 +262,13 @@ private struct FindingCard: View {
             .foregroundStyle(Color.textSecondary)
     }
 
-    private func shared(_ count: Int) -> String {
-        group.id.kind == .reusedPassword
-            ? "Le même mot de passe" : "Mots de passe presque identiques"
+    /// Ce que les entrées d'un groupe ont en commun.
+    private var shared: String {
+        switch group.id.kind {
+        case .sharedSecret: "La même valeur"
+        case .similarPassword: "Mots de passe presque identiques"
+        default: "Le même mot de passe"
+        }
     }
 
     private func rows(_ subjects: [SecuritySubject]) -> some View {
@@ -319,6 +323,7 @@ private struct BlindSpotsCard: View {
         "Si un site propose la validation en deux étapes ou les passkeys.",
         "Si le mot de passe rangé ici est bien celui du site.",
         "Si vous vous servez d'un même mot de passe ailleurs, hors de KeyForge.",
+        "Ce que valent les secrets écrits dans une note ou un champ libre\u{A0}: ils ne sont pas examinés.",
     ]
 
     var body: some View {

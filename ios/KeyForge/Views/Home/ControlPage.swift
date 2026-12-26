@@ -52,7 +52,7 @@ struct ControlScreen: View {
             IdentityDetailView(id: id, follow: { open(.identity($0)) }, close: { dismiss() }).toolScreen("Identité")
         case .contact(let id): ContactDetailView(id: id, close: { dismiss() }).toolScreen("Contact")
         // Onglets et feuilles : `ControlStack` les a déjà confiés à l'app.
-        case .vault, .trash, .codes, .generator, .newItem, .share, .backUp, .verifyBackup, .restore: EmptyView()
+        case .vault, .trash, .codes, .generator, .tool, .newItem, .share, .backUp, .verifyBackup, .restore: EmptyView()
         }
     }
 }

@@ -22,6 +22,7 @@ enum ControlRoute: Hashable, Sendable {
     case trash
     case codes
     case generator
+    case tool(AppTool)
     /// Une entrée neuve de ce type, et le modèle d'une note.
     case newItem(ItemKind, ItemTemplate? = nil)
     case share
@@ -33,7 +34,7 @@ enum ControlRoute: Hashable, Sendable {
     var isPage: Bool {
         switch self {
         case .security, .leaks, .journal, .privacy, .crypto, .sync, .autofill, .licences, .asideVaults, .item, .identity, .contact: true
-        case .vault, .trash, .codes, .generator, .newItem, .share, .backUp, .verifyBackup, .restore: false
+        case .vault, .trash, .codes, .generator, .tool, .newItem, .share, .backUp, .verifyBackup, .restore: false
         }
     }
 

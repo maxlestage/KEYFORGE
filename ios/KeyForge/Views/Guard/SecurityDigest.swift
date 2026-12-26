@@ -22,7 +22,7 @@ struct SecurityDigest: Equatable, Sendable {
 
         var count: Int { clusters.reduce(0) { $0 + $1.count } }
         /// Vrai si chaque constat rapproche plusieurs entrées, à montrer ensemble.
-        var isShared: Bool { id.kind == .reusedPassword || id.kind == .similarPassword }
+        var isShared: Bool { [.reusedPassword, .similarPassword, .sharedSecret].contains(id.kind) }
     }
 
     var report: SecurityReport

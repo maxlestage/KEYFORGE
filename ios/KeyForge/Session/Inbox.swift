@@ -89,7 +89,16 @@ struct Reception: Equatable, Sendable {
     struct Loose: Equatable, Identifiable, Sendable {
         var item: Item
         var problem: String
+        /// Jusqu'à quand le cœur le garde, au moins.
+        var expiresAt: Date?
         var id: UUID { item.id }
+
+        /// Ce qu'il devient tant que le coffre n'en veut pas.
+        var fate: String {
+            let limit = expiresAt.map { "jusqu'au \($0.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "fr_FR"))))" }
+                ?? "quatre-vingt-dix jours"
+            return "Ce message n'a pas pu entrer dans le coffre. KeyForge le garde à part au moins \(limit), et réessaie chaque fois que vous ouvrez cet écran\u{202F}; ensuite, il s'efface."
+        }
     }
 
     /// Les entrées neuves, dans l'ordre des messages.
@@ -197,7 +206,8 @@ extension KeyForgeSession {
             if let waiting = message.waiting { try settleMessage(id: waiting) }
             reception.kept.append(id)
         } catch {
-            reception.loose.append(Reception.Loose(item: item, problem: error.localizedDescription))
+            let wait = try? waitingMessages().first { $0.id == message.waiting }
+            reception.loose.append(Reception.Loose(item: item, problem: error.localizedDescription, expiresAt: wait?.expiresAt))
         }
     }
 

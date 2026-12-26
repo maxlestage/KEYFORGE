@@ -34,13 +34,44 @@ struct SealedMessage: Equatable, Sendable {
 }
 
 extension KeyForgeSession {
-    /// Les identités Brocolis en service de cet appareil : de quoi envoyer.
-    func senders() throws -> [IdentitySummary] {
-        try identities().filter { $0.identityType == .brocolis && $0.status == .active && $0.hasPrivateKey }
+    /// Les identités Brocolis en service de cet appareil : de quoi envoyer. Une identité expirée n'envoie plus.
+    func senders() throws -> [IdentitySummary] { try ownDevices().filter { $0.state() == .inService } }
+
+    /// L'identité Brocolis de cet appareil : en service, sinon expirée. Une autre n'est jamais créée à sa place
+    /// sans le dire : les contacts ne la connaîtraient pas.
+    func currentIdentity() throws -> IdentitySummary? { try senders().first ?? ownDevices().first }
+
+    private func ownDevices() throws -> [IdentitySummary] {
+        try identities().filter { $0.identityType == .brocolis && $0.isActive && $0.hasPrivateKey }
     }
 
-    /// L'identité Brocolis en service de cet appareil.
-    func currentIdentity() throws -> IdentitySummary? { try senders().first }
+    /// Une identité neuve et son échéance. Refusée, l'échéance ne laisse pas d'identité derrière elle.
+    func createIdentity(name: String, kind: NewIdentityKind, expiresAt: Date?) throws -> UUID {
+        let id = try createIdentity(name: name, kind: kind)
+        guard let expiresAt else { return id }
+        do {
+            try setIdentityExpiry(id: id, expiresAt: expiresAt)
+        } catch {
+            try? deleteIdentity(id: id)
+            throw error
+        }
+        return id
+    }
+
+    /// Les contacts avec qui cette identité garde une conversation, du plus récent au plus ancien. D'autres ont pu
+    /// recevoir son paquet : un message autonome ne laisse pas de conversation, et les vieilles s'effacent.
+    func correspondents(of identity: UUID) throws -> [ContactSummary] {
+        let known = Dictionary(uniqueKeysWithValues: try contacts().map { ($0.id, $0) })
+        var seen: Set<UUID> = []
+        return try shareSessions().filter { $0.identity == identity }.compactMap(\.contact)
+            .filter { seen.insert($0).inserted }.compactMap { known[$0] }.filter { $0.status != .revoked }
+    }
+
+    /// Le nom de chaque identité Brocolis, quand il y en a plusieurs à distinguer.
+    func deviceNames() throws -> [UUID: String] {
+        let devices = try identities().filter { $0.identityType == .brocolis }
+        return devices.count > 1 ? Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.name) }) : [:]
+    }
 
     /// L'identité Brocolis en service, créée à la première demande.
     func ensureIdentity() throws -> IdentitySummary {
@@ -96,9 +127,23 @@ extension KeyForgeSession {
         )
     }
 
+    /// Les messages reçus qui attendent d'être rangés, dans le coffre ou encore à part.
+    func messagesToFile() throws -> Int { try inbox().count + waitingMessages().count }
+
     /// Où ranger ce qui arrive : le premier coffre.
     func firstVault() throws -> UUID {
         guard let vault = try vaults().first else { throw KeyForgeError.locked }
         return vault.id
+    }
+}
+
+extension [IdentitySummary] {
+    /// Celle qui écrit à ce contact, tant qu'on n'en choisit pas une autre : celle de leur dernière conversation,
+    /// la seule qu'il connaisse peut-être. `sessions` : de la plus récente à la plus ancienne.
+    func sender(to contact: UUID?, sessions: [ShareSessionSummary]) -> UUID? {
+        let last = sessions.first { session in
+            contact != nil && session.contact == contact && contains { $0.id == session.identity }
+        }
+        return last?.identity ?? first?.id
     }
 }

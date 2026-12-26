@@ -20,6 +20,26 @@ extension IdentityType {
         case .certificate: "checkmark.seal.fill"
         }
     }
+
+    /// Ce que change une échéance choisie, une fois passée. Un certificat a la sienne.
+    var expiryConsequence: String {
+        switch self {
+        case .brocolis: "Passé cette date, elle n'envoie plus rien, mais lit encore ce qu'on lui envoie. Une autre échéance, ou aucune, la remet en service."
+        case .signing: "Passé cette date, elle ne signe plus. Les signatures déjà faites se vérifient encore. Une autre échéance, ou aucune, la remet en service."
+        case .ssh: "KeyForge la signale trente jours avant. Vos serveurs, eux, l'acceptent tant que vous n'y retirez pas sa clé publique."
+        case .certificate: "Elle vient du certificat."
+        }
+    }
+
+    /// À quoi sert encore la partie publique d'une identité hors service. `nil` : à rien, elle ne se donne plus.
+    var formerKeyUse: String? {
+        switch self {
+        case .brocolis: nil
+        case .ssh: "Sa clé publique sert encore à la retrouver sur vos serveurs, pour l'en retirer."
+        case .signing: "Sa clé publique sert encore à vérifier vos anciennes signatures."
+        case .certificate: "Sa partie publique sert encore à le désigner auprès de l'autorité qui l'a émis."
+        }
+    }
 }
 
 extension SyncStatus {
@@ -165,7 +185,16 @@ extension IdentitySummary {
 
     var isActive: Bool { status == .active }
 
-    /// Un certificat vient d'une autorité : KeyForge n'en crée pas.
+    /// Pourquoi sa partie publique ne se donne plus.
+    var outOfServiceNote: String {
+        switch status {
+        case .active: "Expirée, elle ne se donne plus."
+        case .rotated: "Ne donnez plus cette clé\u{A0}: donnez la nouvelle."
+        case .revoked: "Ne donnez plus cette clé. Qui l'a encore doit cesser de s'en servir."
+        }
+    }
+
+    /// Un certificat vient d'une autorité : KeyForge n'en crée pas, et n'en change pas l'échéance.
     var canRenew: Bool { isActive && identityType != .certificate }
 
     /// Une identité Brocolis ne sort que dans une sauvegarde.
@@ -175,6 +204,11 @@ extension IdentitySummary {
     func successors(in identities: [IdentitySummary], at date: Date = Date()) -> [IdentitySummary] {
         guard isActive else { return [] }
         return identities.filter { $0.id != id && $0.identityType == identityType && $0.state(at: date) == .inService }
+    }
+
+    /// Celles dont elle a pris la place.
+    func predecessors(in identities: [IdentitySummary]) -> [IdentitySummary] {
+        identities.filter { if case .rotated(_, let successor) = $0.status { successor == id } else { false } }
     }
 
     /// Le nom du fichier où exporter sa clé privée.
@@ -190,6 +224,57 @@ extension IdentitySummary {
         case .certificate: "\(base).key.pem"
         case .signing, .brocolis: "\(base).ed25519.txt"
         }
+    }
+}
+
+/// Une ligne de l'historique d'une identité.
+struct IdentityEvent: Equatable, Sendable {
+    var label: String
+    var at: Date
+    var symbol: String
+    /// Combien de fois, pour ce qui se répète ; `at` est la dernière.
+    var count = 1
+}
+
+extension IdentitySummary {
+    /// Ce qui lui est arrivé, du plus récent au plus ancien, d'après les lignes du journal qui la citent. Le
+    /// journal est borné et s'efface : la création et la fin viennent d'elle-même.
+    func history(_ entries: [JournalEntry]) -> [IdentityEvent] {
+        var events = [IdentityEvent(label: "Créée ou importée", at: createdAt, symbol: "sparkles")]
+        var replacedAt: Date?
+        switch status {
+        case .active: break
+        case .rotated(let at, _):
+            replacedAt = at
+            events.append(IdentityEvent(label: "Remplacée", at: at, symbol: "arrow.triangle.2.circlepath"))
+        case .revoked(let at, _): events.append(IdentityEvent(label: "Révoquée", at: at, symbol: "nosign"))
+        }
+        var renewals: [JournalEntry] = []
+        for entry in entries {
+            switch entry.kind {
+            case .identityCreated, .identityRevoked: break
+            // Le journal nomme pareil un remplacement et le paquet de clés renouvelé chaque semaine : une seule
+            // ligne pour tous ceux-ci, qui cacheraient le reste.
+            case .identityRotated: if entry.at != replacedAt { renewals.append(entry) }
+            case .identityUpdated: events.append(IdentityEvent(label: "Nom ou échéance modifiés", at: entry.at, symbol: "pencil"))
+            case .exported: events.append(IdentityEvent(label: "Clé privée exportée", at: entry.at, symbol: "square.and.arrow.up"))
+            default: events.append(IdentityEvent(label: entry.label, at: entry.at, symbol: entry.category.symbol))
+            }
+        }
+        if let last = renewals.map(\.at).max() {
+            let count = renewals.reduce(0) { $0 + ($1.isRepetition ? Int(clamping: $1.count ?? 1) : 1) }
+            events.append(IdentityEvent(label: "Paquet de clés renouvelé", at: last, symbol: "arrow.clockwise", count: count))
+        }
+        return events.sorted { $0.at > $1.at }
+    }
+}
+
+extension [ContactSummary] {
+    /// Qui prévenir quand une identité cesse de servir. `nil` : KeyForge ne connaît personne.
+    var toWarn: String? {
+        guard !isEmpty else { return nil }
+        let few = 5, more = count > few ? " et \(counted(count - few, "autre", "autres"))" : ""
+        return "À prévenir\u{A0}: \(prefix(few).map(\.name).joined(separator: ", "))\(more). KeyForge ne nomme que ceux avec qui il garde une conversation."
     }
 }
 

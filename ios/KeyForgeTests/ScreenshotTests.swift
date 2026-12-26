@@ -26,8 +26,8 @@ final class ScreenshotTests: XCTestCase {
         let generator: GeneratorModel
 
         @MainActor
-        init(_ device: FakeDevice) {
-            (vault, settings) = device.store()
+        init(_ device: FakeDevice, reminders: any ReminderCenter = NoReminders()) {
+            (vault, settings) = device.store(reminders: reminders)
             generator = GeneratorModel(settings: settings)
         }
     }
@@ -372,6 +372,68 @@ final class ScreenshotTests: XCTestCase {
             shot("partage", NavigationStack { SharingView() }, isLarge: true),
             shot("empreintes", CompareFingerprintView(contact: contact), isLarge: true),
         ])
+    }
+
+    /// Ce qu'une identité devient : son échéance, sa fin, ses contacts ; et la clé de signature d'un contact.
+    func testIdentityLives() async throws {
+        let (stage, sample) = try await filledStage()
+        let vault = stage.vault, contact = sample.contact, ssh = sample.identity
+        let folder = FileManager.default.temporaryDirectory
+        let friend = try FakeDevice(self).store().0
+        try await friend.startNew()
+        let signature = try await friend.change(.none) {
+            try $0.signText(id: $0.createIdentity(name: "Grace", kind: .signing), text: "D'accord")
+        }
+        // Une conversation, puis l'identité remplacée ; une seconde révoquée, une troisième expirée.
+        let (old, new, revoked, expired) = try await vault.change(.none) { session in
+            let old = try session.ensureIdentity().id
+            _ = try session.seal(.text("Bonjour"), for: .contact(contact), delivery: .conversation, directory: folder)
+            let new = try session.renewIdentity(id: old)
+            let revoked = try session.createIdentity(name: "Vieux téléphone", kind: .brocolis)
+            try session.revokeIdentity(id: revoked, reason: "Appareil perdu ou volé")
+            try session.setIdentityExpiry(id: ssh, expiresAt: Date().addingTimeInterval(20 * 86_400))
+            let expired = try session.createIdentity(name: "Marchés 2026", kind: .signing, expiresAt: Date().addingTimeInterval(1))
+            return (old, new, revoked, expired)
+        }
+        try await Task.sleep(for: .seconds(1))
+        let (verified, names) = try await vault.read { session in
+            (try session.verifyText(text: "D'accord", signature: signature), try session.correspondents(of: old).toWarn)
+        }
+        try await vault.change(.none) {
+            try $0.setContactSigningKey(id: contact, publicKey: verified.publicKey, comparedFingerprint: verified.fingerprint)
+        }
+        let (current, dated) = try await vault.read { (try $0.identity(id: new), try $0.identity(id: ssh)) }
+        func page(_ name: String, _ id: UUID, isLarge: Bool = false) -> Shot {
+            shot(name, NavigationStack { ControlScreen(route: .identity(id)) { _ in } }, size: Self.tall, isLarge: isLarge)
+        }
+        try await shoot(stage, [
+            page("identite-remplacee", old), page("identite-revoquee", revoked), page("identite-expiree", expired),
+            page("identite-neuve", new), page("identite-expiree", expired, isLarge: true),
+            shot("identite-echeance", IdentityExpiryView(identity: dated)),
+            shot("identite-revoquer", RevokeIdentityView(identity: current, toWarn: names)),
+            shot("identite-creer-entiere", CreateIdentityView { _ in }, size: Self.tall),
+            shot("importer-cle-de-signature", ImportSigningKeyView { _ in }),
+            shot("garder-une-cle", KeepSigningKeyView(signature: verified) {}, size: Self.tall),
+            shot("contact-avec-signature", NavigationStack { ControlScreen(route: .contact(contact)) { _ in } }, size: Self.tall),
+            shot("conversations", NavigationStack { SharingView(opening: .sessions) }),
+        ])
+    }
+
+    /// Les rappels : coupés, activés, puis refusés par iOS.
+    func testReminders() async throws {
+        let stage = Stage(try FakeDevice(self), reminders: FakeReminders())
+        try await stage.vault.startNew()
+        let settings = SettingsView { _ in }
+        try await shoot(stage, [shot("reglages-rappels-coupes", settings, size: Self.tall, styles: [.dark])])
+        _ = await stage.vault.setReminders(true)
+        try await shoot(stage, [
+            shot("reglages-rappels", settings, size: Self.tall, styles: [.dark]),
+            shot("reglages-rappels", settings, size: Self.tall, isLarge: true),
+        ])
+        let refused = Stage(try FakeDevice(self), reminders: FakeReminders(.refused))
+        try await refused.vault.startNew()
+        refused.settings.reminders = true
+        try await shoot(refused, [shot("reglages-rappels-refuses", settings, size: Self.tall)])
     }
 
     /// Accueil, sécurité, confidentialité, protections et réglages.

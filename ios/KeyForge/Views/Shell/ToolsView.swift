@@ -2,13 +2,16 @@ import SwiftUI
 
 /// Les outils, sur iPhone. Sur iPad, la barre latérale les montre dépliés.
 struct ToolsView: View {
+    @Environment(AppNavigation.self) private var navigation
+
     var body: some View {
+        @Bindable var navigation = navigation
         NavigationStack {
             ToolScroll {
                 CardGrid {
                     ForEach(AppTool.allCases) { tool in
-                        NavigationLink {
-                            ToolScreen(tool: tool)
+                        Button {
+                            navigation.tool = tool
                         } label: {
                             ToolCard(title: tool.title, detail: tool.detail, symbol: tool.symbol)
                         }
@@ -18,6 +21,8 @@ struct ToolsView: View {
             }
             .background(ForgeBackground(intensity: 0.6))
             .navigationTitle("Outils")
+            // Un autre écran peut ouvrir un outil : la page demandée remplace celle qui était là.
+            .navigationDestination(item: $navigation.tool) { ToolScreen(tool: $0).id($0) }
         }
     }
 }

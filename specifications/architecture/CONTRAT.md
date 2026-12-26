@@ -541,7 +541,8 @@ rien refaire.
   60 jours, comptés à partir de sa première synchronisation.
 - **Réglages partagés** : ceux de KeyForge 1, soit le délai du presse-papiers, les vibrations, le mode
   et les options du générateur. Le reste de la politique de confidentialité ne voyage pas : relâcher
-  un appareil ne doit pas affaiblir les autres à leur insu. L'accueil et l'apparence non plus.
+  un appareil ne doit pas affaiblir les autres à leur insu. L'accueil, l'apparence et les
+  rappels non plus.
 - **Un élément illisible ou d'une version plus récente** est ignoré, signalé, jamais effacé ni
   remplacé.
 - **Un trousseau vide n'est pas une suppression** : seule une trace de suppression supprime.
