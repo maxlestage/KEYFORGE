@@ -302,7 +302,7 @@ pub enum EventKind {
     IdentityCreated,
     /// Identité remplacée.
     IdentityRotated,
-    /// Identité renommée.
+    /// Identité modifiée (nom, échéance).
     IdentityUpdated,
     /// Identité révoquée.
     IdentityRevoked,
@@ -310,7 +310,7 @@ pub enum EventKind {
     IdentityDeleted,
     /// Contact ajouté.
     ContactAdded,
-    /// Contact modifié (nom, paquet de clés).
+    /// Contact modifié (nom, paquet de clés, clé de signature).
     ContactUpdated,
     /// Contact vérifié.
     ContactVerified,

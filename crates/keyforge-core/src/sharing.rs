@@ -20,6 +20,7 @@ use keyforge_domain::{
 };
 use keyforge_files::{BlobReader, BlobWriter, FilesError, NewFile, safe_file_name, write_atomically};
 use keyforge_identity::IdentityError;
+use keyforge_identity::signing::{self, Signer};
 use keyforge_share::{
     Body, Delivery, IdentityChange, PublicBundle, Sender, ShareError, SharedFile, SharedItem, Trust,
 };
@@ -66,6 +67,8 @@ pub struct ContactSummary {
     /// L'empreinte de sa seule clé d'échange, celle que portent ses messages
     /// ([`Sender::exchange_fingerprint`]). `None` si son paquet est illisible.
     pub exchange_fingerprint: Option<String>,
+    /// L'empreinte de sa clé de signature, si on l'a gardée ([`Session::set_contact_signing_key`]).
+    pub signing_fingerprint: Option<String>,
 }
 
 /// Ce que dit un paquet de clés collé, avant d'en faire quoi que ce soit.
@@ -291,6 +294,74 @@ impl Session {
             change.log(EventKind::ContactUpdated, Some(id), None)
         })?;
         Ok(updated.identity_changed)
+    }
+
+    /// Garde la clé publique de signature d'un contact (`[[KEYFORGE-PUB:v1:…]]`) : une signature faite par elle
+    /// le nommera ([`crate::VerifiedSignature::contact`]). Elle remplace celle d'avant, et n'a rien à voir avec
+    /// son paquet de clés : vérifier l'un ne vérifie pas l'autre.
+    ///
+    /// `compared` est l'empreinte réellement comparée avec lui ; une autre est refusée
+    /// ([`ErrorCode::FingerprintMismatch`]). Une clé n'a qu'un titulaire : celle d'une identité de ce coffre, ou
+    /// d'un autre contact, est refusée ([`ErrorCode::AlreadyExists`]). Un contact révoqué n'en reçoit pas
+    /// ([`ErrorCode::NotUsable`]).
+    pub fn set_contact_signing_key(
+        &mut self,
+        id: Id,
+        public_key: &str,
+        compared: &str,
+        now: Millis,
+    ) -> Result<()> {
+        let contact = self.contact_record(id)?;
+        let signer = signing::parse_public_key(public_key)?;
+        if contact.status == ContactStatus::Revoked {
+            return Err(ShareError::ContactRevoked(id).into());
+        }
+        if !keyforge_share::same_fingerprint(&signer.fingerprint, compared) {
+            return Err(ShareError::FingerprintMismatch.into());
+        }
+        let engine = self.engine()?;
+        let owns = |identity: &Identity| {
+            identity.identity_type == IdentityType::Signing
+                && identity.public_keys.iter().any(|key| key.bytes == signer.public_key)
+        };
+        if engine.all::<Identity>()?.iter().any(owns) {
+            return Err(CoreError::new(
+                ErrorCode::AlreadyExists,
+                "cette clé est celle d'une de vos identités",
+            ));
+        }
+        let key = Some(signer.public_key.to_vec());
+        if engine.all::<Contact>()?.iter().any(|other| other.id != id && other.signing_key == key) {
+            return Err(CoreError::new(
+                ErrorCode::AlreadyExists,
+                "cette clé est déjà celle d'un autre contact",
+            ));
+        }
+        self.store_signing_key(contact, key, now)
+    }
+
+    /// Oublie la clé de signature d'un contact, quel que soit son état.
+    pub fn remove_contact_signing_key(&mut self, id: Id, now: Millis) -> Result<()> {
+        self.store_signing_key(self.contact_record(id)?, None, now)
+    }
+
+    fn store_signing_key(&mut self, contact: Contact, key: Option<Vec<u8>>, now: Millis) -> Result<()> {
+        if contact.signing_key == key {
+            return Ok(());
+        }
+        let updated = Contact { signing_key: key, updated_at: now, ..contact };
+        self.put_contact(&updated, EventKind::ContactUpdated, now)
+    }
+
+    /// Le contact qui signe par cette clé. Une restauration peut en réunir deux : un contact révoqué l'emporte,
+    /// pour ne pas rouvrir une porte fermée.
+    pub(crate) fn contact_signing_with(&self, public_key: &[u8; 32]) -> Result<Option<ContactSummary>> {
+        let engine = self.engine()?;
+        let mut contacts = engine.all::<Contact>()?;
+        contacts.retain(|contact| contact.signing_key.as_deref() == Some(public_key.as_slice()));
+        let found = contacts.iter().find(|contact| contact.status == ContactStatus::Revoked);
+        let sessions = engine.all::<ShareSession>()?;
+        Ok(found.or_else(|| contacts.first()).map(|contact| summary(contact, &sessions)))
     }
 
     /// Supprime un contact et ses conversations. Pour ne plus rien recevoir de lui, le
@@ -726,6 +797,11 @@ fn summary(contact: &Contact, sessions: &[ShareSession]) -> ContactSummary {
         exchange_fingerprint: PublicBundle::from_bytes(&contact.bundle)
             .ok()
             .map(|bundle| bundle.exchange_fingerprint()),
+        signing_fingerprint: contact
+            .signing_key
+            .as_ref()
+            .and_then(|key| Signer::from_bytes(key).ok())
+            .map(|signer| signer.fingerprint),
     }
 }
 

@@ -4,6 +4,7 @@ use crate::error::Result;
 use crate::guard::contain;
 use crate::items::{Certificate, SshKey};
 use crate::session::KeyForgeSession;
+use crate::sharing::ContactSummary;
 use crate::types::{FilePath, Id, Millis, SecretString};
 use keyforge_core::{AlternativeName, CertificateInfo};
 
@@ -113,6 +114,13 @@ pub struct VerifiedSignature {
     pub fingerprint: String,
     /// L'identité de ce coffre qui a cette clé, si c'en est une. À lire avec son état.
     pub identity: Option<IdentitySummary>,
+    /// À défaut, le contact dont c'est la clé (`setContactSigningKey`). À lire avec son état : un contact
+    /// révoqué est nommé aussi.
+    #[uniffi(default)]
+    pub contact: Option<ContactSummary>,
+    /// La clé publique qui a signé (`[[KEYFORGE-PUB:v1:…]]`), à passer à `setContactSigningKey`.
+    #[uniffi(default = "")]
+    pub public_key: String,
 }
 
 /// Si un certificat est signé par sa propre clé.
@@ -237,6 +245,13 @@ impl KeyForgeSession {
         self.call(|session, now| session.import_ssh_identity(&name, &private_key, passphrase.as_ref(), now))
     }
 
+    /// Remet une clé de signature exportée par `exportIdentityPrivateKey` : 64 chiffres hexadécimaux, blancs
+    /// autour tolérés. Même clé, même empreinte. `damaged` : ce n'en est pas une ; `unsupported` : c'est une clé
+    /// publique ; `alreadyExists` : elle est déjà là.
+    pub fn import_signing_identity(&self, name: String, private_key: SecretString) -> Result<Id> {
+        self.call(|session, now| session.import_signing_identity(&name, &private_key, now))
+    }
+
     /// Importe un certificat (PEM ou DER) et, si on l'a, sa clé privée en PEM.
     pub fn import_certificate(
         &self,
@@ -250,6 +265,13 @@ impl KeyForgeSession {
     /// Renomme une identité. Ses clés et son empreinte ne changent pas.
     pub fn rename_identity(&self, id: Id, name: String) -> Result<()> {
         self.call(|session, now| session.rename_identity(id, &name, now))
+    }
+
+    /// Pose, déplace ou retire (`nil`) l'échéance d'une identité en service. Échue, une clé de signature ne signe
+    /// plus et un appareil Brocolis n'envoie plus, mais lit encore ; une autre échéance la remet en service.
+    /// `refused` : un certificat a la sienne ; `notUsable` : remplacée ou révoquée ; `invalid` : date passée.
+    pub fn set_identity_expiry(&self, id: Id, expires_at: Option<Millis>) -> Result<()> {
+        self.call(|session, now| session.set_identity_expiry(id, expires_at, now))
     }
 
     /// La clé publique seule, dans le format qu'attendent les outils.

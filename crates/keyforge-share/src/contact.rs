@@ -58,6 +58,7 @@ pub fn add_contact(
         fingerprint: bundle.fingerprint(),
         status: ContactStatus::Unverified,
         verified_at: None,
+        signing_key: None,
         created_at: now,
         updated_at: now,
     };
@@ -79,7 +80,7 @@ pub fn verify_contact(contact: &Contact, compared: &str, now: Millis) -> Result<
     }
     // L'empreinte est recalculée sur le paquet : c'est lui qui servira à chiffrer.
     let fingerprint = PublicBundle::from_bytes(&contact.bundle)?.fingerprint();
-    if normalize(&fingerprint) != normalize(compared) {
+    if !same_fingerprint(&fingerprint, compared) {
         return Err(ShareError::FingerprintMismatch);
     }
     Ok(Contact {
@@ -162,6 +163,11 @@ pub(crate) fn find_by_identity<'a>(contacts: &'a [Contact], key: &[u8; 32]) -> O
             .filter(|c| PublicBundle::from_bytes(&c.bundle).is_ok_and(|b| b.identity_key() == *key))
     };
     matching().find(|c| c.status == ContactStatus::Revoked).or_else(|| matching().next())
+}
+
+/// Vrai si deux empreintes sont la même, à la casse, aux espaces et aux tirets près.
+pub fn same_fingerprint(a: &str, b: &str) -> bool {
+    normalize(a) == normalize(b)
 }
 
 fn normalize(fingerprint: &str) -> String {

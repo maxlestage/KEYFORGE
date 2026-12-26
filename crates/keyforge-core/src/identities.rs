@@ -6,6 +6,7 @@
 //! tient les deux moitiés à jour.
 
 use crate::change::Change;
+use crate::sharing::ContactSummary;
 use crate::{CoreError, ErrorCode, Result, Session};
 use keyforge_crypto::{hex, system_random};
 use keyforge_domain::{
@@ -79,6 +80,11 @@ pub struct VerifiedSignature {
     /// L'identité de ce coffre qui a cette clé, si c'en est une. À lire avec son état : une
     /// signature ne dit pas si elle a été faite avant ou après une révocation.
     pub identity: Option<IdentitySummary>,
+    /// À défaut, le contact dont c'est la clé ([`Session::set_contact_signing_key`]). À lire avec son état :
+    /// un contact révoqué est nommé aussi.
+    pub contact: Option<ContactSummary>,
+    /// La clé publique qui a signé (`[[KEYFORGE-PUB:v1:…]]`), à garder pour un contact.
+    pub public_key: String,
 }
 
 /// L'empreinte d'une clé publique de signature reçue de quelqu'un (`[[KEYFORGE-PUB:v1:…]]`),
@@ -168,6 +174,14 @@ impl Session {
         self.add_identity(&new.identity, Some(&new.material), now)
     }
 
+    /// Remet une clé de signature exportée par KeyForge ([`Session::export_identity_private_key`]) : la
+    /// graine Ed25519, 64 chiffres hexadécimaux. L'empreinte est la même, donc les signatures d'avant sont
+    /// reconnues ; l'échéance et l'état d'alors, eux, ne sont pas dans l'export.
+    pub fn import_signing_identity(&mut self, name: &str, seed: &SecretString, now: Millis) -> Result<Id> {
+        let new = signing::import(name.trim(), seed, now)?;
+        self.add_identity(&new.identity, Some(&new.material), now)
+    }
+
     /// Importe un certificat (PEM ou DER ; le premier d'une chaîne) et, si on l'a, sa clé
     /// privée en PEM. Une clé qui n'est certainement pas la sienne est refusée.
     pub fn import_certificate(
@@ -211,6 +225,35 @@ impl Session {
         let renamed = Identity { name: name.trim().to_owned(), ..identity };
         self.change(now, |change| {
             change.tx.put(&renamed)?;
+            change.log(EventKind::IdentityUpdated, Some(id), None)
+        })
+    }
+
+    /// Pose, déplace ou retire (`None`) l'échéance d'une identité en service. Refusé pour un certificat, dont
+    /// la date est dans le certificat ([`ErrorCode::Refused`]), pour une identité remplacée ou révoquée
+    /// ([`ErrorCode::NotUsable`]), et pour une date déjà passée ([`ErrorCode::Invalid`]).
+    ///
+    /// Échue, une clé de signature ne signe plus et une identité Brocolis n'envoie plus ; celle-ci lit encore
+    /// ce qu'elle reçoit. Repousser l'échéance, ou la retirer, la remet en service.
+    pub fn set_identity_expiry(&mut self, id: Id, expires_at: Option<Millis>, now: Millis) -> Result<()> {
+        let identity = self.identity_record(id)?;
+        if identity.identity_type == IdentityType::Certificate {
+            return Err(refused(
+                "l'échéance d'un certificat vient de lui : importer celui qui le renouvelle",
+            ));
+        }
+        if identity.status != IdentityStatus::Active {
+            return Err(IdentityError::NotUsable.into());
+        }
+        if identity.expires_at == expires_at {
+            return Ok(());
+        }
+        if expires_at.is_some_and(|at| at <= now) {
+            return Err(CoreError::invalid("cette échéance est déjà passée"));
+        }
+        let updated = Identity { expires_at, ..identity };
+        self.change(now, |change| {
+            change.tx.put(&updated)?;
             change.log(EventKind::IdentityUpdated, Some(id), None)
         })
     }
@@ -294,9 +337,13 @@ impl Session {
     fn verified(&self, signature: &DetachedSignature, signer: Signer) -> Result<VerifiedSignature> {
         let own = self.engine()?.all::<Identity>()?;
         let mut own = own.iter().filter(|i| i.identity_type == IdentityType::Signing);
+        let identity = own.find(|identity| signature.is_by(identity)).map(IdentitySummary::of);
+        let contact = if identity.is_none() { self.contact_signing_with(&signer.public_key)? } else { None };
         Ok(VerifiedSignature {
+            public_key: signer.encode(),
             fingerprint: signer.fingerprint,
-            identity: own.find(|identity| signature.is_by(identity)).map(IdentitySummary::of),
+            identity,
+            contact,
         })
     }
 

@@ -293,6 +293,7 @@ fn contact() -> Contact {
         bundle_at: None,
         status: ContactStatus::Verified,
         verified_at: None,
+        signing_key: Some(vec![7; 32]),
         created_at: NOW,
         updated_at: NOW,
     }

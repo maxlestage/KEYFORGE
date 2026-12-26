@@ -271,6 +271,7 @@ mod tests {
             fingerprint: "ABCD".into(),
             status,
             verified_at: None,
+            signing_key: None,
             created_at: ago(1),
             updated_at: ago(1),
         }

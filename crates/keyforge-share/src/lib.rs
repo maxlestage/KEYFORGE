@@ -42,7 +42,7 @@ pub use body::{Body, MAX_TEXT, SharedItem};
 pub use bundle::PublicBundle;
 pub use contact::{
     AddedContact, IdentityChange, UpdatedContact, add_contact, reinstate_contact, revoke_contact,
-    update_bundle, verify_contact,
+    same_fingerprint, update_bundle, verify_contact,
 };
 pub use error::{Result, ShareError};
 pub use file::{SharedFile, open_file, seal_file};
