@@ -116,9 +116,9 @@ struct GeneratorView: View {
     private var shortcuts: some View {
         VStack(spacing: 10) {
             Button { showsProfiles = true } label: {
-                Label("Profils prêts à l'emploi", systemImage: "wand.and.stars").wideLabel()
+                Label("Profils et clés SSH", systemImage: "wand.and.stars").wideLabel()
             }
-            .accessibilityHint("Site, administrateur, développeur, code temporaire…")
+            .accessibilityHint("Vos réglages, ceux qui sont prêts, et de quoi créer une clé SSH ou une identité")
             NavigationLink { AnalyzerView() } label: {
                 Label("Analyser un mot de passe", systemImage: "gauge.with.needle.fill").wideLabel()
             }

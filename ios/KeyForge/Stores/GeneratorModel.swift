@@ -58,7 +58,13 @@ final class GeneratorModel {
     /// Les secrets précédents de cette session : en mémoire seulement, oubliés en arrière-plan.
     private(set) var history: [ForgedSecret] = []
 
+    /// Les réglages que l'utilisateur a gardés, dans l'ordre où il les a créés.
+    private(set) var profiles: [GeneratorProfile] {
+        didSet { settings.store(profiles, key: Keys.profiles) }
+    }
+
     private enum Keys {
+        static let profiles = "generator.profiles"
         static let apiKey = "generator.apiKeyOptions"
         static let token = "generator.tokenOptions"
         static let recoveryCodes = "generator.recoveryCodesOptions"
@@ -84,6 +90,7 @@ final class GeneratorModel {
         recoveryCodes = settings.load(RecoveryCodesOptions.self, key: Keys.recoveryCodes) ?? RecoveryCodesOptions()
         uuid = settings.load(UuidOptions.self, key: Keys.uuid) ?? UuidOptions()
         template = settings.load(TemplateOptions.self, key: Keys.template) ?? TemplateOptions()
+        profiles = settings.load([GeneratorProfile].self, key: Keys.profiles) ?? []
         regenerate()
     }
 
@@ -106,19 +113,44 @@ final class GeneratorModel {
         generation += 1
     }
 
-    private var recipe: SecretRecipe {
+    /// Les options du mode affiché.
+    private var options: any SecretOptions {
         switch mode {
-        case .password: password.recipe
-        case .passphrase: passphrase.recipe
-        case .pin: pin.recipe
-        case .gibberish: gibberish.recipe
-        case .apiKey: apiKey.recipe
-        case .token: token.recipe
-        case .recoveryCodes: recoveryCodes.recipe
-        case .uuid: uuid.recipe
-        case .template: template.recipe
+        case .password: password
+        case .passphrase: passphrase
+        case .pin: pin
+        case .gibberish: gibberish
+        case .apiKey: apiKey
+        case .token: token
+        case .recoveryCodes: recoveryCodes
+        case .uuid: uuid
+        case .template: template
         }
     }
+
+    private var recipe: SecretRecipe { options.recipe }
+
+    // MARK: Profils
+
+    /// Garde le réglage affiché. Sans nom, il prend celui du mode.
+    func saveProfile(named name: String) {
+        let name = name.trimmed
+        profiles.append(GeneratorProfile(name: name.isEmpty ? mode.title : name, mode: mode, options: options))
+    }
+
+    /// Un nom vide laisse l'ancien.
+    func renameProfile(_ id: UUID, to name: String) {
+        guard let index = profiles.firstIndex(where: { $0.id == id }), !name.trimmed.isEmpty else { return }
+        profiles[index].name = name.trimmed
+    }
+
+    /// Remplace le réglage d'un profil par celui qui est affiché.
+    func updateProfile(_ id: UUID) {
+        guard let index = profiles.firstIndex(where: { $0.id == id }) else { return }
+        profiles[index] = GeneratorProfile(id: id, name: profiles[index].name, mode: mode, options: options)
+    }
+
+    func deleteProfile(_ id: UUID) { profiles.removeAll { $0.id == id } }
 
     /// Règle le générateur d'après une recette prête, un profil par exemple, et tire un secret.
     func apply(_ recipe: SecretRecipe) {

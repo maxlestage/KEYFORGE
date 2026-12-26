@@ -7,10 +7,16 @@ struct CreateIdentityView: View {
     let onCreated: (UUID) -> Void
     @Environment(VaultStore.self) private var vault
     @Environment(\.dismiss) private var dismiss
-    @State private var kind = NewIdentityKind.ssh(.ed25519)
+    @State private var kind: NewIdentityKind
     @State private var name = ""
     /// Une identité Brocolis est déjà en service.
     @State private var hasBrocolis = false
+
+    /// `kind` : ce qui est proposé d'abord.
+    init(kind: NewIdentityKind = .ssh(.ed25519), onCreated: @escaping (UUID) -> Void) {
+        self.onCreated = onCreated
+        _kind = State(initialValue: kind)
+    }
 
     var body: some View {
         ForgeSheet(title: "Nouvelle identité") {

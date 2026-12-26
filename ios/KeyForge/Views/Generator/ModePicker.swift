@@ -80,37 +80,3 @@ struct ModePicker: View {
         }
     }
 }
-
-// MARK: - Profils
-
-/// Des réglages prêts : en choisir un règle le générateur, et tire un secret.
-struct ProfileListView: View {
-    @Environment(GeneratorModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-
-    private static let profiles = secretProfiles()
-
-    var body: some View {
-        ToolScroll {
-            CardGrid {
-                ForEach(Self.profiles, id: \.profile) { profile in
-                    let isSelected = model.matches(profile.recipe)
-                    Button {
-                        Haptics.tap(.medium)
-                        model.apply(profile.recipe)
-                        dismiss()
-                    } label: {
-                        ToolCard(
-                            title: profile.title, detail: profile.explanation, symbol: profile.profile.symbol,
-                            note: isSelected ? "Réglage actuel" : nil
-                        )
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-        }
-        .background(ForgeBackground(intensity: 0.4))
-        .inSheet("Profils")
-    }
-}
