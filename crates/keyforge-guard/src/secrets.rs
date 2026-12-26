@@ -33,6 +33,9 @@ const ANNOUNCING: [&str; 17] = [
 /// Ceux qui, au bout d'un autre, l'annoncent encore : `DBPASSWORD`. Ni `KEY` ni `PASS` : `MONKEY`, `BYPASS`.
 const ENDINGS: [&str; 5] = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY"];
 
+/// Ceux d'un mot de passe : « 123456 » en est un, le pire, là où il ne dirait rien d'un jeton.
+const PASSWORDS: [&str; 7] = ["PASSWORD", "PASSWD", "PASSPHRASE", "PASS", "PWD", "MDP", "PASSE"];
+
 /// Ceux qui, où qu'ils soient, disent que la valeur est faite pour être montrée.
 const PUBLIC: [&str; 4] = ["PUBLIC", "PUBLISHABLE", "PUB", "PUBLIQUE"];
 
@@ -90,7 +93,16 @@ const SETTINGS: [&str; 12] =
 fn secret(item: &Item) -> Option<(&ApiSecret, &str)> {
     let Payload::ApiSecret(api) = &item.payload else { return None };
     let value = api.value.expose().trim();
-    (announces_a_secret(&api.name) && !is_setting(value)).then_some((api, value))
+    let digits = value.bytes().all(|b| b.is_ascii_digit()) && !value.is_empty();
+    let is_a_secret = !is_setting(value) || (digits && names_a_password(&api.name));
+    (announces_a_secret(&api.name) && is_a_secret).then_some((api, value))
+}
+
+fn names_a_password(name: &str) -> bool {
+    let is_one = |word: &String| {
+        PASSWORDS.contains(&word.as_str()) || word.ends_with("PASSWORD") || word.ends_with("PASSWD")
+    };
+    words(name).iter().any(is_one)
 }
 
 /// Vrai si le nom annonce un secret. Il se lit mot à mot, séparés ou en `casseMêlée`.
@@ -121,7 +133,7 @@ fn words(name: &str) -> Vec<String> {
     words
 }
 
-/// Vrai pour ce qui n'est pas un secret, quel que soit son nom : rien, un nombre, un oui ou un non, le renvoi à
+/// Vrai pour ce qui n'a pas l'air d'un secret : rien, un nombre, un oui ou un non, le renvoi à
 /// une autre variable, une adresse sans mot de passe, un chemin, une clé publique.
 fn is_setting(value: &str) -> bool {
     let reference = || {
@@ -319,6 +331,13 @@ mod tests {
         ] {
             assert_eq!(weak_severity("API_KEY", value), None, "{value}");
         }
+        // Des chiffres seuls : un mot de passe, si le nom le dit.
+        for name in ["DB_PASSWORD", "DBPASSWORD", "SMTP_PASS", "MDP"] {
+            assert_eq!(weak_severity(name, "123456"), Some(Severity::Critical), "{name}");
+            assert_eq!(weak_severity(name, "true"), None, "{name}");
+            assert_eq!(weak_severity(name, "-1"), None, "{name}");
+        }
+        assert_eq!(weak_severity("PASSWORD_MIN_LENGTH", "12"), None);
         // Ceux-là restent des secrets.
         for value in ["$ecret", "${}", "/ab+cd=", "true1", "://a:b@c"] {
             assert!(weak_severity("API_KEY", value).is_some(), "{value}");
