@@ -637,6 +637,30 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertFalse(typed.isReady)
     }
 
+    /// Masquée par le délai, sans qu'on l'ait demandé, une phrase vue ne se retape pas ; retouchée, si.
+    func testBackupPhraseMaskedByTheDelay() {
+        var typed = NewBackupPhrase()
+        (typed.isShown, typed.phrase) = (true, "une longue phrase")
+        typed.willMask()
+        typed.isShown = false
+        XCTAssertTrue(typed.isReady && !typed.asksAgain)
+        typed.phrase.value += "x"
+        XCTAssertTrue(typed.asksAgain, "la fin s'est tapée sans se voir")
+        XCTAssertFalse(typed.isReady)
+        typed.again = typed.phrase
+        XCTAssertTrue(typed.isReady)
+
+        // Tapée masquée, puis montrée : ce qui compte est qu'elle ait été vue.
+        typed = NewBackupPhrase()
+        typed.phrase = "une longue phrase"
+        typed.willMask()
+        XCTAssertTrue(typed.asksAgain, "jamais montrée, elle n'a pas été vue")
+        typed.isShown = true
+        typed.willMask()
+        typed.isShown = false
+        XCTAssertTrue(typed.isReady && !typed.asksAgain)
+    }
+
     @MainActor
     func testChosenBackupAndVerification() async throws {
         let (store, _, _) = try await started()

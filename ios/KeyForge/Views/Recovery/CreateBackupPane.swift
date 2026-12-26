@@ -113,7 +113,7 @@ struct CreateBackupPane: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
 
-            PhraseField(phrase: $typed.phrase, reveals: $typed.isShown)
+            PhraseField(phrase: $typed.phrase, reveals: $typed.isShown) { typed.willMask() }
             // Là dès le départ : apparue pendant la frappe, elle déplacerait la suite sous le doigt.
             if typed.asksAgain {
                 VStack(alignment: .leading, spacing: 8) {

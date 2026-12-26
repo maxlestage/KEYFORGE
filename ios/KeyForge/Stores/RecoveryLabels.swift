@@ -66,9 +66,11 @@ struct NewBackupPhrase: Equatable {
     var isShown = false
     /// Celle tirée au sort : elle garde l'entropie de son tirage tant qu'elle n'est pas retouchée.
     private(set) var forged: ForgedSecret?
+    /// Celle qui se lisait quand le délai l'a masquée.
+    private var seen: SecretString?
 
     /// Vrai s'il faut la retaper : ni vue, ni tirée au sort.
-    var asksAgain: Bool { !isShown && !isForged }
+    var asksAgain: Bool { !isShown && !isForged && seen != phrase }
     var isLongEnough: Bool { phrase.value.unicodeScalars.count >= Self.shortest }
     /// La seconde ne dit pas la même chose que la première.
     var differs: Bool { asksAgain && !again.isEmpty && again != phrase }
@@ -78,6 +80,9 @@ struct NewBackupPhrase: Equatable {
     var forgedStrength: StrengthReading? { isForged ? forged?.strength : nil }
 
     private var isForged: Bool { forged?.value == phrase }
+
+    /// Le délai va la masquer sans qu'on l'ait demandé : elle a été vue. Retouchée ensuite, elle se retape.
+    mutating func willMask() { if isShown { seen = phrase } }
 
     /// Une phrase tirée au sort, montrée pour être notée.
     mutating func forge() {
