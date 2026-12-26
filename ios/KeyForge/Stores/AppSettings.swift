@@ -18,8 +18,8 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
 
 /// Les réglages. Aucun secret.
 ///
-/// Quatre sont propres à l'appareil et ne vivent qu'ici : verrouillage biométrique, claviers tiers,
-/// apparence, accueil. Les autres appartiennent au coffre, qui les partage entre les appareils : la politique
+/// Cinq sont propres à l'appareil et ne vivent qu'ici : verrouillage biométrique, claviers tiers,
+/// rappels, apparence, accueil. Les autres appartiennent au coffre, qui les partage entre les appareils : la politique
 /// de confidentialité, et les six préférences de `SharedPreference`. Ce qui en est gardé ici est une
 /// copie, pour servir coffre fermé : le générateur, le presse-papiers et l'écran la suivent.
 ///
@@ -38,6 +38,7 @@ final class AppSettings {
         /// Les ouvertures refusées pas encore inscrites au journal du coffre.
         static let unlockRefusals = "settings.unlockRefusals"
         static let appearance = "settings.appearance"
+        static let reminders = "settings.reminders"
         static let passwordOptions = "generator.passwordOptions"
         static let passphraseOptions = "generator.passphraseOptions"
         static let pinOptions = "generator.pinOptions"
@@ -86,6 +87,12 @@ final class AppSettings {
         didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
     }
 
+    /// Les rappels d'échéance, par les notifications d'iOS. Ne le changer que par `VaultStore.setReminders`, qui
+    /// demande l'autorisation, et les programme ou les retire.
+    var reminders: Bool {
+        didSet { defaults.set(reminders, forKey: Keys.reminders) }
+    }
+
     /// Ceux qu'il a remis à plus tard, ou repris. Part avec l'app : réinstallée, elle les propose de nouveau.
     var seenCopies: Set<UUID> {
         get { Set((defaults.stringArray(forKey: Keys.seenCopies) ?? []).compactMap(UUID.init(uuidString:))) }
@@ -122,6 +129,7 @@ final class AppSettings {
         refusesKeyboards = Self.refusesKeyboards(in: defaults)
         onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+        reminders = defaults.bool(forKey: Keys.reminders)
         haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true
         defaultMode = SecretMode(storedName: defaults.string(forKey: Keys.defaultMode) ?? "") ?? .password
         policy = defaults.string(forKey: Keys.policy).flatMap { try? readPolicy(json: $0) }

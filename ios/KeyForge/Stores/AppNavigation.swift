@@ -117,8 +117,9 @@ final class AppNavigation {
     var arriving: UUID?
 
     /// Le premier écran. Le générateur sert sans ouvrir le coffre ; un coffre à créer, à mettre à jour ou en
-    /// panne se règle à l'accueil.
-    func start(_ state: StartupState?) {
+    /// panne se règle à l'accueil, où mène aussi un rappel touché.
+    func start(_ state: StartupState?, fromReminder: Bool = false) {
+        if fromReminder { return destination = .home }
         guard let state else { return destination = .generator }
         destination = state.isPlainlyClosed ? .generator : .home
     }
@@ -130,11 +131,11 @@ final class AppNavigation {
         case .trash: showVault([.list(.trashed)])
         case .codes: showVault([.codes])
         case .generator: destination = .generator
-        case .newItem(let kind, let template): sheet = .newItem(kind, template)
         case .tool(let tool):
             if hasSidebar { return destination = .tool(tool) }
             self.tool = tool
             destination = .tools
+        case .newItem(let kind, let template): sheet = .newItem(kind, template)
         case .share: sheet = .send
         case .backUp: sheet = .backUp
         case .verifyBackup: sheet = .verifyBackup

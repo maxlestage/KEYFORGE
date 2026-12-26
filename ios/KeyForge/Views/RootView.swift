@@ -7,6 +7,7 @@ struct RootView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(GeneratorModel.self) private var generator
     @Environment(ToastCenter.self) private var toasts
+    @Environment(ReminderTap.self) private var reminderTap
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isSceneCaptured) private var isSceneCaptured
     /// Où en est cette fenêtre.
@@ -67,7 +68,7 @@ struct RootView: View {
         ZStack {
             if isBooting {
                 BootView(steps: bootSteps) {
-                    navigation.start(vault.status?.state)
+                    navigation.start(vault.status?.state, fromReminder: reminderTap.take())
                     withAnimation(.easeOut(duration: 0.4)) { isBooting = false }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.12)))
@@ -131,6 +132,10 @@ struct RootView: View {
         }
         .environment(navigation)
         .task { await vault.refresh() }
+        // Pendant l'écran de démarrage, le rappel touché attend sa fin.
+        .onChange(of: reminderTap.isWaiting) {
+            if !isBooting, reminderTap.take(), !UIApplication.shared.isPresenting { navigation.destination = .home }
+        }
         // Le coffre a apporté d'autres options au générateur.
         .onChange(of: settings.optionsRevision) { generator.reloadOptions() }
     }

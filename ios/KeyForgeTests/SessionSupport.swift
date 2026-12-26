@@ -63,6 +63,31 @@ final class FakeOwner: OwnerAuthentication, @unchecked Sendable {
     }
 }
 
+/// Les notifications d'un appareil simulé.
+actor FakeReminders: ReminderCenter {
+    private var answer: ReminderPermission
+    /// Ce que l'utilisateur répond à la question d'iOS.
+    private let accepts: Bool
+    private(set) var plan: [PlannedReminder] = []
+    private(set) var requests = 0
+    private(set) var replacements = 0
+
+    init(_ answer: ReminderPermission = .unasked, accepts: Bool = true) { (self.answer, self.accepts) = (answer, accepts) }
+
+    func permission() async -> ReminderPermission { answer }
+
+    func requestPermission() async -> Bool {
+        requests += 1
+        answer = accepts ? .granted : .refused
+        return accepts
+    }
+
+    func replaceAll(with plan: [PlannedReminder]) async {
+        self.plan = plan
+        replacements += 1
+    }
+}
+
 final class FakeSuggestions: SuggestionList, @unchecked Sendable {
     private(set) var identities: [AutofillIdentity] = []
     private(set) var updates = 0
@@ -155,11 +180,13 @@ final class FakeDevice: @unchecked Sendable {
     }
 
     @MainActor
-    func store(_ owner: FakeOwner = FakeOwner()) -> (VaultStore, AppSettings) {
+    func store(
+        _ owner: FakeOwner = FakeOwner(), reminders: any ReminderCenter = NoReminders()
+    ) -> (VaultStore, AppSettings) {
         cut.launch()
         let settings = AppSettings(defaults: defaults)
         let store = VaultStore(
-            settings: settings, services: services(), owner: owner, groupingDelay: .milliseconds(20)
+            settings: settings, services: services(), owner: owner, reminders: reminders, groupingDelay: .milliseconds(20)
         )
         return (store, settings)
     }

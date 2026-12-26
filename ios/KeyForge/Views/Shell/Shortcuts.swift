@@ -2,6 +2,14 @@ import SwiftUI
 
 // Le clavier d'un iPad, ou celui qu'on relie à un iPhone.
 
+extension UIApplication {
+    /// Vrai si une feuille ou une question est ouverte : changer d'écran la fermerait, avec sa saisie.
+    var isPresenting: Bool {
+        connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .contains { $0.rootViewController?.presentedViewController != nil }
+    }
+}
+
 /// Un raccourci sans bouton à l'écran, avec la touche Commande. iOS dit son titre quand on la tient.
 ///
 /// Il ne répond que là où il se voit : un écran gardé par la barre latérale, ou recouvert par une fiche, ne
@@ -48,9 +56,8 @@ struct ShellShortcuts: View {
         .disabled(isBehind)
     }
 
-    /// Rien ne bouge sous une feuille ou une question ouverte : changer d'écran la fermerait, avec sa saisie.
+    /// Rien ne bouge sous une feuille ou une question ouverte.
     private func unlessBusy(_ action: () -> Void) {
-        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
-        if windows.allSatisfy({ $0.rootViewController?.presentedViewController == nil }) { action() }
+        if !UIApplication.shared.isPresenting { action() }
     }
 }

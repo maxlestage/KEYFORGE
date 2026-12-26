@@ -31,7 +31,7 @@ ln -s "$root/bindings/generated/keyforge_ffiFFI.h" "$work/Sources/keyforge_ffiFF
 echo > "$work/Sources/keyforge_ffiFFI/vide.c"
 tests=(
   MemoryKeychain SessionSupport SampleVault KeyRingTests CloudSyncTests StartupTests UpgradeTests VaultStoreTests
-  VaultModuleTests ScreenLogicTests ToolLogicTests AutofillDeskTests AutoFillModelTests SharingTests NoLossTests ControlTests
+  VaultModuleTests ScreenLogicTests ToolLogicTests AutofillDeskTests AutoFillModelTests SharingTests NoLossTests ControlTests ReminderTests
 )
 for file in "${tests[@]}"; do
   ln -s "$root/ios/KeyForgeTests/$file.swift" "$work/Tests/KeyForgeTests/"

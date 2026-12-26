@@ -30,6 +30,7 @@ struct AccessSection: View {
             guard scenePhase == .active else { return }
             var access = SystemAccess.now()
             access.fillsPasswords = await AutoFillProvider.isEnabled()
+            access.notifications = await vault.reminderPermission()
             self.access = access
         }
     }

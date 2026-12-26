@@ -7,6 +7,7 @@ struct KeyForgeApp: App {
     @State private var vault: VaultStore
     @State private var generator: GeneratorModel
     @State private var toasts = ToastCenter()
+    @State private var reminderTap: ReminderTap
     /// Celle de toutes les fenêtres : active tant que l'une l'est.
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,8 +21,10 @@ struct KeyForgeApp: App {
         let settings = AppSettings()
         let services = VaultKeeper.Services()
         #endif
+        let tap = ReminderTap()
+        _reminderTap = State(initialValue: tap)
         _settings = State(initialValue: settings)
-        _vault = State(initialValue: VaultStore(settings: settings, services: services))
+        _vault = State(initialValue: VaultStore(settings: settings, services: services, reminders: SystemReminders(tap: tap)))
         _generator = State(initialValue: GeneratorModel(settings: settings))
     }
 
@@ -32,6 +35,7 @@ struct KeyForgeApp: App {
                 .environment(vault)
                 .environment(generator)
                 .environment(toasts)
+                .environment(reminderTap)
                 .preferredColorScheme(settings.appearance.colorScheme)
                 .tint(.ember)
         }
