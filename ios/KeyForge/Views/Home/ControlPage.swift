@@ -41,7 +41,7 @@ struct ControlScreen: View {
         case .security: GuardView(open: open)
         case .leaks: LeakCheckView(open: open)
         case .journal: JournalView(open: open)
-        case .privacy: PrivacyView()
+        case .privacy: PrivacyView(open: open)
         case .crypto: CryptoView(open: open)
         case .sync: SyncSettingsView()
         case .autofill: AutoFillSettingsView()

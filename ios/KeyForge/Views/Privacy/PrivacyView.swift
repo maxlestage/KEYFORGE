@@ -3,6 +3,7 @@ import SwiftUI
 /// La confidentialité : trois niveaux prêts, puis chaque réglage, avec ce qu'il fait et ses bornes.
 /// Affaiblir un réglage demande toujours de s'authentifier.
 struct PrivacyView: View {
+    let open: (ControlRoute) -> Void
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
@@ -47,6 +48,7 @@ struct PrivacyView: View {
                 .listRowBackground(Color.surface)
                 .disabled(vault.isMissing)
             }
+            AccessSection(open: open)
         }
         .disabled(isChanging)
         .scrollContentBackground(.hidden)

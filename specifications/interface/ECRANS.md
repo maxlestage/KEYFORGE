@@ -36,7 +36,7 @@ l'analyse d'un mot de passe, dans Générer.
 | **Développeur** | projets, environnements, import et export `.env`, secrets à renouveler | ajouter un secret |
 | **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter | ajouter |
 | **Récupération** | sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu et stratégie, import et export d'autres gestionnaires | sauvegarder |
-| **Confidentialité** | délais, presse-papiers, masquage, authentification par action, trois niveaux prêts | choisir un niveau |
+| **Confidentialité** | délais, presse-papiers, masquage, claviers tiers, authentification par action, accès accordés par iOS, trois niveaux prêts | choisir un niveau |
 | **Crypto** | ce qui protège quoi, algorithmes, renouvellement des clés, vérification de la base, état de la Secure Enclave | vérifier |
 | **Contrôle** | l'accueil : score, sauvegarde, échéances, iCloud, activité récente | la première chose à corriger |
 

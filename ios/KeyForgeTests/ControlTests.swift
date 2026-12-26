@@ -357,6 +357,25 @@ final class ControlTests: XCTestCase {
         }
     }
 
+    /// Chaque accès dit son état, et mène à ce qui le change.
+    func testAccesses() {
+        for camera in [SystemAccess.Camera.unasked, .allowed, .refused, .restricted] {
+            for biometry in [SystemAccess.Biometry.allowed("Face ID"), .refused("Face ID"), .unused, .noPasscode] {
+                let lines = SystemAccess(camera: camera, biometry: biometry, fillsPasswords: true).lines(sync: SyncStatus())
+                XCTAssertEqual(lines.count, 4)
+                XCTAssertEqual(Set(lines.map(\.id)).count, 4)
+                XCTAssertTrue(lines.allSatisfy { !$0.detail.isEmpty })
+                XCTAssertEqual(lines[0].isRefused, camera == .refused || camera == .restricted)
+                XCTAssertEqual(lines[2].link, .page(.autofill))
+                XCTAssertEqual(lines[3].link, .page(.sync))
+            }
+        }
+        let refused = SystemAccess(camera: .refused, biometry: .refused("Face ID")).lines(sync: SyncStatus(mode: .on))
+        XCTAssertEqual(refused.map(\.link), [.systemSettings, .systemSettings, .page(.autofill), .page(.sync)])
+        XCTAssertEqual(refused[1].title, "Face ID")
+        XCTAssertEqual(refused[3].detail, "Coffre synchronisé")
+    }
+
     /// Chaque chemin désigne le bon réglage : l'app et le cœur jugent pareil d'un affaiblissement.
     func testWeakeningMatchesTheCore() {
         let maximal = privacyLevels()[2].policy
