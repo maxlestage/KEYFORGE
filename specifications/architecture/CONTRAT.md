@@ -586,6 +586,12 @@ rien refaire.
   effacés, fin d'un renouvellement, suggestions d'iOS. Fermer le fait d'abord. Chaque suite se rejoue.
 - **Arrière-plan** : le cœur se ferme toujours. Dans le délai de la politique (`background_lock`), revenir
   rouvre avec l'authentification déjà faite ; au-delà, il faut s'authentifier.
+- **Ouvertures refusées** : leur nombre est gardé dans `UserDefaults` et n'en part qu'une fois inscrit au
+  journal, à l'ouverture suivante : fermer l'app après des essais refusés n'efface pas la trace.
+- **Claviers tiers** : refusés dans l'app (`AppDelegate`), un réglage propre à l'appareil, actif par défaut, hors de
+  la politique et de ses niveaux ; le couper demande de s'authentifier. L'extension n'a pas ce délégué.
+- Un coffre mis de côté en bon état, puis abîmé, ne s'ouvre plus : après cet échec durable, ses identifiants se
+  reprennent comme ceux d'un coffre mis de côté en panne.
 - Les réglages partagés sont copiés dans `UserDefaults`, pour servir coffre fermé. Une préférence changée
   coffre fermé y est notée, et versée à l'ouverture suivante, après la fusion.
 - Les mêmes tests tournent dans Xcode et sous Linux (`scripts/tester-session-swift.sh`), app coupée après

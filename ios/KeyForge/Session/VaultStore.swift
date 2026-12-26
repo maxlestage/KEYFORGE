@@ -75,7 +75,6 @@ final class VaultStore {
     @ObservationIgnored private var grant = OwnerGrant.none
     @ObservationIgnored private var times: SessionTimes?
     @ObservationIgnored private var lastAuthenticatedAt: Date?
-    @ObservationIgnored private var refusals: UInt64 = 0
     /// Change à chaque fermeture, et chaque fois que l'app est quittée : ce qui a été lu avant n'est plus rendu.
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var isInBackground = false
@@ -168,7 +167,7 @@ final class VaultStore {
         guard asks || status.needsAuthentication else { return OwnerGrant.none }
         phase = .working(.authenticating)
         guard let protector = await owner.authenticate(reason: reason) else {
-            refusals += 1
+            settings.unlockRefusals += 1
             phase = .closed
             return nil
         }
@@ -179,20 +178,22 @@ final class VaultStore {
     /// `status` nul : une réouverture au retour d'arrière-plan. La phase reste `suspended`.
     private func open(_ request: OpeningRequest, with grant: OwnerGrant, _ status: VaultStatus?) async -> Bool {
         if let status { phase = .working(Self.isUpgrade(status) ? .upgrading : .opening) }
-        let keeper = keeper, refusals = refusals, isReopening = status == nil
+        let keeper = keeper, refusals = settings.unlockRefusals, isReopening = status == nil
         do {
-            let (opening, vaults) = try await queue.runToTheEnd {
+            let (opening, isLogged, vaults) = try await queue.runToTheEnd {
                 let opening = try keeper.open(request, with: grant)
-                if refusals > 0 { try? keeper.use(.none) { try $0.logUnlockFailures(count: refusals) } }
-                return (opening, try keeper.use(.none) { try $0.vaults() })
+                let isLogged = refusals > 0
+                    && (try? keeper.use(.none) { try $0.logUnlockFailures(count: refusals) }) != nil
+                return (opening, isLogged, try keeper.use(.none) { try $0.vaults() })
             }
+            // Pas encore inscrites, elles attendent l'ouverture suivante. Aucune ne s'ajoute pendant celle-ci.
+            if isLogged { settings.unlockRefusals = 0 }
             // Verrouillé pendant qu'il se rouvrait : il ne se montre pas. `lock` a mis sa fermeture en file
             // après l'ouverture ; une ouverture demandée depuis, elle, passe après la fermeture.
             guard !isReopening || showsContent else { return false }
             if let report = opening.upgrade { upgradeReport = report }
             self.vaults = vaults
             self.grant = grant
-            self.refusals = 0
         } catch {
             guard !isReopening || showsContent else { return false }
             phase = .closed
@@ -538,6 +539,15 @@ final class VaultStore {
         }
         settings.biometricLock = isOn
         await refresh()
+        return true
+    }
+
+    /// Accepte de nouveau les claviers tiers dans KeyForge, toujours après authentification, ou les refuse.
+    /// Faux : refusé, le réglage n'a pas changé.
+    func setKeyboardRefusal(_ isOn: Bool) async -> Bool {
+        guard isOn != settings.refusesKeyboards else { return true }
+        if !isOn, (try? await authenticate(reason: "Autorisez les claviers tiers dans KeyForge")) == nil { return false }
+        settings.refusesKeyboards = isOn
         return true
     }
 

@@ -404,6 +404,55 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(home, first, "un coffre disparu laisse la place au premier")
     }
 
+    /// Accepter un clavier tiers demande toujours le propriétaire ; le refuser de nouveau, jamais.
+    @MainActor
+    func testKeyboards() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        let (store, settings) = device.store(owner)
+        XCTAssertTrue(settings.refusesKeyboards, "refusés tant que rien n'est choisi")
+        owner.accepts = false
+        var isDone = await store.setKeyboardRefusal(false)
+        XCTAssertFalse(isDone)
+        XCTAssertTrue(AppSettings.refusesKeyboards(in: device.defaults))
+        owner.accepts = true
+        isDone = await store.setKeyboardRefusal(false)
+        XCTAssertTrue(isDone && !settings.refusesKeyboards)
+        XCTAssertFalse(AppSettings.refusesKeyboards(in: device.defaults))
+        XCTAssertFalse(AppSettings(defaults: device.defaults).refusesKeyboards)
+        let requests = owner.requests
+        isDone = await store.setKeyboardRefusal(true)
+        XCTAssertTrue(isDone && settings.refusesKeyboards)
+        XCTAssertEqual(owner.requests, requests)
+    }
+
+    /// Des ouvertures refusées, puis l'app tuée : l'ouverture suivante les inscrit au journal, une fois.
+    @MainActor
+    func testRefusalsOutliveAKilledApp() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        var (store, settings) = await started(device, owner)
+        await locked(store)
+        owner.accepts = false
+        for count in 1...2 {
+            (store, settings) = device.store(owner)
+            let isOpen = await store.unlock()
+            XCTAssertFalse(isOpen)
+            XCTAssertEqual(settings.unlockRefusals, UInt64(count))
+        }
+        owner.accepts = true
+        (store, settings) = device.store(owner)
+        _ = await store.unlock()
+        XCTAssertEqual(settings.unlockRefusals, 0)
+        func failures() async throws -> [JournalEntry] {
+            try await store.read { try $0.journalPage(JournalChoice()).entries.filter { $0.kind == .unlockFailed } }
+        }
+        var entries = try await failures()
+        XCTAssertEqual(entries.count, 1)
+        await locked(store)
+        _ = await store.unlock()
+        entries = try await failures()
+        XCTAssertEqual(entries.count, 1, "comptées une seule fois")
+    }
+
     /// Couper le verrouillage demande toujours le propriétaire, même si les clés sont encore dans le trousseau.
     @MainActor
     func testTurningTheLockOffAlwaysAsks() async throws {
