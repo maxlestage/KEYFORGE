@@ -30,13 +30,13 @@ l'analyse d'un mot de passe, dans Générer.
 
 | Module | Écrans | Action principale |
 |---|---|---|
-| **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, trois modèles de note (pièce d'identité, coordonnées, compte bancaire), historique d'une entrée, gestion des coffres, actions en lot, sauvegarde de la sélection | ajouter |
+| **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, trois modèles de note (pièce d'identité, coordonnées, compte bancaire), historique d'une entrée, gestion des coffres, dossiers et étiquettes (renommer, réunir, supprimer partout), actions en lot, sauvegarde de la sélection | ajouter |
 | **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils (prêts, et les siens, gardés sur l'appareil), chemin vers une clé SSH ou une identité, historique de séance, analyse d'un mot de passe | copier, enregistrer |
 | **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture ; clés SSH et certificats du coffre | créer |
-| **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR (appareil photo ou image) ou lien, QR code d'un code rangé, codes de secours à cocher | copier le code |
+| **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR (appareil photo ou image), lien ou clé seule avec ses réglages, QR code d'un code rangé, codes de secours à cocher | copier le code |
 | **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |
 | **Guard** | score, chaque point perdu expliqué, constats groupés, accès direct à l'entrée à corriger, liste locale de fuites | corriger |
-| **Développeur** | projets, environnements, import et export `.env`, secrets à renouveler | ajouter un secret |
+| **Développeur** | projets, environnements, import et export `.env`, export chiffré d'un projet, échéance et rythme de chaque secret, secrets à renouveler | ajouter un secret |
 | **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter (en clair après confirmation, ou chiffré) | ajouter |
 | **Récupération** | sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu et stratégie, import et export d'autres gestionnaires | sauvegarder |
 | **Confidentialité** | délais, presse-papiers, masquage, claviers tiers, authentification par action, accès accordés par iOS, trois niveaux prêts | choisir un niveau |

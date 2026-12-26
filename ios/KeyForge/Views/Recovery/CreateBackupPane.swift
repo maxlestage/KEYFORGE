@@ -273,6 +273,17 @@ struct CreateBackupPane: View {
 
 // MARK: - Choisir
 
+/// La sauvegarde chiffrée de ces seuls éléments : des entrées, un projet. Elle peut encore se compléter.
+struct ChosenBackupView: View {
+    let selection: BackupSelection
+
+    var body: some View {
+        ForgeSheet(title: "Sauvegarder", close: "Fermer") {
+            CreateBackupPane(plan: BackupPlan(extent: .chosen, selection: selection))
+        }
+    }
+}
+
 /// Ce qu'une sauvegarde choisie contient : des coffres entiers, des entrées, des identités, des contacts,
 /// des projets, les réglages.
 struct BackupSelectionView: View {
@@ -352,11 +363,9 @@ private struct BackupChoiceList: View {
             if !items.isEmpty {
                 Section {
                     ForEach(items) { item in
-                        if selection.vaults.contains(item.vault) {
-                            ChoiceRow(
-                                title: item.title, detail: "Déjà avec son coffre", symbol: item.kind.symbol, isChosen: true
-                            )
-                            .listRowBackground(Color.surface)
+                        if let reason = inventory.reason(for: item, in: selection) {
+                            ChoiceRow(title: item.title, detail: reason, symbol: item.kind.symbol, isChosen: true)
+                                .listRowBackground(Color.surface)
                         } else {
                             row(item.title, item.trashedAt == nil ? item.subtitle : "À la corbeille", item.kind.symbol, item.id, \.items)
                         }

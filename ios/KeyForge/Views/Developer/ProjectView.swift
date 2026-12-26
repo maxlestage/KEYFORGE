@@ -17,6 +17,7 @@ private struct ProjectSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isEditing = false
     @State private var isReordering = false
+    @State private var isBackingUp = false
     @State private var isAdding = false
     @State private var newName = ""
     @State private var isConfirmingDeletion = false
@@ -73,6 +74,7 @@ private struct ProjectSheet: View {
                             Label("Ordre des environnements", systemImage: "arrow.up.arrow.down")
                         }
                     }
+                    Button { isBackingUp = true } label: { Label("Exporter chiffré", systemImage: "lock.doc") }
                     Button(role: .destructive) { isConfirmingDeletion = true } label: {
                         Label("Supprimer le projet", systemImage: "trash")
                     }
@@ -84,6 +86,7 @@ private struct ProjectSheet: View {
         }
         .sheet(isPresented: $isEditing) { ProjectEditView(project: project) }
         .sheet(isPresented: $isReordering) { EnvironmentOrderView(project: project) }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project.id])) }
         .alert("Nouvel environnement", isPresented: $isAdding) {
             TextField("Nom", text: $newName).textInputAutocapitalization(.never)
             Button("Annuler", role: .cancel) {}

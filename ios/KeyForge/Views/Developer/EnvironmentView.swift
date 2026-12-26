@@ -520,7 +520,7 @@ private struct DotenvChangesList: View {
 
 // MARK: - Exporter en .env
 
-private struct ExportDotenvView: View {
+struct ExportDotenvView: View {
     let project: UUID
     let environment: String
     let count: Int
@@ -529,6 +529,7 @@ private struct ExportDotenvView: View {
     @State private var presence = ScreenPresence()
     @State private var isWorking = false
     @State private var problem: String?
+    @State private var isBackingUp = false
 
     var body: some View {
         ToolScroll {
@@ -544,6 +545,10 @@ private struct ExportDotenvView: View {
                         .foregroundStyle(Color.danger)
                     Text("\(counted(count, "secret sera écrit", "secrets seront écrits")) en clair, depuis «\u{A0}\(environment)\u{A0}». Quiconque lit ce fichier peut s'en servir\u{A0}: ne le mettez ni dans un dépôt, ni dans une messagerie.")
                         .font(.subheadline)
+                    ForgeNote("Pour une copie à garder ou à déplacer, exportez plutôt tout le projet dans un fichier qu'une phrase protège.")
+                    Button { isBackingUp = true } label: { Label("Exporter chiffré", systemImage: "lock.doc.fill") }
+                        .buttonStyle(EmberButtonStyle())
+                        .disabled(isWorking)
                     if let problem { ErrorLine(message: problem) }
                     Button(action: run) {
                         Label("Exporter en clair", systemImage: "square.and.arrow.up").wideLabel()
@@ -556,6 +561,7 @@ private struct ExportDotenvView: View {
                 .forgeCard()
             }
         }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project])) }
         .tracksPresence(presence)
         .toolSheet("Exporter en .env")
     }

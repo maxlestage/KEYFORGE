@@ -103,7 +103,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Low: View, Empty: View>: View {
             ItemActions(vault, toasts).purge(ids) { endSelection() }
         }
         .sheet(item: $tagging) { OrganizeSheet(ids: $0.ids, onDone: endSelection) }
-        .sheet(item: $backingUp) { ItemBackupView(ids: $0.ids) }
+        .sheet(item: $backingUp) { ChosenBackupView(selection: BackupSelection(items: Set($0.ids))) }
         .sheet(isPresented: $isCheckingFiles) { DamagedFilesView.sheet() }
     }
 
@@ -579,17 +579,6 @@ struct BarLabelStyle: LabelStyle {
         .padding(.horizontal, 10)
         .frame(minWidth: 64, minHeight: 48)
         .contentShape(Rectangle())
-    }
-}
-
-/// La sauvegarde chiffrée de ces seules entrées. Son contenu peut encore se compléter.
-struct ItemBackupView: View {
-    let ids: [UUID]
-
-    var body: some View {
-        ForgeSheet(title: "Sauvegarder", close: "Fermer") {
-            CreateBackupPane(plan: BackupPlan(extent: .chosen, selection: BackupSelection(items: Set(ids))))
-        }
     }
 }
 

@@ -684,6 +684,39 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertEqual(records.map(\.mode.label), ["Archive", "Sauvegarde complète", "Sauvegarde choisie"])
     }
 
+    /// Un projet choisi amène ses secrets, corbeille et archives comprises : la liste le dit, et le fichier les a.
+    @MainActor
+    func testProjectBackupBringsItsSecrets() async throws {
+        let (store, _, _) = try await started()
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        let (project, ids) = try await store.change { session in
+            let project = try session.createProject(name: "Boutique")
+            let ids = try ["ACTIVE", "ARCHIVED", "TRASHED"].map {
+                try session.addSecret(project: project, secret: NewSecret(vault: home, environment: "production", name: $0, value: "v"))
+            }
+            return (project, ids)
+        }
+        try await store.setArchived([ids[1]], true)
+        try await store.trash([ids[2]])
+        let alone = try await store.add(title: "Seule", payload: .apiSecret(ApiSecret(name: "ALONE", value: "v")))
+        let inventory = try await store.read { try $0.backupInventory() }
+        XCTAssertEqual(inventory.projectOf, Dictionary(uniqueKeysWithValues: ids.map { ($0, project) }))
+        func reasons(_ selection: BackupSelection) -> [UUID: String] {
+            inventory.items.reduce(into: [:]) { $0[$1.id] = inventory.reason(for: $1, in: selection) }
+        }
+        XCTAssertEqual(reasons(BackupSelection(items: [alone])), [:])
+        XCTAssertEqual(reasons(BackupSelection(projects: [project])), Dictionary(uniqueKeysWithValues: ids.map { ($0, "Déjà avec son projet") }))
+        XCTAssertEqual(reasons(BackupSelection(vaults: [home], projects: [project]))[ids[0]], "Déjà avec son coffre")
+
+        let plan = BackupPlan(extent: .chosen, selection: BackupSelection(projects: [project]))
+        XCTAssertTrue(plan.hasContent)
+        let copy = try file("projet.keyforge"), request = plan.request(withoutDamagedFiles: false)
+        let report = try await store.change(.none) {
+            try $0.createBackup(file: copy, phrase: "une longue phrase pour la sauvegarde", request: request)
+        }
+        XCTAssertEqual(report.record.items, 3)
+    }
+
     /// Relire une sauvegarde de KeyForge 1 ne change rien au coffre : le journal note la vérification, comme
     /// pour toute autre, et elle seule.
     @MainActor

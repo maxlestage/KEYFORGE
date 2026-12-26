@@ -150,10 +150,30 @@ final class ScreenshotTests: XCTestCase {
             shot("nouveau-compte-bancaire", NewItemView(kind: .secureNote, template: .bankAccount)),
             shot("qr-code-d-un-code", CodeQRView(link: SampleVault.link)),
             shot("scanner", QRScannerSheet { _ in }), shot("scanner-refuse", blocked(.refused)),
-            shot("sauvegarder-la-selection", ItemBackupView(ids: [bank]), size: Self.tall),
+            shot("sauvegarder-la-selection", ChosenBackupView(selection: BackupSelection(items: [bank])), size: Self.tall),
             shot("nouveau-piece-identite", identity, size: Self.tall, isLarge: true),
             shot("qr-code-d-un-code", CodeQRView(link: SampleVault.link), isLarge: true),
             shot("scanner-refuse", blocked(.refused), isLarge: true),
+        ])
+
+        // Une clé sans QR code, avec les réglages que le site donne à côté.
+        let settings = CodeSettings(algorithm: .sha256, digits: 8, period: "60"), key: SecretString = "JBSWY3DPEHPK3PXP"
+        var code = try XCTUnwrap(ItemDraft(new: .otp))
+        code.content = .otp(OtpDraft(text: key, settings: settings))
+        let open = Form { Section { CodeSettingsGroup(settings: .constant(settings), key: key, isOpen: true) } }
+            .scrollContentBackground(.hidden)
+            .background(Color.ink)
+        try await stage.vault.setFolder("Maison", of: [sample.item("Porte du garage")])
+        try await stage.vault.setFolder("Travail", of: [sample.item("Serveur")])
+        let labels = try await stage.vault.read { try $0.entryLabels() }
+        let folder = try XCTUnwrap(labels.first)
+        try await shoot(stage, [
+            shot("nouveau-code-cle-seule", ItemEditorView(new: code) { _ in }),
+            shot("reglages-du-code", open), shot("reglages-du-code", open, isLarge: true),
+            shot("dossiers-et-etiquettes", VaultView()) { $0.vaultPath = [.labels] },
+            shot("dossiers-et-etiquettes", VaultView(), isLarge: true) { $0.vaultPath = [.labels] },
+            shot("renommer-un-dossier", RenameLabelView(label: folder, labels: labels)),
+            shot("reunir-deux-dossiers", RenameLabelView(label: folder, labels: labels, name: "travail")),
         ])
     }
 
@@ -206,6 +226,11 @@ final class ScreenshotTests: XCTestCase {
             shot("rattacher-une-cle", AttachSecretView(place: SecretPlace(project: project, environment: "test"))),
             shot("ordre-des-environnements", EnvironmentOrderView(project: summary), isLarge: true),
             shot("renouveler", RenewSecretView(id: secret, name: "API_KEY")),
+            shot("nouveau-secret", AddSecretView(project: project, environment: "production"), size: Self.tall),
+            shot("echeance-d-un-secret", SecretExpiryView(secret: developer)),
+            shot("exporter-env", ExportDotenvView(project: project, environment: "production", count: 3)),
+            shot("sauvegarder-un-projet", ChosenBackupView(selection: BackupSelection(projects: [project])), size: Self.tall),
+            shot("contenu-avec-son-projet", BackupSelectionView(selection: .constant(BackupSelection(projects: [project]))), size: Self.tall),
             shot("recuperation", NavigationStack { RecoveryView() }),
             shot("sauvegardes-faites", NavigationStack { BackupHistoryView() }),
             shot("fichiers-joints", NavigationStack { DamagedFilesView() }),

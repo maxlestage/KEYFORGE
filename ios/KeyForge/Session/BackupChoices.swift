@@ -8,6 +8,14 @@ struct BackupInventory: Equatable, Sendable {
     var identities: [IdentitySummary]
     var contacts: [ContactSummary]
     var projects: [ProjectSummary]
+    /// Le projet de chaque secret de développement, archives et corbeille comprises.
+    var projectOf: [UUID: UUID] = [:]
+
+    /// Pourquoi cette entrée est déjà dans ce choix. `nil` : elle se choisit, ou non.
+    func reason(for item: ItemSummary, in selection: BackupSelection) -> String? {
+        if selection.vaults.contains(item.vault) { return "Déjà avec son coffre" }
+        return projectOf[item.id].map(selection.projects.contains) == true ? "Déjà avec son projet" : nil
+    }
 }
 
 /// Un fichier joint perdu ou altéré, et les entrées qui le citent.
@@ -20,10 +28,16 @@ struct DamagedEntry: Equatable, Identifiable, Sendable {
 
 extension KeyForgeSession {
     func backupInventory() throws -> BackupInventory {
-        BackupInventory(
-            vaults: try vaults(), items: try everyItem(), identities: try identities(), contacts: try contacts(),
-            projects: try projects()
+        let items = try everyItem()
+        var inventory = BackupInventory(
+            vaults: try vaults(), items: items, identities: try identities(), contacts: try contacts(), projects: try projects()
         )
+        // Un résumé ne nomme pas le projet, et celui-ci ne donne que ses secrets en usage : chaque clé est
+        // relue, sans garder sa valeur.
+        for item in items where item.kind == .apiSecret && !inventory.projects.isEmpty {
+            if case .apiSecret(let secret) = try self.item(id: item.id).payload { inventory.projectOf[item.id] = secret.project }
+        }
+        return inventory
     }
 
     /// Relit tous les fichiers joints : peut être long.

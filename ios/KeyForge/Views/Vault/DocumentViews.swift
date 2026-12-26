@@ -112,7 +112,7 @@ struct DocumentCard: View {
         } message: {
             Text("Une copie en clair n'est plus chiffrée\u{A0}: quiconque ouvre le fichier peut le lire. La copie chiffrée est une sauvegarde de ce seul document, protégée par une phrase.")
         }
-        .sheet(isPresented: $isBackingUp) { ItemBackupView(ids: [item.id]) }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(items: [item.id])) }
         .fileImporter(isPresented: $isReplacing, allowedContentTypes: [.data]) { result in replace(result) }
     }
 
