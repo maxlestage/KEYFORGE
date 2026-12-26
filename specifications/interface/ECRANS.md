@@ -72,4 +72,7 @@ l'analyse d'un mot de passe, dans Générer.
   en cours.
 - **Fermeture en arrière-plan** : une saisie en cours est gardée le temps de la réouverture, en
   mémoire, et masquée.
+- **Verrouillage pendant une saisie** : une entrée neuve reste à l'écran et se range coffre fermé. La modification
+  d'une entrée, un secret de développeur neuf ou renouvelé sont gardés en mémoire et cachés ; ils reviennent coffre
+  rouvert, une entrée après une nouvelle autorisation de la montrer. Sans changement, l'éditeur se ferme.
 - **Suppression** : corbeille pendant 30 jours ; seule la suppression définitive demande confirmation.

@@ -6,19 +6,14 @@ struct CodesView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(AppSettings.self) private var settings
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.addsLow) private var addsLow
     @State private var search = ""
     @State private var isSearching = false
     /// `nil` : pas encore lus.
     @State private var items: [ItemSummary]?
-    @State private var creating: NewCode?
     /// Quand les codes ont été montrés, si la politique veut une authentification d'abord.
     @State private var revealedAt: Date?
-
-    private struct NewCode: Identifiable {
-        let id = UUID()
-        var draft: ItemDraft
-    }
 
     private struct Request: Equatable {
         var text: String
@@ -52,11 +47,6 @@ struct CodesView: View {
             try? await Task.sleep(for: .seconds(settings.policy.revealTimeout))
             if !Task.isCancelled { revealedAt = nil }
         }
-        .sheet(item: $creating) { new in
-            ItemEditorView(new: new.draft) { ids in
-                toasts.show(ids.count > 1 ? "\(ids.count) codes enregistrés" : "Code enregistré", symbol: "clock.badge.checkmark.fill")
-            }
-        }
     }
 
     private var add: some View {
@@ -65,7 +55,7 @@ struct CodesView: View {
 
     private func create() {
         Haptics.tap()
-        creating = ItemDraft(new: .otp).map { NewCode(draft: $0) }
+        navigation.sheet = .newItem(.otp)
     }
 
     private func load() async {

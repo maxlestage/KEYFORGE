@@ -200,25 +200,23 @@ struct FormSheet<Content: View>: View {
     let hasChanged: Bool
     /// Ses lignes se rangent, poignées montrées.
     var isSorting = false
+    /// Elle montre ce qui vient du coffre : verrouillé, elle le cache et garde la saisie.
+    var needsVault = false
     let save: @MainActor () async throws -> Void
     @ViewBuilder let content: Content
     @State private var isSaving = false
     @State private var problem: String?
+    @Environment(VaultStore.self) private var vault
     @Environment(\.dismiss) private var dismiss
+
+    private var isLocked: Bool { needsVault && !vault.isOpen }
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let problem {
-                    Section { ErrorLine(message: problem) }
-                }
-                content
+            Group {
+                if needsVault { VaultGate { form } } else { form }
             }
-            // Ici, et non autour de la pile de navigation : elle donne à son contenu son propre mode.
-            .transformEnvironment(\.editMode) { if isSorting { $0 = .constant(.active) } }
-            .scrollContentBackground(.hidden)
             .background(Color.ink)
-            .disabled(isSaving)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,13 +224,26 @@ struct FormSheet<Content: View>: View {
                     Button("Annuler") { dismiss() }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action) { run() }.bold().keyboardShortcut("s").disabled(isSaving || !canSave)
+                    Button(action) { run() }.bold().keyboardShortcut("s").disabled(isSaving || !canSave || isLocked)
                 }
             }
         }
         .presentationDragIndicator(.visible)
         .showsToasts()
         .interactiveDismissDisabled(hasChanged || isSaving)
+    }
+
+    private var form: some View {
+        Form {
+            if let problem {
+                Section { ErrorLine(message: problem) }
+            }
+            content
+        }
+        // Ici, et non autour de la pile de navigation : elle donne à son contenu son propre mode.
+        .transformEnvironment(\.editMode) { if isSorting { $0 = .constant(.active) } }
+        .scrollContentBackground(.hidden)
+        .disabled(isSaving)
     }
 
     private func run() {

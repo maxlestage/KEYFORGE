@@ -5,6 +5,7 @@ import SwiftUI
 /// la saisie en cours.
 struct MainShell: View {
     @Environment(AppNavigation.self) private var navigation
+    @Environment(ToastCenter.self) private var toasts
 
     var body: some View {
         @Bindable var navigation = navigation
@@ -16,7 +17,10 @@ struct MainShell: View {
         .background { ShellShortcuts(destinations: isPad ? AppDestination.sidebar : AppDestination.tabs) }
         .sheet(item: $navigation.sheet) { sheet in
             switch sheet {
-            case .newItem(let kind, let template): NewItemView(kind: kind, template: template)
+            case .newItem(let kind, let template, let home): NewItemView(kind: kind, template: template, home: home)
+            case .editItem(let item): ItemEditorView(item: item) { toasts.show("Modifications enregistrées") }
+            case .newSecret(let project, let environment): AddSecretView(project: project, environment: environment)
+            case .renewSecret(let id, let name): RenewSecretView(id: id, name: name)
             case .send: SendEncryptedView()
             case .backUp: BackupView(mode: .exporting)
             case .verifyBackup: VerifyBackupView()

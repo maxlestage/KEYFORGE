@@ -8,6 +8,7 @@ struct VaultDetailView: View {
     var close: (() -> Void)?
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
     @State private var item: Item?
     /// L'identité à laquelle l'entrée renvoie.
@@ -48,6 +49,12 @@ struct VaultDetailView: View {
     }
 
     private var actions: ItemActions { ItemActions(vault, toasts) }
+
+    /// Ouvre une saisie. Au-dessus de l'app, elle survit au verrouillage, qui referme cette fiche. Fiche déjà
+    /// dans une feuille : iOS n'en pose pas une seconde à côté, la saisie s'ouvre donc d'ici.
+    private func present(_ shared: AppSheet, or own: DetailSheet) {
+        if UIApplication.shared.isPresenting { sheet = own } else { navigation.sheet = shared }
+    }
 
     var body: some View {
         Group {
@@ -158,7 +165,8 @@ struct VaultDetailView: View {
                     .tint(.ember)
                 }
                 if case .apiSecret(let secret) = item.payload, item.trashedAt == nil {
-                    Button { sheet = .renewing(name: secret.name.isEmpty ? item.title : secret.name) } label: {
+                    let name = secret.name.isEmpty ? item.title : secret.name
+                    Button { present(.renewSecret(id, name: name), or: .renewing(name: name)) } label: {
                         Label("Renouveler ce secret", systemImage: "arrow.triangle.2.circlepath").wideLabel()
                     }
                     .buttonStyle(.bordered)
@@ -305,7 +313,8 @@ struct VaultDetailView: View {
         Task {
             guard await vault.authorize(.reveal, reason: "Modifiez cette entrée") else { return }
             do {
-                sheet = .editor(try await vault.item(id))
+                let item = try await vault.item(id)
+                present(.editItem(item), or: .editor(item))
                 await vault.noteSecretAccess(id)
             } catch {
                 toasts.show(error)

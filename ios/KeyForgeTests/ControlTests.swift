@@ -243,6 +243,21 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(navigation.vaultPath, [])
         XCTAssertEqual(navigation.arriving, id)
 
+        // Un code ajouté depuis la liste des codes s'y voit déjà ; venu d'ailleurs, il se montre.
+        navigation.open(.codes)
+        navigation.arriving = nil
+        navigation.showAdded([id], as: .otp)
+        XCTAssertEqual(navigation.vaultPath, [.codes])
+        XCTAssertNil(navigation.arriving)
+        navigation.showAdded([id], as: .login)
+        XCTAssertEqual(navigation.vaultPath, [])
+        XCTAssertEqual(navigation.arriving, id)
+        (navigation.vaultPath, navigation.destination, navigation.arriving) = ([.codes], .home, nil)
+        navigation.showAdded([id], as: .otp)
+        XCTAssertEqual(navigation.destination, .vault)
+        XCTAssertEqual(navigation.arriving, id)
+        XCTAssertNotEqual(AppSheet.newItem(.login, in: id), .newItem(.login), "le coffre d'arrivée compte")
+
         let sheets: [(ControlRoute, AppSheet)] = [
             (.newItem(.document), .newItem(.document)), (.share, .send), (.backUp, .backUp),
             (.verifyBackup, .verifyBackup), (.restore, .restore),

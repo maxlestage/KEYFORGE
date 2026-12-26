@@ -256,13 +256,17 @@ struct IncomingOneTimeCode: Identifiable {
 /// Où ranger le code reçu : dans une entrée du coffre, ou dans une nouvelle.
 struct OneTimeCodeSetupView: View {
     let details: OtpDetails
+    @Environment(VaultStore.self) private var vault
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(ToastCenter.self) private var toasts
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var creating: NewLogin?
 
     var body: some View {
         NavigationStack {
             VaultGate(opensAtOnce: true) {
-                OneTimeCodePicker(details: details) { dismiss() }
+                OneTimeCodePicker(details: details, create: { creating = NewLogin(draft: $0) }, onDone: finish)
             }
             .background(Color.ink)
             .navigationTitle(typeSize > .xLarge ? "Nouveau code" : "Nouveau code de validation")
@@ -275,16 +279,25 @@ struct OneTimeCodeSetupView: View {
         }
         .presentationDragIndicator(.visible)
         .showsToasts()
+        // Ici, et non sous `VaultGate` : le verrouillage n'emporte pas la saisie.
+        .sheet(item: $creating) { new in
+            LoginEditView(new: new.draft) { finish($0) }
+        }
+    }
+
+    private func finish(_ ids: [UUID]) {
+        Haptics.success()
+        toasts.show("Code de validation rangé dans le coffre", symbol: "clock.badge.checkmark.fill")
+        if vault.isOpen { navigation.showAdded(ids) }
+        dismiss()
     }
 }
 
 private struct OneTimeCodePicker: View {
     let details: OtpDetails
-    let onDone: () -> Void
+    let create: (LoginDraft) -> Void
+    let onDone: ([UUID]) -> Void
     @Environment(VaultStore.self) private var vault
-    @Environment(AppNavigation.self) private var navigation
-    @Environment(ToastCenter.self) private var toasts
-    @State private var creating: NewLogin?
     @State private var replacing: ItemSummary?
     @State private var search = ""
     @State private var candidates: [ItemSummary] = []
@@ -315,9 +328,7 @@ private struct OneTimeCodePicker: View {
 
             Section {
                 Button {
-                    creating = NewLogin(draft: LoginDraft(
-                        title: details.issuer, username: details.account, otp: details.uri
-                    ))
+                    create(LoginDraft(title: details.issuer, username: details.account, otp: details.uri))
                 } label: {
                     Label("Nouvelle entrée", systemImage: "plus.circle.fill")
                 }
@@ -358,9 +369,6 @@ private struct OneTimeCodePicker: View {
         } message: { _ in
             Text("L'ancien restera dans l'historique de l'entrée.")
         }
-        .sheet(item: $creating) { new in
-            LoginEditView(new: new.draft) { finish($0) }
-        }
     }
 
     /// Les entrées qui évoquent l'émetteur d'abord, puis les autres.
@@ -391,18 +399,11 @@ private struct OneTimeCodePicker: View {
                     item.payload = .login(login)
                     _ = try session.saveItem(item: item)
                 }
-                finish([id])
+                onDone([id])
             } catch {
                 Haptics.warning()
                 problem = error.localizedDescription
             }
         }
-    }
-
-    private func finish(_ ids: [UUID]) {
-        Haptics.success()
-        toasts.show("Code de validation rangé dans le coffre", symbol: "clock.badge.checkmark.fill")
-        if vault.isOpen { navigation.showAdded(ids) }
-        onDone()
     }
 }
