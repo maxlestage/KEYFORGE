@@ -556,6 +556,23 @@ final class VaultStore {
         return true
     }
 
+    /// Remplace les clés du coffre, ouvert. Un échec ferme le coffre ; le rouvrir termine ou annule.
+    func renewKeys() async throws {
+        guard phase == .open else { throw KeyForgeError.locked }
+        var asked = OwnerGrant.none
+        if status?.protection == .secureEnclave {
+            asked.protector = try await authenticate(reason: "Renouvelez les clés de votre coffre")
+        }
+        let keeper = keeper, grant = asked
+        do {
+            try await queue.runToTheEnd { try keeper.renewKeys(with: grant.protector) }
+        } catch {
+            lock()
+            throw error
+        }
+        await refresh()
+    }
+
     // MARK: Rappels
 
     /// Active ou coupe les rappels, coffre ouvert ou fermé ; fermé, ils se programment à l'ouverture suivante.
@@ -574,23 +591,6 @@ final class VaultStore {
 
     private func planReminders() async {
         await reminders.replan { try await read { try $0.reminders(zone: TimeZone.current.reminderShifts()) } }
-    }
-
-    /// Remplace les clés du coffre, ouvert. Un échec ferme le coffre ; le rouvrir termine ou annule.
-    func renewKeys() async throws {
-        guard phase == .open else { throw KeyForgeError.locked }
-        var asked = OwnerGrant.none
-        if status?.protection == .secureEnclave {
-            asked.protector = try await authenticate(reason: "Renouvelez les clés de votre coffre")
-        }
-        let keeper = keeper, grant = asked
-        do {
-            try await queue.runToTheEnd { try keeper.renewKeys(with: grant.protector) }
-        } catch {
-            lock()
-            throw error
-        }
-        await refresh()
     }
 
     // MARK: Synchronisation
