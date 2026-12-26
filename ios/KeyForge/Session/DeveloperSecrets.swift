@@ -106,10 +106,10 @@ extension KeyForgeSession {
         return name.isEmpty ? VariableName.suggestion(from: item.title) : name
     }
 
-    /// Oublie l'échéance de la valeur ; le rythme de renouvellement reste.
-    func removeExpiry(of id: UUID) throws {
+    /// Change l'échéance de la valeur, ou l'oublie ; ni la valeur ni le rythme de renouvellement ne changent.
+    func setExpiry(_ date: Date?, of id: UUID) throws {
         var item = try self.item(id: id)
-        item.expiresAt = nil
+        item.expiresAt = date
         _ = try saveItem(item: item)
     }
 

@@ -17,6 +17,7 @@ private struct DeveloperSecretSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var isRenewing = false
     @State private var isAttaching = false
+    @State private var isDating = false
 
     private var place: String {
         [secret.projectName, secret.secret.environment].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
@@ -67,6 +68,7 @@ private struct DeveloperSecretSheet: View {
         }
         .sheet(isPresented: $isRenewing) { RenewSecretView(id: secret.id, name: secret.secret.name) }
         .sheet(isPresented: $isAttaching) { SecretPlaceView(secret: secret) }
+        .sheet(isPresented: $isDating) { SecretExpiryView(secret: secret) }
     }
 
     private var rotation: some View {
@@ -79,14 +81,22 @@ private struct DeveloperSecretSheet: View {
                     .foregroundStyle(Color.textSecondary)
             }
             if let date = secret.expiresAt {
-                AdaptiveRow {
+                VStack(alignment: .leading, spacing: 0) {
                     Text("Cette valeur \(date > .now ? "expire" : "a expiré") le \(date.formatted(date: .long, time: .omitted))")
                         .font(.footnote)
                         .foregroundStyle(Color.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Button(action: removeExpiry) { Text("Retirer").linkLabel() }
-                        .accessibilityLabel("Retirer l'échéance de cette valeur")
+                    HStack(spacing: 28) {
+                        Button { isDating = true } label: { Text("Modifier").linkLabel() }
+                            .accessibilityLabel("Modifier l'échéance de cette valeur")
+                        Button(action: removeExpiry) { Text("Retirer").linkLabel() }
+                            .accessibilityLabel("Retirer l'échéance de cette valeur")
+                    }
+                    // Deux mots côte à côte, même aux tailles d'accessibilité.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                 }
+            } else {
+                Button { isDating = true } label: { Text("Ajouter une échéance").linkLabel() }
             }
             CardPicker(
                 title: "Rythme", selection: Binding(get: { secret.secret.rotateEveryDays }, set: setRotation)
@@ -114,7 +124,7 @@ private struct DeveloperSecretSheet: View {
 
     private func removeExpiry() {
         let id = secret.id
-        toasts.perform("Échéance retirée") { try await vault.change { try $0.removeExpiry(of: id) } }
+        toasts.perform("Échéance retirée") { try await vault.change { try $0.setExpiry(nil, of: id) } }
     }
 
     private func trash() {
@@ -264,6 +274,59 @@ struct SecretPlaceView: View {
     }
 }
 
+// MARK: - Échéance
+
+/// « Cette valeur expire », et quand. En lignes de formulaire.
+struct ExpiryRows: View {
+    @Binding var expiry: Date?
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { expiry != nil }, set: { expiry = $0 ? ExpiryChoice.usual : nil })) {
+            Label("Cette valeur expire", systemImage: "calendar.badge.clock")
+        }
+        .tint(.ember)
+        if let date = expiry { ExpiryPicker(date: Binding(get: { date }, set: { expiry = $0 })) }
+    }
+}
+
+private struct ExpiryPicker: View {
+    @Binding var date: Date
+
+    var body: some View {
+        DatePicker("Expire le", selection: $date, in: ExpiryChoice.earliest..., displayedComponents: .date)
+    }
+}
+
+/// L'échéance d'une valeur déjà rangée : la donner, ou la corriger.
+struct SecretExpiryView: View {
+    let secret: DeveloperSecret
+    @State private var date: Date
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+
+    init(secret: DeveloperSecret) {
+        self.secret = secret
+        _date = State(initialValue: ExpiryChoice.start(from: secret.expiresAt))
+    }
+
+    var body: some View {
+        FormSheet(title: "Échéance", action: "Enregistrer", canSave: date != secret.expiresAt, hasChanged: false, save: save) {
+            Section {
+                CodeName(name: secret.secret.name)
+                ExpiryPicker(date: $date)
+            } footer: {
+                Text("Celle que le service a donnée à cette valeur, qui ne change pas. KeyForge la signale trente jours avant.").formNote()
+            }
+        }
+    }
+
+    private func save() async throws {
+        let (id, date) = (secret.id, date)
+        try await vault.change { try $0.setExpiry(date, of: id) }
+        toasts.show("Échéance enregistrée", symbol: "calendar.badge.clock")
+    }
+}
+
 // MARK: - Renouveler
 
 /// La nouvelle valeur d'un secret : celle que le service vient d'émettre, ou une valeur tirée ici.
@@ -278,8 +341,7 @@ struct RenewSecretView: View {
     @State private var source = Source.issued
     @State private var value: SecretString = ""
     @State private var forge = ForgedValue()
-    @State private var expires = false
-    @State private var expiry = Date().addingTimeInterval(90 * 86_400)
+    @State private var expiry: Date?
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
 
@@ -318,11 +380,7 @@ struct RenewSecretView: View {
                 }
             }
             Section {
-                Toggle(isOn: $expires) { Label("Cette valeur expire", systemImage: "calendar.badge.clock") }
-                    .tint(.ember)
-                if expires {
-                    DatePicker("Expire le", selection: $expiry, in: Date().addingTimeInterval(86_400)..., displayedComponents: .date)
-                }
+                ExpiryRows(expiry: $expiry)
             } footer: {
                 Text("L'ancienne valeur reste dans l'historique de l'entrée.").formNote()
             }
@@ -332,7 +390,7 @@ struct RenewSecretView: View {
     }
 
     private func save() async throws {
-        let (id, value, date) = (id, source == .forged ? forge.value : value, expires ? expiry : nil)
+        let (id, value, date) = (id, source == .forged ? forge.value : value, expiry)
         try await vault.change { _ = try $0.renewSecret(id: id, value: value, expiresAt: date) }
         (self.value, forge) = ("", ForgedValue())
         toasts.show("Secret renouvelé", symbol: "arrow.triangle.2.circlepath")

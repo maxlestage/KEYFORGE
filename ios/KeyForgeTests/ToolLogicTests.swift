@@ -464,11 +464,40 @@ final class ToolLogicTests: XCTestCase {
         var secret = try await store.read { try $0.developerSecret(id) }
         XCTAssertNotNil(secret.expiresAt)
         XCTAssertTrue(secret.rotation.isPressing)
-        try await store.change { try $0.removeExpiry(of: id) }
+        let later = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 60 * 86_400).rounded())
+        try await store.change { try $0.setExpiry(later, of: id) }
+        secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertEqual(secret.expiresAt, later)
+        XCTAssertFalse(secret.rotation.isPressing)
+        try await store.change { try $0.setExpiry(nil, of: id) }
         secret = try await store.read { try $0.developerSecret(id) }
         XCTAssertNil(secret.expiresAt)
         XCTAssertEqual(secret.rotation, .unscheduled)
         XCTAssertEqual(secret.secret.value, "après")
+    }
+
+    /// Un secret neuf porte son échéance et son rythme ; corriger une échéance passée part de demain.
+    @MainActor
+    func testNewSecretIsDated() async throws {
+        let now = Date()
+        XCTAssertGreaterThan(ExpiryChoice.start(from: now.addingTimeInterval(-86_400)), now)
+        XCTAssertGreaterThan(ExpiryChoice.start(from: nil), now.addingTimeInterval(80 * 86_400))
+        let far = now.addingTimeInterval(400 * 86_400)
+        XCTAssertEqual(ExpiryChoice.start(from: far), far)
+
+        let (store, _, _) = try await started()
+        let home = try XCTUnwrap(store.vaults.first?.id)
+        let expiry = ExpiryChoice.usual
+        let id = try await store.change {
+            let project = try $0.createProject(name: "Boutique")
+            return try $0.addSecret(project: project, secret: NewSecret(
+                vault: home, environment: "production", name: "API_KEY", value: "v", expiresAt: expiry, rotateEveryDays: 180
+            ))
+        }
+        let secret = try await store.read { try $0.developerSecret(id) }
+        XCTAssertEqual(try XCTUnwrap(secret.expiresAt).timeIntervalSince(expiry), 0, accuracy: 0.01)
+        XCTAssertEqual(secret.secret.rotateEveryDays, 180)
+        XCTAssertEqual(try XCTUnwrap(secret.rotation.due).timeIntervalSince(expiry), 0, accuracy: 0.01)
     }
 
     /// La taille et le préfixe tirent une autre valeur ; une saisie n'a plus de réglages, qui l'écraseraient.

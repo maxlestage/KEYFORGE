@@ -141,7 +141,7 @@ private struct EnvironmentSheet: View {
 
 // MARK: - Ajouter un secret
 
-private struct AddSecretView: View {
+struct AddSecretView: View {
     let project: UUID
     let environment: String
     @State private var name = ""
@@ -150,6 +150,8 @@ private struct AddSecretView: View {
     @State private var isShown = false
     @State private var service = ""
     @State private var home: UUID?
+    @State private var period: UInt32?
+    @State private var expiry: Date?
     @Environment(VaultStore.self) private var vault
 
     var body: some View {
@@ -185,6 +187,16 @@ private struct AddSecretView: View {
             } footer: {
                 Text("Qui a émis cette clé. Le secret est rangé dans «\u{A0}\(environment)\u{A0}».").formNote()
             }
+            Section {
+                Picker("Rythme", selection: $period) {
+                    ForEach(RotationPeriod.choices(current: period), id: \.self) { Text(RotationPeriod.label($0)).tag($0) }
+                }
+                ExpiryRows(expiry: $expiry)
+            } header: {
+                Text("Renouvellement").formNote()
+            } footer: {
+                Text("KeyForge le signale trente jours avant la première des deux dates.").formNote()
+            }
         }
     }
 
@@ -193,7 +205,8 @@ private struct AddSecretView: View {
         let project = project
         let secret = NewSecret(
             vault: home, environment: environment, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            value: forge.value, service: service.trimmingCharacters(in: .whitespacesAndNewlines)
+            value: forge.value, service: service.trimmingCharacters(in: .whitespacesAndNewlines),
+            expiresAt: expiry, rotateEveryDays: period
         )
         try await vault.change { _ = try $0.addSecret(project: project, secret: secret) }
     }
