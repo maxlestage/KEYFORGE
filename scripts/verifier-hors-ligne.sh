@@ -24,17 +24,34 @@ if grep -rnE 'Tcp(Stream|Listener)|UdpSocket|Unix(Stream|Listener|Datagram)|ToSo
   echo "::error::Le cœur Rust utilise le réseau."; status=1
 fi
 
-# 3. Le code Swift n'utilise aucune API réseau.
-if grep -rnE '\b(URLSession|NSURLConnection|URLRequest|CFSocket|CFStream|NWConnection|NWListener|NWBrowser|MultipeerConnectivity|WKWebView|SFSafariViewController|CloudKit|CKContainer|NSUbiquitousKeyValueStore|MXMetricManager)\b|^\s*import (Network|WebKit|CloudKit|MultipeerConnectivity|MetricKit|Firebase.*|Sentry)\b' \
-    ios/KeyForge ios/KeyForgeAutoFill --include='*.swift'; then
+# 3. Le code Swift n'utilise aucune API réseau, y compris celles qui en ouvrent une sans le dire :
+#    AsyncImage, AVPlayer et AVURLAsset lisent une adresse, `contentsOf:` aussi.
+types='(NS)?URLSession\w*|NSURLConnection|URLRequest|CFSocket\w*|CFStream\w*|CFHTTP\w*|CFReadStreamCreateForHTTP\w*'
+types+='|NWConnection\w*|NWListener|NWBrowser|NWPathMonitor|NetService\w*|MCSession|MultipeerConnectivity'
+types+='|WK\w*WebView\w*|SFSafariViewController|ASWebAuthenticationSession|CloudKit|CKContainer|NSUbiquitousKeyValueStore'
+types+='|MXMetricManager|AsyncImage|AVPlayer\w*|AVQueuePlayer|AVURLAsset|SCNetworkReachability\w*'
+appels='(socket|getaddrinfo|gethostbyname2?|res_n?query)[[:space:]]*\(|contentsOf:[[:space:]]*URL\(string:'
+modules='Network|NetworkExtension|CFNetwork|FoundationNetworking|WebKit|SafariServices|CloudKit|MultipeerConnectivity|MetricKit|Firebase\w*|Sentry\w*'
+import='^[[:space:]]*(@\w+(\([^)]*\))?[[:space:]]+)*((public|package|internal|private|fileprivate)[[:space:]]+)?import[[:space:]]+((class|struct|enum|protocol|func|var|let|typealias)[[:space:]]+)?'
+if grep -rnE "\b($types)\b|\b($appels)|$import($modules)\b" ios/KeyForge ios/KeyForgeAutoFill --include='*.swift'; then
   echo "::error::L'app utilise une API réseau."; status=1
 fi
 
 # 4. La synchronisation par le trousseau iCloud (en option, voulue par le propriétaire) reste
-#    dans les fichiers qui en ont la charge : aucun autre ne crée d'élément synchronisable.
+#    dans le fichier qui en a la charge : aucun autre ne crée d'élément synchronisable.
 if grep -rln 'kSecAttrSynchronizable' ios/KeyForge ios/KeyForgeAutoFill --include='*.swift' \
-    | grep -vE '/(KeychainStore|LegacyMigration|CloudSync)\.swift$'; then
+    | grep -vE '/CloudSync\.swift$'; then
   echo "::error::Un élément synchronisable du trousseau est utilisé hors de CloudSync."; status=1
+fi
+
+# 5. Rien ne s'ajoute au projet Xcode : ni paquet Swift, ni bibliothèque. Seul le cœur est lié.
+projet=ios/KeyForge.xcodeproj/project.pbxproj
+if grep -nE 'XC(Remote|Local)SwiftPackageReference|XCSwiftPackageProductDependency' "$projet" \
+  || [ -n "$(find ios -name Package.resolved)" ]; then
+  echo "::error::Le projet Xcode a un paquet Swift."; status=1
+fi
+if grep -nE 'path = [^;]+\.(xcframework|framework|dylib|tbd|a)"?;' "$projet" | grep -vF 'path = Frameworks/KeyForgeCore.xcframework;'; then
+  echo "::error::Le projet Xcode lie une bibliothèque qui n'est pas le cœur."; status=1
 fi
 
 [ "$status" -eq 0 ] && echo "Politique hors ligne respectée."
