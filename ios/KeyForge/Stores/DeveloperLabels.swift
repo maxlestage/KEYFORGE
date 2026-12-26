@@ -70,11 +70,13 @@ enum RotationPeriod {
     }
 }
 
-/// Les dates à proposer pour l'échéance d'une valeur.
+/// Les dates à proposer pour l'échéance d'une valeur, ou d'une identité.
 enum ExpiryChoice {
     /// Demain : le cœur refuse une date passée.
     static var earliest: Date { Date().addingTimeInterval(86_400) }
     static var usual: Date { Date().addingTimeInterval(90 * 86_400) }
+    /// Celle d'une identité : un an.
+    static var nextYear: Date { Date().addingTimeInterval(365 * 86_400) }
 
     /// D'où part sa saisie : l'échéance en place, ou demain si elle est passée.
     static func start(from current: Date?) -> Date { current.map { max($0, earliest) } ?? usual }

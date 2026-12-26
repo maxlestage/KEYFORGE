@@ -9,6 +9,7 @@ struct CreateIdentityView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: NewIdentityKind
     @State private var name = ""
+    @State private var expiry: Date?
     /// Une identité Brocolis est déjà en service.
     @State private var hasBrocolis = false
 
@@ -47,15 +48,18 @@ struct CreateIdentityView: View {
                     RemarkLine.warning("Vous avez déjà une identité Brocolis en service. Celle-ci aura son propre paquet et sa propre empreinte\u{202F}; il faudra choisir laquelle envoie.")
                 }
             }
+            ForgeSection(title: "Son échéance", symbol: "calendar.badge.clock") {
+                IdentityExpiryFields(type: kind.type, expiry: $expiry)
+            }
             ForgeSection(title: "Son nom", symbol: "tag.fill") {
                 WellField(title: kind.suggestedName, text: $name)
                 ForgeNote(kind.type == .ssh
                     ? "Il suit la clé publique, en commentaire\u{A0}: vos serveurs le verront."
                     : "Il aide à la reconnaître, et figure dans le texte que vous partagez.")
                 WorkButton(title: "Créer", symbol: "hammer.fill") {
-                    let kind = kind, typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let (kind, expiry) = (kind, expiry), typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let id = try await vault.change(.none) {
-                        try $0.createIdentity(name: typed.isEmpty ? kind.suggestedName : typed, kind: kind)
+                        try $0.createIdentity(name: typed.isEmpty ? kind.suggestedName : typed, kind: kind, expiresAt: expiry)
                     }
                     dismiss()
                     onCreated(id)
@@ -64,6 +68,53 @@ struct CreateIdentityView: View {
         }
         .task(id: vault.version) {
             if vault.isOpen { hasBrocolis = (try? await vault.read { try $0.currentIdentity() }) != nil }
+        }
+    }
+}
+
+/// L'échéance d'une identité, dans une carte : aucune, ou une date, et ce qu'elle change.
+private struct IdentityExpiryFields: View {
+    let type: IdentityType
+    @Binding var expiry: Date?
+
+    var body: some View {
+        OptionToggle(
+            title: "Elle expire", detail: "Facultatif. Sans échéance, elle sert tant que vous la gardez.",
+            isOn: Binding(get: { expiry != nil }, set: { expiry = $0 ? ExpiryChoice.nextYear : nil })
+        )
+        if let date = expiry {
+            ExpiryPicker(date: Binding(get: { date }, set: { expiry = $0 }))
+            ForgeNote(type.expiryConsequence)
+        }
+    }
+}
+
+/// Une autre échéance pour une identité, ou aucune. Expirée, elle reprend du service.
+struct IdentityExpiryView: View {
+    let identity: IdentitySummary
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    @State private var expiry: Date?
+
+    init(identity: IdentitySummary) {
+        self.identity = identity
+        _expiry = State(initialValue: identity.state() == .inService
+            ? identity.expiresAt.map { max($0, ExpiryChoice.earliest) } : ExpiryChoice.nextYear)
+    }
+
+    var body: some View {
+        ForgeSheet(title: "Échéance") {
+            ForgeSection(title: identity.name, symbol: "calendar.badge.clock") {
+                IdentityExpiryFields(type: identity.identityType, expiry: $expiry)
+                WorkButton(title: "Enregistrer", symbol: "checkmark", isEnabled: expiry != identity.expiresAt) {
+                    let (id, date) = (identity.id, expiry)
+                    try await vault.change(.none) { try $0.setIdentityExpiry(id: id, expiresAt: date) }
+                    Haptics.success()
+                    toasts.show(date == nil ? "Échéance retirée" : "Échéance enregistrée", symbol: "calendar.badge.clock")
+                    dismiss()
+                }
+            }
         }
     }
 }
@@ -104,6 +155,80 @@ struct RenameIdentityView: View {
     }
 }
 
+/// D'où vient une clé ou un certificat : le presse-papiers, ou un fichier.
+private struct PasteOrFile: View {
+    let paste: () -> Void
+    let pick: () -> Void
+
+    var body: some View {
+        AdaptiveRow {
+            Button(action: paste) { Label("Coller", systemImage: "doc.on.clipboard").wideLabel() }
+            Button(action: pick) { Label("Choisir un fichier", systemImage: "folder").wideLabel() }
+        }
+        .buttonStyle(.bordered)
+        .tint(.ember)
+    }
+}
+
+/// Une clé de signature exportée par KeyForge, collée ou lue dans son fichier.
+struct ImportSigningKeyView: View {
+    let onImported: (UUID) -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(\.dismiss) private var dismiss
+    @State private var key: SecretString = ""
+    @State private var name = ""
+    @State private var problem: String?
+    @State private var isPicking = false
+
+    var body: some View {
+        ForgeSheet(title: "Importer une clé") {
+            ForgeSection(title: "La clé de signature", symbol: "signature") {
+                ForgeNote("Celle que KeyForge a exportée\u{A0}: 64 chiffres et lettres, dans un fichier en .ed25519.txt.")
+                PasteOrFile { take { try Picked.pasted() } } pick: { isPicking = true }
+                if let problem { ErrorLine(message: problem) }
+                if !key.isEmpty {
+                    RemarkLine("Clé prête à importer", symbol: "checkmark.circle.fill", color: .success)
+                    WellField(title: "Son nom", text: $name)
+                    WorkButton(title: "Importer", symbol: "tray.and.arrow.down.fill") { try await importKey() }
+                    ForgeNote("Même clé, même empreinte\u{A0}: ceux qui vérifient vos signatures n'ont rien à changer. Effacez ensuite le fichier.")
+                }
+            }
+        }
+        .fileImporter(isPresented: $isPicking, allowedContentTypes: [.item]) { result in
+            // L'échec se dit comme celui d'une lecture.
+            take { try await Picked.text(result.get()) }
+        }
+    }
+
+    private func take(_ read: @escaping @MainActor () async throws -> String) {
+        (key, problem) = ("", nil)
+        Task {
+            do {
+                let text = SecretString(try await read())
+                withAnimation(.snappy) { key = text }
+            } catch {
+                Haptics.warning()
+                withAnimation(.snappy) { problem = error.localizedDescription }
+            }
+        }
+    }
+
+    private func importKey() async throws {
+        let key = key, typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let id = try await vault.change(.none) {
+                try $0.importSigningIdentity(name: typed.isEmpty ? NewIdentityKind.signing.suggestedName : typed, privateKey: key)
+            }
+            dismiss()
+            onImported(id)
+        } catch let error as KeyForgeError where [.damaged, .unsupported, .alreadyExists].contains(error.code) {
+            // Celle-ci n'entrera pas : elle n'a pas à rester en mémoire.
+            Haptics.warning()
+            withAnimation(.snappy) { (self.key, problem) = ("", error.localizedDescription) }
+        }
+    }
+}
+
 /// Une clé privée OpenSSH, collée ou lue dans un fichier.
 struct ImportSshKeyView: View {
     let onImported: (UUID) -> Void
@@ -122,16 +247,7 @@ struct ImportSshKeyView: View {
         ForgeSheet(title: "Importer une clé SSH") {
             ForgeSection(title: "La clé privée", symbol: "terminal.fill") {
                 ForgeNote("Au format OpenSSH, Ed25519 ou ECDSA P-256\u{A0}: le fichier id_ed25519 ou id_ecdsa, pas celui qui finit par .pub.")
-                AdaptiveRow {
-                    Button { take { try Picked.pasted() } } label: {
-                        Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
-                    }
-                    Button { isPicking = true } label: {
-                        Label("Choisir un fichier", systemImage: "folder").wideLabel()
-                    }
-                }
-                .buttonStyle(.bordered)
-                .tint(.ember)
+                PasteOrFile { take { try Picked.pasted() } } pick: { isPicking = true }
                 if let problem { ErrorLine(message: problem) }
                 if let details {
                     FactRow(title: "Algorithme", value: details.algorithm, symbol: "function")
@@ -251,23 +367,14 @@ struct ImportCertificateView: View {
     }
 
     private func source(_ part: Part) -> some View {
-        AdaptiveRow {
-            Button {
-                switch part {
-                case .certificate: read { Data(try Picked.pasted().utf8) }
-                case .privateKey: join { try Picked.pasted() }
-                }
-            } label: {
-                Label("Coller", systemImage: "doc.on.clipboard").wideLabel()
+        PasteOrFile {
+            switch part {
+            case .certificate: read { Data(try Picked.pasted().utf8) }
+            case .privateKey: join { try Picked.pasted() }
             }
-            Button {
-                (picking, isPicking) = (part, true)
-            } label: {
-                Label("Choisir un fichier", systemImage: "folder").wideLabel()
-            }
+        } pick: {
+            (picking, isPicking) = (part, true)
         }
-        .buttonStyle(.bordered)
-        .tint(.ember)
     }
 
     private func read(_ source: @escaping @MainActor () async throws -> Data) {
@@ -318,6 +425,8 @@ struct ImportCertificateView: View {
 struct ReplaceIdentityView: View {
     let identity: IdentitySummary
     let successors: [IdentitySummary]
+    /// Les contacts à prévenir.
+    let toWarn: String?
     let onReplaced: (UUID) -> Void
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
@@ -344,6 +453,7 @@ struct ReplaceIdentityView: View {
                     .accessibilityAddTraits(chosen == successor.id ? .isSelected : [])
                 }
                 ForgeNote("«\u{A0}\(identity.name)\u{A0}» reste dans KeyForge, marquée comme remplacée. Elle ne pourra pas reprendre du service.")
+                if let toWarn { ForgeNote(toWarn) }
                 WorkButton(title: "Remplacer", symbol: "arrow.left.arrow.right", isEnabled: chosen != nil, isDestructive: true) {
                     guard let chosen, await vault.authorize(.delete, reason: "Remplacez «\u{A0}\(identity.name)\u{A0}»") else { return }
                     let id = identity.id
@@ -361,6 +471,8 @@ struct ReplaceIdentityView: View {
 /// Révoquer, pour toujours, en disant pourquoi.
 struct RevokeIdentityView: View {
     let identity: IdentitySummary
+    /// Les contacts à prévenir.
+    let toWarn: String?
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
     @Environment(\.dismiss) private var dismiss
@@ -373,6 +485,7 @@ struct RevokeIdentityView: View {
         ForgeSheet(title: "Révoquer «\u{A0}\(identity.name)\u{A0}»") {
             ForgeSection(title: "Ce que cela change", symbol: "nosign") {
                 RemarkLine.warning(consequence)
+                if let toWarn { RemarkLine(toWarn, symbol: "person.2.fill") }
                 ForgeNote("Une révocation ne se lève pas. Pour changer de clé sans soupçon, remplacez plutôt l'identité par une neuve.")
             }
             ForgeSection(title: "Pourquoi\u{202F}?", symbol: "text.quote") {
