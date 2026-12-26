@@ -857,6 +857,10 @@ fn help(l: Lang) -> Doc {
                         "«\u{a0}Comparer à une liste\u{a0}», sur la même page, cherche vos mots de passe dans une liste de fuites que vous avez téléchargée. Rien n'est envoyé.",
                         "“Comparer à une liste” (compare with a list), on the same page, looks for your passwords in a list of leaks you have downloaded. Nothing is sent.",
                     ),
+                    t(
+                        "«\u{a0}Réglages → Rappeler les échéances\u{a0}», coupé par défaut\u{a0}: une notification à 9 h quand une échéance approche ou qu'une sauvegarde est à refaire, même coffre fermé. Elle ne nomme rien.",
+                        "“Réglages → Rappeler les échéances” (settings, remind me of expiry dates), off by default: a notification at 9 am when an expiry date is near or a backup is due, even with the vault closed. It names nothing.",
+                    ),
                 ])],
             ),
             sec(
@@ -886,8 +890,16 @@ fn help(l: Lang) -> Doc {
                 t("Clés et projets", "Keys and projects"),
                 vec![Block::List(vec![
                     t(
-                        "«\u{a0}Outils → Identités → Créer une identité\u{a0}»\u{a0}: une clé SSH, une clé de signature ou une identité Brocolis. Une clé SSH ou un certificat existant s'importe au même endroit.",
-                        "“Outils → Identités → Créer une identité” (create an identity): an SSH key, a signing key or a Brocolis identity. An existing SSH key or certificate is imported from the same place.",
+                        "«\u{a0}Outils → Identités → Créer une identité\u{a0}»\u{a0}: une clé SSH, une clé de signature ou une identité Brocolis. Une clé SSH, un certificat, ou une clé de signature que KeyForge a exportée s'importe au même endroit.",
+                        "“Outils → Identités → Créer une identité” (create an identity): an SSH key, a signing key or a Brocolis identity. An existing SSH key, a certificate, or a signing key exported by KeyForge is imported from the same place.",
+                    ),
+                    t(
+                        "Une identité peut avoir une échéance, à changer quand vous voulez. Sa page montre son historique et, pour une identité Brocolis, les contacts à prévenir avant de la révoquer.",
+                        "An identity can have an expiry date, which you can change at any time. Its page shows its history and, for a Brocolis identity, the contacts to warn before you revoke it.",
+                    ),
+                    t(
+                        "«\u{a0}Vérifier une signature\u{a0}» dit si un texte ou un fichier vient bien de la clé qui l'a signé. Comparez une fois l'empreinte avec un contact, gardez sa clé\u{a0}: ses signatures suivantes porteront son nom.",
+                        "“Vérifier une signature” (verify a signature) tells whether a text or a file really comes from the key that signed it. Compare the fingerprint with a contact once and keep their key: their next signatures will carry their name.",
                     ),
                     t(
                         "«\u{a0}Outils → Développeur → Créer un projet\u{a0}»\u{a0}: ses secrets se rangent par environnement. Ouvrez un environnement, puis «\u{a0}Importer un .env\u{a0}»\u{a0}: KeyForge montre ce qui changerait avant d'écrire.",
@@ -1637,6 +1649,10 @@ fn privacy(l: Lang) -> Doc {
                     Block::P(t(
                         "Pour que le remplissage automatique propose vos comptes, iOS reçoit le site et le nom d'utilisateur de chaque identifiant, code de validation et passkey, et les références techniques des passkeys\u{a0}: jamais un mot de passe, un code ou une clé privée. L'appareil photo ne sert qu'à lire un QR code. Face ID et Touch ID sont gérés par iOS\u{a0}: l'app ne voit ni votre visage, ni votre empreinte.",
                         "So that AutoFill can offer your accounts, iOS receives the site and username of each login, verification code and passkey, and the technical references of passkeys: never a password, a code or a private key. The camera is only used to read a QR code. Face ID and Touch ID are handled by iOS: the app sees neither your face nor your fingerprint.",
+                    )),
+                    Block::P(t(
+                        "Les rappels d'échéance sont coupés par défaut, et l'app ne demande le droit d'envoyer des notifications que si vous les activez. iOS reçoit alors des jours et des phrases neutres, comme «\u{a0}Une échéance tombe dans une semaine\u{a0}»\u{a0}: ni titre, ni site, ni nom, ni nombre. Ces notifications sont préparées sur l'appareil et ne passent par aucun serveur.",
+                        "Expiry reminders are off by default, and the app asks for permission to send notifications only if you turn them on. iOS then receives days and neutral sentences, such as “An expiry date falls in a week”: no title, site, name or number. These notifications are prepared on the device and go through no server.",
                     )),
                     Block::P(t(
                         "Avant sa sortie, l'app est distribuée en test par TestFlight, un service d'Apple. Si vous y participez, Apple peut transmettre à l'éditeur vos rapports de plantage, des données d'utilisation du test et les commentaires que vous envoyez, selon ses propres règles. N'y joignez jamais une capture d'écran qui montre un secret.",

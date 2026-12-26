@@ -18,15 +18,15 @@ latérale où les outils sont dépliés. Changer d'écran garde celui qu'on quit
 | Où | Ce qu'on y fait |
 |---|---|
 | **Démarrage** | L'écran de lancement d'iOS montre le logo sur le fond d'encre (`UILaunchScreen` : `LaunchBackground`, `LaunchLogo`) ; `BootView` le reprend au même endroit, l'allume et annonce ce que l'app vient de vérifier : hasard, liste de mots, coffre, emplacement des clés. Environ une seconde, abrégé d'un toucher, réduit à un fondu avec « Réduire les animations ». |
-| **Accueil** | Score de sécurité et première chose à corriger, état de la sauvegarde, échéances, iCloud, activité récente. Un constat, une échéance ou une ligne du journal ouvre l'élément qu'il cite. Coffre fermé, rien de son contenu n'est dit, pas même un nombre. |
+| **Accueil** | Score de sécurité et première chose à corriger, état de la sauvegarde, échéances, Brocolis (identité, messages à ranger, contacts à vérifier), iCloud, activité récente. Un constat, une échéance ou une ligne du journal ouvre l'élément qu'il cite. Coffre fermé, rien de son contenu n'est dit, pas même un nombre. |
 | **Coffre** | Identifiants, cartes, notes, codes, codes de secours, secrets d'API, clés SSH, certificats, passkeys et documents, dans un ou plusieurs coffres. Recherche, filtres, favoris, archives, corbeille de trente jours, actions en lot, liste des codes en direct, éditeur pour chaque type, historique et comparaison des versions. Un secret reste masqué, se masque de nouveau après le délai choisi, et ne se montre ni ne se copie sans ce que la politique de confidentialité exige. |
 | **Générer** | Neuf modes (mot de passe, phrase, PIN, Charabia, clé d'API, jeton, codes de secours, UUID, modèle), chacun réglé par ses curseurs, six profils, historique de séance, et l'**analyse** d'un mot de passe tapé. Tirage, entropie et analyse : `keyforge-generator`. Copie, enregistrement même coffre fermé, envoi chiffré. |
-| **Outils → Identités** | Clés SSH, de signature et Brocolis, certificats : créer, importer, signer, vérifier, renouveler, révoquer ; passkeys en lecture. |
+| **Outils → Identités** | Clés SSH, de signature et Brocolis, certificats : créer, importer, donner une échéance, signer, vérifier, renouveler, révoquer, prévenir ses contacts ; historique de chacune ; passkeys en lecture. La clé de signature d'un contact se garde après comparaison de l'empreinte. |
 | **Outils → Partage** | Contacts et comparaison d'empreintes, envoyer un texte, une entrée ou un fichier chiffrés pour un seul destinataire (`[[BROCOLIS:v4:…]]`), recevoir, conversations. Un message ne s'ouvre qu'une fois : il entre aussitôt dans le coffre. |
 | **Outils → Développeur** | Projets, environnements, comparaison, import et export `.env`, secrets à renouveler. |
 | **Outils → Récupération** | Sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu, fichiers joints abîmés, import d'autres gestionnaires, export en clair. |
 | **Outils → Journal** | Ce qui s'est passé dans le coffre, filtré et effaçable. |
-| **Réglages** | **Confidentialité** (trois niveaux, délais, masquage, authentification par action, verrouillage biométrique), **Protections** (où sont les clés, algorithmes, vérification, renouvellement), **iCloud**, **remplissage automatique**, apparence, effacement du coffre, à propos et licences. |
+| **Réglages** | **Confidentialité** (trois niveaux, délais, masquage, authentification par action, verrouillage biométrique), **Protections** (où sont les clés, algorithmes, vérification, renouvellement), **iCloud**, **remplissage automatique**, **rappels** d'échéance (notifications locales, coupées par défaut), apparence, effacement du coffre, à propos et licences. |
 | **Remplissage automatique** | L'extension *KeyForgeAutoFill* fait de KeyForge un fournisseur d'identifiants d'iOS. Dans Safari et les apps, la barre au-dessus du clavier propose les identifiants du coffre pour le site ; toucher l'un d'eux demande Face ID / Touch ID / le code, puis remplit identifiant et mot de passe. Sinon, une liste (le site en tête, recherche dans tout le coffre). Sur iOS 18 et plus récent, *Remplir → Mots de passe* dans n'importe quel champ insère un secret forgé par le même moteur que l'app et réglé sur place, ou, après authentification et confirmation, un identifiant, un mot de passe ou un code du coffre. À activer dans *Réglages → Général → Remplissage automatique et mots de passe* (raccourci dans les réglages de KeyForge). |
 | **Vers Mots de passe** | Sur iOS 26 et plus récent, *Réglages → Remplissage automatique → Transférer vers l'app Mots de passe* copie les identifiants qui ont un mot de passe (titre, identifiant, mot de passe, site) dans l'app Mots de passe d'Apple ou un autre gestionnaire, par l'échange d'identifiants d'iOS (format CXF de la FIDO Alliance), après Face ID. |
 | **Codes de validation** | Chaque entrée peut porter un **code de validation (2FA)** : KeyForge calcule le code TOTP (RFC 6238 : SHA-1, SHA-256 ou SHA-512, 6 à 8 chiffres, période de 5 à 300 s) sur l'appareil. Ajout par le scanner de QR code, une clé secrète collée ou un lien `otpauth://` ; la fiche affiche le code du moment et son compte à rebours. KeyForge déclare le schéma `otpauth` : il peut être choisi dans *Réglages → Général → Remplissage automatique et mots de passe → Configurer les codes dans*, et les liens et QR codes de configuration s'y ouvrent alors. Sur iOS 18 et plus récent, l'extension propose le code au-dessus du clavier dans les champs de code de validation, après Face ID ; iOS ne reçoit que le site et un libellé, jamais le secret. |
@@ -88,10 +88,11 @@ ios/
 │   ├── KeyForgeApp.swift        point d'entrée, injection des modèles
 │   ├── Core/                    l'API du cœur : produite (Generated/), et ses types secrets (CoreTypes)
 │   ├── Services/                trousseau, clés et Secure Enclave, Face ID, trousseau iCloud, dossier du
-│   │                            coffre, échange avec l'extension, presse-papiers, retours haptiques
+│   │                            coffre, échange avec l'extension, notifications, presse-papiers, retours haptiques
 │   ├── AutoFill/                ce que fait l'extension : instantané, dépôts, passkeys
 │   ├── Session/                 VaultStore (@Observable, pour les vues), VaultKeeper (cœur, clés, iCloud),
-│   │                            Startup (règles du démarrage), reprise de KeyForge 1
+│   │                            Startup (règles du démarrage), Reminders (ce qu'un rappel dit, et quand), reprise
+│   │                            de KeyForge 1
 │   ├── Stores/                  AppSettings, GeneratorModel, AppNavigation (@Observable), et ce que les écrans
 │   │                            décident sans dessiner : saisie d'une entrée, lignes d'une fiche, libellés
 │   ├── Theme/                   palette « forge », dégradés, cartes, apparitions
@@ -107,7 +108,7 @@ ios/
 │   │   ├── Recovery/            sauvegarder, vérifier, restaurer, importer, exporter en clair
 │   │   ├── Guard/               sécurité, liste locale de fuites, journal
 │   │   ├── Privacy/             confidentialité, protections et entretien du coffre
-│   │   ├── Settings/            réglages, iCloud, remplissage automatique, licences
+│   │   ├── Settings/            réglages, iCloud, remplissage automatique, rappels, licences
 │   │   └── Components/          logo, boutons, cartes, lignes, champs secrets, fond, toasts
 │   ├── Resources/               licences.json, écrit par scripts/generer-licences.sh
 │   ├── Assets.xcassets          icône 1024 × 1024 et couleur d'accent
@@ -147,6 +148,8 @@ ios/
   système d'iOS ; ensuite, les identifiants transférés suivent les règles du trousseau iCloud.
 - **Verrouillage** : Face ID, Touch ID ou le code de l'appareil à chaque ouverture ; par inactivité, en
   arrière-plan et au bout de quatre heures, selon la politique de confidentialité gardée dans le coffre.
+- **Rappels** : des notifications locales, sans serveur ni capacité à déclarer. Un jour et une phrase neutre, rien
+  d'autre ; refaites en entier à l'ouverture et après chaque changement, retirées avec le réglage ou le coffre.
 - **Presse-papiers** : copies `localOnly`, avec une date d'expiration.
 - **Écran** : une fenêtre opaque couvre tout, feuilles comprises, dans le sélecteur d'apps et pendant une
   capture ou une recopie d'écran.
