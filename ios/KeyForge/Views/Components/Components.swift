@@ -119,16 +119,13 @@ struct EmberButtonStyle: ButtonStyle {
                     shape
                         .fill(Theme.ember)
                         .overlay {
-                            GeometryReader { proxy in
-                                LinearGradient(
-                                    colors: [.clear, .shine, .clear],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                                .frame(width: proxy.size.width * 0.35)
-                                .offset(x: shine ? proxy.size.width * 1.2 : -proxy.size.width * 0.5)
-                            }
-                            .clipShape(shape)
+                            // Le reflet traverse par son dégradé, sans rien déplacer : une bande qui sort du bouton
+                            // agrandirait la zone que VoiceOver annonce.
+                            shape.fill(LinearGradient(
+                                colors: [.clear, .shine, .clear],
+                                startPoint: UnitPoint(x: shine ? 1.2 : -0.5, y: 0.5),
+                                endPoint: UnitPoint(x: shine ? 1.55 : -0.15, y: 0.5)
+                            ))
                         }
                 }
                 .shadow(color: glows ? .ember.opacity(configuration.isPressed ? 0.2 : 0.45) : .clear, radius: configuration.isPressed ? 6 : 16, y: 6)

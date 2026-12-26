@@ -174,15 +174,28 @@ final class InterfaceTests: XCTestCase {
     ) {
         for attempt in 0..<3 {
             if element.waitForExistence(timeout: attempt == 0 ? 20 : 2) {
-                // Sous la barre d'onglets, ou défilé trop loin.
-                if !element.isHittable {
+                // Une page qui arrive en fondu ne se touche pas encore.
+                if !isTouchable(element, within: 5) {
+                    // Sous la barre d'onglets, ou défilé trop loin.
                     if attempt == 1 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
                 }
-                if element.isHittable { element.tap() }
+                if isTouchable(element, within: 3) {
+                    element.tap()
+                } else if attempt == 2, app.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) {
+                    // À l'écran, mais XCUITest ne le croit pas : touché là où il est, comme le ferait un doigt.
+                    print("Toucher : \(element) touché à sa place, \(element.frame)")
+                    element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                }
             }
             if result.waitForExistence(timeout: 15) { return }
         }
-        XCTFail("Après un toucher sur \(element), pas de \(result)", file: file, line: line)
+        let area = element.exists ? "\(element.frame), touchable : \(element.isHittable)" : "disparu"
+        XCTFail("Après un toucher sur \(element) (\(area)), pas de \(result)", file: file, line: line)
+    }
+
+    private func isTouchable(_ element: XCUIElement, within delay: TimeInterval) -> Bool {
+        let touchable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
+        return XCTWaiter().wait(for: [touchable], timeout: delay) == .completed
     }
 
     private func type(_ value: String, in field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
