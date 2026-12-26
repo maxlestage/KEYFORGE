@@ -1,0 +1,34 @@
+# Installe le compilateur de rust-toolchain.toml. Commun à tous les workflows : la version ne
+# s'écrit qu'à un endroit, l'action tierce aussi.
+name: Rust
+description: Installe la version de Rust épinglée par rust-toolchain.toml
+inputs:
+  toolchain:
+    description: "Une autre version (vide : celle du dépôt)"
+    required: false
+    default: ""
+  targets:
+    description: "Cibles à ajouter, séparées par des virgules"
+    required: false
+    default: ""
+  components:
+    description: "Composants à ajouter, séparés par des virgules (par défaut : ceux de rust-toolchain.toml)"
+    required: false
+    default: "clippy, rustfmt"
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        VOULUE: ${{ inputs.toolchain }}
+      run: |
+        version="${VOULUE:-$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)}"
+        [ -n "$version" ] || { echo "::error::Pas de version dans rust-toolchain.toml"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+      with:
+        toolchain: ${{ steps.version.outputs.version }}
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}

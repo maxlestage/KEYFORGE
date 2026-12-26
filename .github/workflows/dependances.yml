@@ -1,0 +1,62 @@
+# Les dépendances de tout ce qui se livre, cœur et site : failles connues, versions retirées,
+# sources permises. Chaque semaine aussi : une faille se publie sans que le code change.
+#
+# Rouge, il ne bloque ni le site ni une livraison : core.yml refait l'audit du cœur à chaque
+# commit, et c'est celui-là que TestFlight exige.
+
+name: Dépendances
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    paths: &chemins
+      - "Cargo.lock"
+      - "deny.toml"
+      - "site/Cargo.lock"
+      - "site/deny.toml"
+      - ".github/workflows/dependances.yml"
+  pull_request:
+    paths: *chemins
+  workflow_dispatch:
+
+concurrency:
+  group: dependances-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Brocolis et Paquets peuvent être privés : git lit alors le secret REPOS_TOKEN (comme site.yml).
+  REPOS_TOKEN: ${{ secrets.REPOS_TOKEN }}
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  GIT_CONFIG_COUNT: ${{ secrets.REPOS_TOKEN != '' && 1 || 0 }}
+  GIT_CONFIG_KEY_0: credential.https://github.com.helper
+  GIT_CONFIG_VALUE_0: '!f() { test "$1" = get && echo username=x-access-token && echo "password=$REPOS_TOKEN"; }; f'
+
+jobs:
+  audit:
+    name: Dépendances (${{ matrix.nom }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      # Une faille d'un côté ne cache pas celles de l'autre.
+      fail-fast: false
+      matrix:
+        include:
+          - nom: cœur
+            dossier: .
+            controles: advisories bans sources
+          - nom: site
+            dossier: site
+            controles: advisories sources
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/rust
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-deny
+      - working-directory: ${{ matrix.dossier }}
+        run: cargo deny --locked check ${{ matrix.controles }}

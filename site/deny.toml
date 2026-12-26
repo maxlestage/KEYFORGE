@@ -1,0 +1,23 @@
+# cargo-deny pour le site : failles connues et sources autorisées. Le site a son propre
+# Cargo.lock, et porte la cryptographie de Brocolis jusque dans le navigateur.
+# Pas de bibliothèque interdite ici : un serveur ouvre des connexions.
+[graph]
+targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+  "https://github.com/maxlestage/brocolis",
+  # Paquets et ce qu'il est : le cadre web du site.
+  "https://github.com/maxlestage/Active",
+  "https://github.com/maxlestage/Memoire",
+  "https://github.com/maxlestage/Paquets",
+  "https://github.com/maxlestage/Securite",
+  "https://github.com/maxlestage/Vitesse",
+]

@@ -5,6 +5,8 @@ name: Xcode versions
 on:
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   xcodes:
     strategy:

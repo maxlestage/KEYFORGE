@@ -1,0 +1,14 @@
+# Les actions de GitHub. Celles des tiers sont épinglées par empreinte : sans lui, elles vieilliraient.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"

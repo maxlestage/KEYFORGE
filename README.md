@@ -87,8 +87,9 @@ cargo run              # http://localhost:3000
 cargo test             # chaque page dans chaque langue, la PWA, le moteur du générateur
 ```
 
-`./build.sh` sans argument construit aussi le serveur en release. Il faut Rust stable et la cible
-`wasm32-unknown-unknown` ; le script installe la bonne version de `wasm-bindgen`.
+`./build.sh` sans argument construit aussi le serveur en release. Il faut `rustup` : il prend le Rust de
+`rust-toolchain.toml`, et le script ajoute la cible `wasm32-unknown-unknown` et la bonne version de
+`wasm-bindgen`.
 
 ### GitHub Pages (statique)
 

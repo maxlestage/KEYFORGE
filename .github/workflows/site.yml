@@ -2,7 +2,7 @@
 # navigateur, tests (chaque page dans chaque langue, PWA, plan du site), puis le build de
 # production complet (îlots WebAssembly + serveur), publié en artefact.
 #
-# Une fois vert sur master, deploy.yml déploie le site.
+# Une fois vert sur master, pages.yml publie le site.
 
 name: Site
 
@@ -11,17 +11,24 @@ on:
     paths:
       - "site/**"
       - "shared/**"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/site.yml"
   pull_request:
     paths:
       - "site/**"
       - "shared/**"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
 concurrency:
   group: site-${{ github.ref }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -43,11 +50,10 @@ jobs:
         working-directory: site
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: site
       - run: cargo fmt --check
@@ -64,10 +70,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: site
       - name: Îlots WebAssembly et serveur

@@ -1,5 +1,6 @@
 # Le cœur Rust : format, lints, tests, politique hors ligne, audit des dépendances, fuzzing
-# court, compilation pour iOS et pont Swift. Bloquant avant toute livraison.
+# court, compilation pour iOS et pont Swift. Bloquant avant toute livraison : testflight.yml refuse
+# un commit où une de ces tâches n'est pas verte (scripts/verifier-ci.sh les nomme).
 
 name: Cœur Rust
 
@@ -15,9 +16,12 @@ on:
       - "ios/KeyForge/**"
       - "ios/KeyForgeAutoFill/**"
       - "ios/KeyForgeTests/**"
+      - "ios/KeyForge.xcodeproj/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "deny.toml"
+      - "rust-toolchain.toml"
+      - ".github/actions/rust/**"
       - ".github/workflows/core.yml"
   pull_request:
     paths: *chemins
@@ -46,11 +50,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
-          components: clippy, rustfmt
           targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: scripts/verifier-hors-ligne.sh
@@ -61,8 +64,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked --workspace
 
   brocolis:
@@ -71,19 +74,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Les vecteurs de brocolis-proto lui-même, à la révision que KeyForge utilise.
       - run: scripts/verifier-vecteurs.sh
 
+  # Celui du commit, exigé pour livrer. dependances.yml le refait chaque semaine, site compris.
   dependances:
     name: Audit des dépendances
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/rust
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny
       - run: cargo deny --locked check advisories bans sources
@@ -92,13 +96,19 @@ jobs:
     name: Fuzzing court des entrées hostiles
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # Avant rust-toolchain.toml : AddressSanitizer demande nightly.
+      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@nightly
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust
+        with:
+          toolchain: nightly
+          components: ""
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-fuzz
       - run: |
@@ -130,10 +140,10 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             build-essential ca-certificates curl git python3 >/dev/null
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Sans Mac : une bibliothèque statique ne demande ni SDK ni éditeur de liens d'Apple.
       - run: cargo rustc --locked -p keyforge-ffi --lib --release --crate-type staticlib --target aarch64-apple-ios
       - run: scripts/generer-licences.sh --verifier

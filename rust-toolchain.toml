@@ -1,0 +1,9 @@
+# Le compilateur de KeyForge : le même en CI, dans une livraison et sur un poste. À relever à la main,
+# dans un commit à part, CI verte.
+#
+# Les cibles (iOS, WebAssembly) n'y sont pas : rustup les téléchargerait à chaque `cargo test`.
+# scripts/build-ios.sh et site/build.sh ajoutent celles qu'ils compilent. Le fuzzing prend
+# nightly (`cargo +nightly`) ; l'image Docker du site ne contient pas ce fichier et garde le sien.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
