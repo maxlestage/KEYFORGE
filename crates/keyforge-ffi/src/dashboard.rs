@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 pub(crate) use keyforge_core::audit::KindCount;
 pub(crate) use keyforge_core::domain::EventKind;
-pub(crate) use keyforge_core::guard::FindingKind;
+pub(crate) use keyforge_core::guard::{FindingKind, ReminderKind, ZoneShift};
 pub(crate) use keyforge_core::{Deadline, ItemCount};
 
 pub(crate) type EventCategory = audit::Category;
@@ -79,6 +79,8 @@ pub struct Overview {
     pub contacts: Count,
     /// Parmi eux, ceux dont l'empreinte n'a jamais été comparée.
     pub unverified_contacts: Count,
+    /// Les messages reçus qui attendent d'être rangés.
+    pub waiting_messages: Count,
     /// La dernière sauvegarde **complète**.
     pub last_backup: Option<BackupRecord>,
     /// Ce qui a expiré ou expire dans les 30 jours, le plus pressé d'abord.
@@ -137,6 +139,65 @@ pub enum FindingKind {
     BackupUnverified,
     /// Des éléments ont changé depuis la dernière sauvegarde complète.
     BackupOutdated,
+    /// Un secret de développement facile à deviner.
+    WeakSecret,
+    /// Le même secret dans plusieurs environnements d'un projet. Ses entrées vont ensemble.
+    SharedSecret,
+    /// Une clé ou un certificat dont l'algorithme, la taille ou la signature ne protège plus.
+    WeakKey,
+    /// Un certificat dont la validité n'a pas commencé.
+    NotYetValid,
+    /// Des codes de secours presque tous utilisés, ou tous.
+    RecoveryCodesLow,
+}
+
+/// Le décalage de l'heure locale à partir d'un instant.
+#[uniffi::remote(Record)]
+pub struct ZoneShift {
+    /// À partir de quand.
+    pub from: Millis,
+    /// Le décalage avec UTC, en minutes.
+    pub utc_offset_minutes: i32,
+}
+
+/// Ce qu'il y a à rappeler, sans dire de quoi il s'agit.
+#[uniffi::remote(Enum)]
+pub enum ReminderKind {
+    /// Une échéance tombe ce jour-là.
+    ExpiresToday,
+    /// Une échéance tombe sept jours plus tard.
+    ExpiresInWeek,
+    /// Une échéance tombe trente jours plus tard.
+    ExpiresInMonth,
+    /// Une clé est à renouveler, d'après le rythme choisi.
+    RotationDue,
+    /// La dernière sauvegarde complète a plus de trente jours, ou il n'y en a toujours pas.
+    BackupDue,
+}
+
+/// Un jour où rappeler quelque chose. Ni titre, ni identifiant, ni nombre : il peut sortir du coffre.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReminderDay {
+    /// L'année, à l'heure locale (calendrier grégorien).
+    pub year: Count,
+    /// Le mois, de 1 à 12.
+    pub month: Count,
+    /// Le jour du mois, de 1 à 31.
+    pub day: Count,
+    /// Quoi, chaque nature une seule fois.
+    pub kinds: Vec<ReminderKind>,
+}
+
+impl From<guard::ReminderDay> for ReminderDay {
+    fn from(reminder: guard::ReminderDay) -> Self {
+        let guard::CivilDay { year, month, day } = reminder.day;
+        ReminderDay {
+            year: usize::try_from(year).unwrap_or(usize::MAX),
+            month: month.into(),
+            day: day.into(),
+            kinds: reminder.kinds,
+        }
+    }
 }
 
 /// Un constat.
@@ -158,13 +219,13 @@ pub struct SecurityFinding {
 /// Une catégorie du score.
 #[uniffi::remote(Enum)]
 pub enum ScoreCategory {
-    /// Mots de passe faciles à deviner.
+    /// Mots de passe et secrets faciles à deviner.
     Strength,
-    /// Mots de passe réutilisés ou presque.
+    /// Mots de passe réutilisés ou presque, secrets partagés entre environnements.
     Reuse,
     /// Sauvegardes.
     Backup,
-    /// Échéances passées.
+    /// Échéances passées, clés et certificats trop faibles.
     Expiry,
     /// Mots de passe anciens.
     Age,
@@ -516,6 +577,7 @@ impl KeyForgeSession {
                 identities: overview.identities,
                 contacts: overview.contacts,
                 unverified_contacts: overview.unverified_contacts,
+                waiting_messages: overview.waiting_messages,
                 last_backup: overview.last_backup,
                 deadlines: overview.deadlines,
                 recent: overview.recent.into_iter().map(JournalEntry::from).collect(),
@@ -526,6 +588,18 @@ impl KeyForgeSession {
     /// L'audit du coffre : les constats, et un score dont chaque point perdu est expliqué.
     pub fn security_report(&self) -> Result<SecurityReport> {
         self.call(|session, now| Ok(session.security_report(now)?.into()))
+    }
+
+    /// Ce qu'il faut rappeler plus tard, un élément par jour, du plus proche au plus lointain, 64 au plus : les
+    /// échéances à 30 jours, 7 jours et le jour même, les renouvellements, l'âge de la sauvegarde. À reprogrammer
+    /// en entier après chaque ouverture et chaque changement.
+    ///
+    /// `zone` : les décalages de l'heure locale, dans l'ordre ou non : celui de maintenant, puis un par changement
+    /// d'heure à venir (`TimeZone.nextDaylightSavingTimeTransition`). Vide : UTC. Au-delà de 14 heures : `invalid`.
+    pub fn reminders(&self, zone: Vec<ZoneShift>) -> Result<Vec<ReminderDay>> {
+        self.call(|session, now| {
+            Ok(session.reminders(&zone, now)?.into_iter().map(ReminderDay::from).collect())
+        })
     }
 
     /// Compare les mots de passe à une liste d'empreintes que l'utilisateur a téléchargée lui-même.

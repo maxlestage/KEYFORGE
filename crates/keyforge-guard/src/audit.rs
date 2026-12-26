@@ -1,5 +1,5 @@
 use crate::site::{SiteSet, is_insecure};
-use crate::{Finding, FindingKind, LeakStatus, Report, Severity, Subject, passwords, score};
+use crate::{Finding, FindingKind, LeakStatus, Report, Severity, Subject, passwords, score, secrets};
 use keyforge_domain::{
     BackupMode, BackupRecord, Contact, ContactStatus, Identity, IdentityStatus, Item, Millis, Payload,
 };
@@ -13,11 +13,33 @@ pub const EXPIRING_WITHIN_DAYS: u64 = 30;
 /// Au-delà, une sauvegarde est ancienne.
 pub const BACKUP_MAX_AGE_DAYS: u64 = 30;
 
+/// Des codes de secours sont presque épuisés quand il en reste ce nombre, ou moins.
+pub const RECOVERY_CODES_LOW: usize = 2;
+
+/// Une clé publique ou un certificat, là où il est rangé.
+#[derive(Clone, Copy, Debug)]
+pub enum KeyHolder<'a> {
+    /// Une entrée, clé SSH ou certificat.
+    Item(&'a Item),
+    /// Une identité.
+    Identity(&'a Identity),
+}
+
+/// Ce qu'on reproche à une clé ou à un certificat, en plus de ses dates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyFlaw {
+    /// Son algorithme, sa taille ou sa signature ne protège plus.
+    Weak,
+    /// Sa validité n'a pas commencé.
+    NotYetValid,
+}
+
 /// Examine un coffre ouvert. Ne lit et n'écrit rien d'autre que ses arguments.
 ///
 /// `strength` mesure un mot de passe en bits : l'appelant donne celle du générateur, pour que
-/// l'audit et l'écran d'analyse disent toujours la même chose. Les entrées archivées ou dans
-/// la corbeille ne comptent pas, sauf qu'une entrée archivée doit elle aussi être sauvegardée.
+/// l'audit et l'écran d'analyse disent toujours la même chose. `flaws` juge de même les clés et les
+/// certificats, que cette crate ne sait pas lire : rien à dire d'une clé illisible. Les entrées archivées
+/// ou dans la corbeille ne comptent pas, sauf qu'une entrée archivée doit elle aussi être sauvegardée.
 pub fn audit(
     items: &[Item],
     identities: &[Identity],
@@ -25,18 +47,23 @@ pub fn audit(
     backups: &[BackupRecord],
     now: Millis,
     strength: impl Fn(&str) -> f64,
+    flaws: impl Fn(KeyHolder<'_>) -> Vec<KeyFlaw>,
 ) -> Report {
     let active: Vec<&Item> = items.iter().filter(|item| item.is_active()).collect();
     let mut findings = Vec::new();
 
-    passwords::weak(&active, strength, &mut findings);
+    passwords::weak(&active, &strength, &mut findings);
     passwords::reused(&active, &mut findings);
     passwords::similar(&active, &mut findings);
+    secrets::weak(&active, &strength, &mut findings);
+    secrets::shared(&active, &mut findings);
     old_passwords(&active, now, &mut findings);
     item_expiries(&active, now, &mut findings);
     insecure_sites(&active, &mut findings);
     second_factors(&active, &mut findings);
+    recovery_codes(&active, &mut findings);
     identity_expiries(identities, now, &mut findings);
+    key_flaws(&active, identities, flaws, &mut findings);
     unverified_contacts(contacts, &mut findings);
     backup_state(items, identities, contacts, backups, now, &mut findings);
 
@@ -73,24 +100,34 @@ fn old_passwords(items: &[&Item], now: Millis, out: &mut Vec<Finding>) {
     }
 }
 
+/// L'échéance propre au contenu d'une entrée, et le constat quand elle est passée.
+pub(crate) fn own_deadline(item: &Item) -> (Option<Millis>, FindingKind, Severity) {
+    match &item.payload {
+        Payload::Certificate(c) => (c.not_after, FindingKind::CertificateExpired, Severity::High),
+        Payload::Payment(p) => (p.expiry(), FindingKind::Expired, Severity::Medium),
+        Payload::ApiSecret(a) => {
+            // Une période nulle (données venues d'ailleurs) serait échue pour toujours,
+            // même juste après un renouvellement : elle ne prévoit rien.
+            let days = a.rotate_every_days.filter(|days| *days > 0);
+            let last = a.rotated_at.unwrap_or(item.created_at);
+            (days.map(|d| last.plus_days(d.into())), FindingKind::RotationDue, Severity::Medium)
+        }
+        _ => (None, FindingKind::Expired, Severity::Medium),
+    }
+}
+
+/// La dernière sauvegarde qui rendrait tout le coffre. Une partielle ne compte pas.
+pub(crate) fn last_complete(backups: &[BackupRecord]) -> Option<&BackupRecord> {
+    let complete = backups.iter().filter(|backup| backup.mode != BackupMode::Selective);
+    complete.max_by_key(|backup| backup.created_at)
+}
+
 fn item_expiries(items: &[&Item], now: Millis, out: &mut Vec<Finding>) {
     let soon = now.plus_days(EXPIRING_WITHIN_DAYS);
     for item in items {
         let by = |date: Option<Millis>, limit: Millis| date.is_some_and(|date| date <= limit);
         let past = |date| by(date, now);
-        // L'échéance propre au contenu, et le constat quand elle est passée.
-        let (due, kind, severity) = match &item.payload {
-            Payload::Certificate(c) => (c.not_after, FindingKind::CertificateExpired, Severity::High),
-            Payload::Payment(p) => (p.expiry(), FindingKind::Expired, Severity::Medium),
-            Payload::ApiSecret(a) => {
-                // Une période nulle (données venues d'ailleurs) serait échue pour toujours,
-                // même juste après un renouvellement : elle ne prévoit rien.
-                let days = a.rotate_every_days.filter(|days| *days > 0);
-                let last = a.rotated_at.unwrap_or(item.created_at);
-                (days.map(|d| last.plus_days(d.into())), FindingKind::RotationDue, Severity::Medium)
-            }
-            _ => (None, FindingKind::Expired, Severity::Medium),
-        };
+        let (due, kind, severity) = own_deadline(item);
         let own = past(due).then_some((kind, severity));
         // L'échéance choisie par l'utilisateur s'ajoute à celle du contenu, sans la répéter.
         let chosen = past(item.expires_at).then_some((FindingKind::Expired, Severity::Medium));
@@ -160,6 +197,41 @@ fn identity_expiries(identities: &[Identity], now: Millis, out: &mut Vec<Finding
     }
 }
 
+fn key_flaws(
+    items: &[&Item],
+    identities: &[Identity],
+    flaws: impl Fn(KeyHolder<'_>) -> Vec<KeyFlaw>,
+    out: &mut Vec<Finding>,
+) {
+    let keys = items.iter().filter(|i| matches!(i.payload, Payload::SshKey(_) | Payload::Certificate(_)));
+    let keys = keys.map(|item| (Subject::Item(item.id), KeyHolder::Item(item)));
+    let own = identities.iter().filter(|identity| identity.status == IdentityStatus::Active);
+    let own = own.map(|identity| (Subject::Identity(identity.id), KeyHolder::Identity(identity)));
+    for (subject, holder) in keys.chain(own) {
+        let flaws = flaws(holder);
+        for (flaw, kind, severity) in [
+            (KeyFlaw::Weak, FindingKind::WeakKey, Severity::High),
+            (KeyFlaw::NotYetValid, FindingKind::NotYetValid, Severity::Advice),
+        ] {
+            if flaws.contains(&flaw) {
+                out.push(one(kind, severity, subject));
+            }
+        }
+    }
+}
+
+/// Les listes de codes de secours à refaire. Une liste qui n'a jamais eu qu'un ou deux codes, dont aucun n'a
+/// servi, n'a rien d'épuisé.
+fn recovery_codes(items: &[&Item], out: &mut Vec<Finding>) {
+    for item in items {
+        let Payload::Recovery(recovery) = &item.payload else { continue };
+        let left = recovery.codes.iter().filter(|code| code.used_at.is_none()).count();
+        if left <= RECOVERY_CODES_LOW && left < recovery.codes.len() {
+            out.push(one(FindingKind::RecoveryCodesLow, Severity::Advice, Subject::Item(item.id)));
+        }
+    }
+}
+
 fn unverified_contacts(contacts: &[Contact], out: &mut Vec<Finding>) {
     for contact in contacts.iter().filter(|c| c.status == ContactStatus::Unverified) {
         out.push(one(FindingKind::UnverifiedContact, Severity::Low, Subject::Contact(contact.id)));
@@ -178,9 +250,7 @@ fn backup_state(
     if kept.is_empty() && identities.is_empty() && contacts.is_empty() {
         return;
     }
-    // Une sauvegarde partielle ne rend pas le coffre : elle ne compte pas.
-    let complete = backups.iter().filter(|backup| backup.mode != BackupMode::Selective);
-    let Some(last) = complete.max_by_key(|backup| backup.created_at) else {
+    let Some(last) = last_complete(backups) else {
         out.push(Finding {
             kind: FindingKind::BackupMissing,
             severity: Severity::High,
@@ -217,13 +287,19 @@ fn backup_state(
 mod tests {
     use super::*;
     use keyforge_domain::{
-        ApiSecret, Certificate, Id, IdentityType, Login, Otp, Passkey, Payment, PublicKey, PublicKeyAlgorithm,
+        ApiSecret, Certificate, Id, IdentityType, Login, Otp, Passkey, Payment, PublicKey,
+        PublicKeyAlgorithm, RecoveryCode, RecoveryCodes, SshKey,
     };
     use keyforge_testkit::{NOW, login, note};
 
     /// Une mesure simple : 4 bits par caractère.
     fn bits(password: &str) -> f64 {
         password.chars().count() as f64 * 4.0
+    }
+
+    /// Aucune clé à reprocher.
+    fn sound(_: KeyHolder<'_>) -> Vec<KeyFlaw> {
+        Vec::new()
     }
 
     fn ago(days: u64) -> Millis {
@@ -278,7 +354,7 @@ mod tests {
     }
 
     fn check(items: &[Item]) -> Report {
-        audit(items, &[], &[], &[good_backup()], NOW, bits)
+        audit(items, &[], &[], &[good_backup()], NOW, bits, sound)
     }
 
     fn kinds(report: &Report) -> Vec<FindingKind> {
@@ -292,13 +368,13 @@ mod tests {
 
     #[test]
     fn coffre_vide() {
-        let report = audit(&[], &[], &[], &[], NOW, bits);
+        let report = audit(&[], &[], &[], &[], NOW, bits, sound);
         assert_eq!((report.score, report.findings.len()), (None, 0));
         assert_eq!(report.leaks, LeakStatus::NotCheckableOffline);
         assert!(report.leaks.message().contains("non vérifiables hors ligne"));
         // Un coffre dont tout est dans la corbeille est vide aussi.
         let trashed = modified(login(Id::random(), "x", "", "1234", ""), |i| i.trashed_at = Some(NOW));
-        assert_eq!(audit(&[trashed], &[], &[], &[], NOW, bits).score, None);
+        assert_eq!(audit(&[trashed], &[], &[], &[], NOW, bits, sound).score, None);
     }
 
     #[test]
@@ -439,7 +515,7 @@ mod tests {
             contact(ContactStatus::Verified),
             contact(ContactStatus::Revoked),
         ];
-        let report = audit(&[], &identities, &contacts, &[good_backup()], NOW, bits);
+        let report = audit(&[], &identities, &contacts, &[good_backup()], NOW, bits, sound);
         assert_eq!(
             report.findings.iter().map(|f| (f.kind, f.subjects.clone())).collect::<Vec<_>>(),
             [
@@ -452,11 +528,112 @@ mod tests {
     }
 
     #[test]
+    fn cles_faibles_et_pas_encore_valables() {
+        let v = Id::random();
+        let certificate = || Item::new(v, "x", Payload::Certificate(Certificate::default()), NOW);
+        let ssh = Item::new(v, "x", Payload::SshKey(SshKey::default()), NOW);
+        let items = [
+            certificate(),
+            ssh,
+            certificate(),
+            modified(certificate(), |i| i.archived = true),
+            modified(certificate(), |i| i.trashed_at = Some(NOW)),
+            // Rien d'autre n'a de clé à juger.
+            note(v, "x", "x"),
+        ];
+        let identities = [
+            identity(None, IdentityStatus::Active),
+            identity(None, IdentityStatus::Revoked { at: NOW, reason: String::new() }),
+        ];
+        let flaws = |holder: KeyHolder<'_>| match holder {
+            KeyHolder::Item(item) if item.id == items[2].id => vec![KeyFlaw::NotYetValid],
+            _ => vec![KeyFlaw::Weak],
+        };
+        let report = audit(&items, &identities, &[], &[good_backup()], NOW, bits, flaws);
+        let weak: Vec<Subject> =
+            report.of_kind(FindingKind::WeakKey).flat_map(|f| f.subjects.clone()).collect();
+        assert_eq!(weak.len(), 3);
+        for subject in
+            [Subject::Item(items[0].id), Subject::Item(items[1].id), Subject::Identity(identities[0].id)]
+        {
+            assert!(weak.contains(&subject));
+        }
+        let early: Vec<_> = report.of_kind(FindingKind::NotYetValid).collect();
+        assert_eq!((early.len(), early[0].severity), (1, Severity::Advice));
+        assert_eq!(early[0].subjects, [Subject::Item(items[2].id)]);
+        // Le conseil ne coûte rien ; les clés ne passent pas le plafond des échéances.
+        assert_eq!(report.findings.len(), 4);
+        assert_eq!(report.score.unwrap().value, 91);
+    }
+
+    #[test]
+    fn codes_de_secours() {
+        let list = |used: usize, left: usize| {
+            let code = |used_at| RecoveryCode { code: "1111-2222".into(), used_at };
+            let codes = (0..used).map(|_| code(Some(NOW))).chain((0..left).map(|_| code(None))).collect();
+            let codes = RecoveryCodes { service: "Banque".into(), codes };
+            Item::new(Id::random(), "x", Payload::Recovery(codes), NOW)
+        };
+        for (used, left, low) in [
+            (8, 0, true),
+            (1, 0, true),
+            (6, 2, true),
+            (1, 1, true),
+            (5, 3, false),
+            // Jamais entamée, si courte soit-elle ; ou vide.
+            (0, 1, false),
+            (0, 2, false),
+            (0, 0, false),
+        ] {
+            let item = list(used, left);
+            let report = check(std::slice::from_ref(&item));
+            let expected = if low { vec![FindingKind::RecoveryCodesLow] } else { vec![] };
+            assert_eq!(kinds(&report), expected, "{used} utilisés, {left} encore valables");
+            assert_eq!(report.score.unwrap().value, 100);
+            if low {
+                assert_eq!(report.findings[0].subjects, [Subject::Item(item.id)]);
+            }
+        }
+        assert!(check(&[modified(list(8, 0), |i| i.archived = true)]).findings.is_empty());
+    }
+
+    #[test]
+    fn secrets_de_developpement() {
+        let project = Some(Id::random());
+        let secret = |environment: &str, value: &str| {
+            let api = ApiSecret {
+                name: "DB_PASSWORD".into(),
+                value: value.into(),
+                environment: environment.into(),
+                project,
+                ..ApiSecret::default()
+            };
+            Item::new(Id::random(), "x", Payload::ApiSecret(api), NOW)
+        };
+        let items = [secret("production", "admin"), secret("test", "admin")];
+        let report = check(&items);
+        let found = [FindingKind::WeakSecret, FindingKind::WeakSecret, FindingKind::SharedSecret];
+        assert_eq!(kinds(&report), found);
+        assert_eq!(report.score.as_ref().unwrap().value, 100 - 20 - 3);
+        // Ce ne sont pas des mots de passe, et le rapport n'en dit rien.
+        assert_eq!((report.items, report.passwords), (2, 0));
+        let text = format!("{report:?}").to_lowercase();
+        assert!(!text.contains("admin") && !text.contains("db_password"));
+        assert!(
+            check(&[modified(items[0].clone(), |i| i.archived = true), items[1].clone()])
+                .of_kind(FindingKind::SharedSecret)
+                .next()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn sauvegardes() {
         let v = Id::random();
         let old = |days| modified(note(v, "x", "x"), |i| i.updated_at = ago(days));
-        let state =
-            |items: &[Item], backups: &[BackupRecord]| kinds(&audit(items, &[], &[], backups, NOW, bits));
+        let state = |items: &[Item], backups: &[BackupRecord]| {
+            kinds(&audit(items, &[], &[], backups, NOW, bits, sound))
+        };
         let full = |days, verified: bool| backup(ago(days), BackupMode::Complete, verified.then_some(NOW));
 
         assert_eq!(state(&[old(50)], &[]), [FindingKind::BackupMissing]);
@@ -480,7 +657,7 @@ mod tests {
         assert!(state(&[old(50), trashed], &[full(3, true)]).is_empty());
         // Une identité remplacée depuis la sauvegarde est un changement.
         let rotated = identity(None, IdentityStatus::Rotated { at: ago(1), by: Id::random() });
-        let report = audit(&[old(50)], &[rotated], &[], &[full(3, true)], NOW, bits);
+        let report = audit(&[old(50)], &[rotated], &[], &[full(3, true)], NOW, bits, sound);
         assert_eq!(kinds(&report), [FindingKind::BackupOutdated]);
     }
 
@@ -493,9 +670,10 @@ mod tests {
             i.expires_at = Some(Millis(u64::MAX));
         });
         let backup = backup(Millis(u64::MAX), BackupMode::Complete, Some(NOW));
-        let report = audit(std::slice::from_ref(&item), &[], &[], std::slice::from_ref(&backup), NOW, bits);
+        let report =
+            audit(std::slice::from_ref(&item), &[], &[], std::slice::from_ref(&backup), NOW, bits, sound);
         assert!(report.findings.is_empty());
-        let _ = audit(&[item], &[], &[], &[backup], Millis(u64::MAX), bits);
+        let _ = audit(&[item], &[], &[], &[backup], Millis(u64::MAX), bits, sound);
     }
 
     #[test]

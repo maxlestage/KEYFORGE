@@ -6,6 +6,7 @@
 
 use crate::armor::{pem_blocks, printable};
 use crate::pair::{self, NewIdentity, Parts};
+use crate::x509::MIN_RSA_BITS;
 use crate::{IdentityError, Result};
 use keyforge_crypto::Random;
 use keyforge_domain::{
@@ -71,6 +72,9 @@ pub struct SshPublicKey {
     pub comment: String,
     /// L'empreinte `SHA256:…`, comme `ssh-keygen -l`.
     pub fingerprint: String,
+    /// Vrai si l'algorithme ne protège plus : DSA (`ssh-dss`), ou RSA de moins de
+    /// [`MIN_RSA_BITS`] bits.
+    pub is_weak: bool,
 }
 
 impl SshPublicKey {
@@ -100,10 +104,17 @@ impl SshPublicKey {
         let comment = printable(comment.trim(), Limits::NAME);
         let algorithm = data.algorithm().as_str().to_owned();
         let fingerprint = data.fingerprint(HashAlg::Sha256).to_string();
+        let is_weak = match &data {
+            public::KeyData::Dsa(_) => true,
+            public::KeyData::Rsa(key) => {
+                usize::try_from(key.key_size()).is_ok_and(|bits| bits < MIN_RSA_BITS)
+            }
+            _ => false,
+        };
         let line = public::PublicKey::new(data, comment.as_str())
             .to_openssh()
             .map_err(|_| IdentityError::Malformed("clé publique SSH"))?;
-        Ok(SshPublicKey { algorithm, line, comment, fingerprint })
+        Ok(SshPublicKey { algorithm, line, comment, fingerprint, is_weak })
     }
 }
 

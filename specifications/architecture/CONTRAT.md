@@ -209,12 +209,22 @@ non chiffré, coffre et sauvegarde de KeyForge 1. Exports CSV et JSON KeyForge, 
 clair. Un import rend des `Item` et un rapport (importées, ignorées, raison), jamais de panique.
 
 ### `keyforge-guard`
-`audit(items, identities, contacts, backups, now, strength) -> Report` (`strength` : la mesure de
-robustesse, fournie par l'appelant) : constats typés (faible, réutilisé,
-presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en `http`, sauvegarde
-absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler), chacun
-avec sa gravité et les entrées concernées, et un score dont **chaque point perdu est expliqué**.
-Les fuites en ligne sont annoncées « non vérifiables hors ligne ».
+`audit(items, identities, contacts, backups, now, strength, flaws) -> Report` (`strength` : la mesure de
+robustesse, `flaws` : ce qu'on reproche à une clé ou à un certificat, fournis par l'appelant) : constats
+typés (faible, réutilisé, presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en
+`http`, sauvegarde absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler,
+secret faible, même secret dans plusieurs environnements, clé ou certificat trop faible ou pas encore valable,
+codes de secours presque épuisés), chacun avec sa gravité et les entrées concernées, et un score dont **chaque
+point perdu est expliqué**. Les fuites en ligne sont annoncées « non vérifiables hors ligne ».
+- **Secrets de développement** : seule une valeur que son nom annonce (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`…) est
+  examinée, et jamais un nombre, un oui ou un non, un renvoi à une variable, un chemin, une clé publique ou une
+  adresse sans mot de passe. Les champs libres et les notes ne le sont pas : l'app doit le dire. « Plusieurs
+  environnements » s'entend dans un même projet.
+- **Trop faible** : RSA de moins de 2048 bits, `ssh-dss`, signature MD5 ou SHA-1 (celle d'une racine par
+  elle-même ne prouve rien et ne compte pas), signature par sa propre clé qui est fausse. D'une chaîne, seul le
+  premier certificat est jugé.
+- **Codes de secours** : deux au plus encore valables, et au moins un utilisé. Un conseil, sans point perdu.
+- `reminders(…, zone) -> Vec<ReminderDay>` : ce qu'il faut rappeler coffre fermé (§ 9).
 
 ### `keyforge-audit`, `keyforge-privacy`
 Journal : ajouter, borner (2 000 événements, 1 an), filtrer, résumer. Confidentialité :

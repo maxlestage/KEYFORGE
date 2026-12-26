@@ -13,7 +13,7 @@ mod keys;
 mod names;
 mod time;
 
-pub use keys::{KeyAlgorithm, KeyMatch, SelfSigned};
+pub use keys::{KeyAlgorithm, KeyMatch, MIN_RSA_BITS, SelfSigned, SignatureAlgorithm, SignatureDigest};
 pub use names::AlternativeName;
 
 use crate::armor::{pem, pem_blocks};
@@ -98,6 +98,8 @@ pub struct CertificateInfo {
     pub is_authority: bool,
     /// L'algorithme de sa clé.
     pub key: KeyAlgorithm,
+    /// L'algorithme par lequel il a été signé, tel qu'il l'annonce.
+    pub signature: SignatureAlgorithm,
     /// S'il est signé par sa propre clé.
     pub self_signed: SelfSigned,
     /// L'empreinte SHA-256, en hexadécimal.
@@ -138,6 +140,7 @@ impl CertificateInfo {
             alternative_names: names::alternative_names(extensions)?,
             is_authority: names::is_authority(extensions)?,
             key: keys::algorithm(&tbs.key),
+            signature: keys::signature_algorithm(&envelope.algorithm),
             self_signed: if tbs.subject == tbs.issuer {
                 keys::self_signature(&tbs.key, &envelope.algorithm, &signed, envelope.signature)
             } else {
@@ -164,6 +167,25 @@ impl CertificateInfo {
     pub fn is_within_validity(&self, now: Millis) -> bool {
         let now = i64::try_from(now.seconds()).unwrap_or(i64::MAX);
         self.not_before_unix <= now && now <= self.not_after_unix
+    }
+
+    /// Vrai si le certificat, tel quel, ne prouve plus rien : clé RSA de moins de [`MIN_RSA_BITS`]
+    /// bits, signature MD5 ou SHA-1, ou signature par sa propre clé qui est fausse.
+    ///
+    /// La signature d'une racine par elle-même ne prouve rien, quel que soit son algorithme : c'est
+    /// d'être installée qui la rend de confiance. Elle ne compte donc pas.
+    pub fn is_weak(&self) -> bool {
+        matches!(self.key, KeyAlgorithm::Rsa(bits) if bits > 0 && bits < MIN_RSA_BITS)
+            || match self.self_signed {
+                SelfSigned::No => self.signature.digest().is_some_and(SignatureDigest::is_broken),
+                SelfSigned::Yes | SelfSigned::Unverified => false,
+                SelfSigned::Invalid => true,
+            }
+    }
+
+    /// Vrai si le certificat ne vaut pas encore à `now`.
+    pub fn is_not_yet_valid(&self, now: Millis) -> bool {
+        i64::try_from(now.seconds()).unwrap_or(i64::MAX) < self.not_before_unix
     }
 
     /// Compare la clé du certificat à une clé privée PEM : PKCS#8 (`PRIVATE KEY`) ou SEC1

@@ -24,17 +24,22 @@ pub(crate) fn password(item: &Item) -> Option<&str> {
 pub(crate) fn weak(items: &[&Item], strength: impl Fn(&str) -> f64, out: &mut Vec<Finding>) {
     for item in items {
         let Some(password) = password(item) else { continue };
-        let severity = match strength(password) {
-            bits if bits >= WEAK_BITS => continue,
-            bits if bits >= VERY_WEAK_BITS => Severity::High,
-            // Y compris une mesure impossible (NaN) : mieux vaut alerter à tort.
-            _ => Severity::Critical,
-        };
+        let Some(severity) = weakness(strength(password)) else { continue };
         out.push(Finding {
             kind: FindingKind::WeakPassword,
             severity,
             subjects: vec![Subject::Item(item.id)],
         });
+    }
+}
+
+/// La gravité d'une robustesse, en bits. `None` : assez solide.
+pub(crate) fn weakness(bits: f64) -> Option<Severity> {
+    match bits {
+        bits if bits >= WEAK_BITS => None,
+        bits if bits >= VERY_WEAK_BITS => Some(Severity::High),
+        // Y compris une mesure impossible (NaN) : mieux vaut alerter à tort.
+        _ => Some(Severity::Critical),
     }
 }
 

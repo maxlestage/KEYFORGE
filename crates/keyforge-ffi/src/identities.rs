@@ -161,6 +161,11 @@ pub struct CertificateDetails {
     pub sha256: String,
     /// L'empreinte SHA-1, pour comparer avec d'anciens outils, pas pour faire confiance.
     pub sha1: String,
+    /// L'algorithme par lequel il a été signé (`RSA, SHA-256`), tel qu'il l'annonce.
+    pub signature: String,
+    /// Vrai s'il est trop faible, comme le constat `weakKey` : clé RSA de moins de 2048 bits, signature MD5 ou
+    /// SHA-1 (sauf d'une racine par elle-même), ou signature par sa propre clé qui est fausse.
+    pub is_weak: bool,
 }
 
 impl From<CertificateInfo> for CertificateDetails {
@@ -173,6 +178,8 @@ impl From<CertificateInfo> for CertificateDetails {
             AlternativeName::Other => None,
         });
         CertificateDetails {
+            is_weak: info.is_weak(),
+            signature: info.signature.to_string(),
             alternative_names: names.collect(),
             subject: info.subject,
             issuer: info.issuer,
