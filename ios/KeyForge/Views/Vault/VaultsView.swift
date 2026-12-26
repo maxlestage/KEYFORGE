@@ -93,14 +93,7 @@ struct VaultsView: View {
 private extension VaultSummary {
     var total: Int { Int(clamping: active) + Int(clamping: archived) + Int(clamping: trashed) }
 
-    /// « 12 entrées, 2 archivées, 1 à la corbeille ».
-    var contents: String {
-        [
-            counted(Int(clamping: active), "entrée", "entrées"),
-            archived > 0 ? counted(Int(clamping: archived), "archivée", "archivées") : nil,
-            trashed > 0 ? "\(trashed)\u{A0}à\u{A0}la\u{A0}corbeille" : nil,
-        ].compactMap { $0 }.joined(separator: ", ")
-    }
+    var contents: String { entryCounts(active, archived: archived, trashed: trashed) }
 }
 
 /// Le nom, le symbole et la couleur d'un coffre.

@@ -37,6 +37,8 @@ extension View {
                 CodesView().background(ForgeBackground(intensity: 0.5)).navigationTitle("Codes")
             case .vaults:
                 VaultsView()
+            case .labels:
+                EntryLabelsView()
             }
         }
     }
@@ -120,6 +122,7 @@ private struct VaultHome: View {
             Button { open(.codes) } label: { Label("Codes", systemImage: "clock.badge.checkmark") }
             Button { open(.list(.archived)) } label: { Label("Archives", systemImage: "archivebox") }
             Button { open(.list(.trashed)) } label: { Label("Corbeille", systemImage: "trash") }
+            Button { open(.labels) } label: { Label("Dossiers et étiquettes", systemImage: "folder") }
             Button { open(.vaults) } label: { Label("Gérer les coffres", systemImage: "lock.shield") }
         } trailing: {
             if !addsLow { add }

@@ -72,6 +72,34 @@ extension VaultStore {
         try await change { _ = try $0.setFolder(ids: ids, folder: folder) }
     }
 
+    /// Renomme un dossier ou une étiquette partout ; un nom déjà pris réunit les deux.
+    func rename(_ label: EntryLabel, to name: String) async throws {
+        try await relabel {
+            switch label.kind {
+            case .folder: try $0.renameFolder(folder: label.name, newName: name)
+            case .tag: try $0.renameTag(tag: label.name, newName: name)
+            }
+        }
+    }
+
+    /// Supprime un dossier ou une étiquette, jamais les entrées qui le portent.
+    func delete(_ label: EntryLabel) async throws {
+        try await relabel {
+            switch label.kind {
+            case .folder: try $0.deleteFolder(folder: label.name)
+            case .tag: try $0.deleteTag(tag: label.name)
+            }
+        }
+    }
+
+    private func relabel(_ body: @escaping @Sendable (KeyForgeSession) throws -> Int) async throws {
+        try await change {
+            guard try body($0) > 0 else {
+                throw KeyForgeError.Core(code: .notFound, message: "Aucune entrée ne porte plus ce nom.")
+            }
+        }
+    }
+
     // MARK: Codes de secours
 
     /// Coche ou décoche le code de rang `index`. `code` : celui qui est à l'écran à ce rang.

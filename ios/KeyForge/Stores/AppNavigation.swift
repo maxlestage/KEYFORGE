@@ -86,6 +86,8 @@ enum VaultRoute: Hashable, Sendable {
     case list(ItemState)
     case codes
     case vaults
+    /// Les dossiers et les étiquettes.
+    case labels
 }
 
 /// Une feuille ouverte au-dessus de l'app, d'où qu'on soit.

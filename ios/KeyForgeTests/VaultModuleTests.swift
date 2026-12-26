@@ -457,6 +457,71 @@ final class VaultModuleTests: XCTestCase {
         XCTAssertEqual(title, "Banque (copie)")
     }
 
+    /// Un dossier ou une étiquette se renomme et se supprime partout, sans perdre d'entrée.
+    @MainActor
+    func testLabels() async throws {
+        let store = try await openStore()
+        let work = try await store.createVault(VaultDetails(name: "Travail"))
+        func note(_ title: String, _ folder: String, to vault: UUID? = nil) async throws -> UUID {
+            let id = try await store.add(title: title, payload: .secureNote(SecureNote(content: "x")), to: vault)
+            try await store.setFolder(folder, of: [id])
+            return id
+        }
+        func labels() async throws -> [EntryLabel] { try await store.read { try $0.entryLabels() } }
+        func label(_ name: String) async throws -> EntryLabel {
+            let found = try await labels().first { $0.name == name }
+            return try XCTUnwrap(found, name)
+        }
+        let top = try await note("A", "Travail"), below = try await note("B", "Travail/Clients", to: work)
+        let other = try await note("C", "Travaux"), thrown = try await note("D", "Travail/Clients")
+        try await store.addTag("Équipe", to: [top, below, thrown])
+        try await store.addTag("groupe", to: [other])
+        try await store.setArchived([top], true)
+        try await store.trash([thrown])
+
+        var all = try await labels()
+        XCTAssertEqual(all.map(\.name), ["Travail", "Travail/Clients", "Travaux", "Équipe", "groupe"])
+        XCTAssertEqual(all.map(\.shortName), ["Travail", "Clients", "Travaux", "Équipe", "groupe"])
+        XCTAssertEqual(all.map(\.depth), [0, 1, 0, 0, 0])
+        XCTAssertEqual(all[0].contents, "1 entrée, 1 archivée, 1\u{A0}à\u{A0}la\u{A0}corbeille")
+        XCTAssertEqual(all[0].total, 3)
+
+        // Un nom déjà pris prévient, sans casse ni accents ; le sien, ou un nom qu'il contient, non.
+        let (work0, clients, team) = (all[0], all[1], all[3])
+        XCTAssertEqual(work0.merging(into: " travaux/ ", among: all)?.name, "Travaux")
+        XCTAssertEqual(clients.merging(into: "Travail", among: all)?.name, "Travail")
+        XCTAssertEqual(team.merging(into: "Groupe", among: all)?.name, "groupe")
+        for free in ["TRAVAIL", "Travail/Clients", "Bureau", "Équipe", ""] {
+            XCTAssertNil(work0.merging(into: free, among: all), free)
+        }
+        XCTAssertEqual(work0.tidied(" Bureau / Paris /"), "Bureau/Paris")
+        XCTAssertEqual(team.tidied(" a/b "), "a/b")
+        XCTAssertTrue(work0.deletionNote(among: all).contains("ses entrées et ses sous-dossiers sortent"))
+        XCTAssertTrue(clients.deletionNote(among: all).contains("ses entrées remontent dans «\u{A0}Travail\u{A0}»"))
+        XCTAssertTrue(team.deletionNote(among: all).contains("retirée de 3 entrées"))
+        XCTAssertTrue(all.allSatisfy { $0.deletionNote(among: all).hasPrefix("Aucune entrée n'est effacée") })
+
+        let revision = store.revision
+        try await store.rename(work0, to: "Bureau")
+        XCTAssertGreaterThan(store.revision, revision)
+        try await store.rename(team, to: "Groupe")
+        all = try await labels()
+        XCTAssertEqual(all.filter { $0.kind == .folder }.map(\.name), ["Bureau", "Bureau/Clients", "Travaux"])
+        XCTAssertEqual(all.filter { $0.kind == .tag }.map(\.total), [4])
+        try await store.delete(try await label("Bureau"))
+        try await store.delete(try XCTUnwrap(all.last))
+        all = try await labels()
+        XCTAssertEqual(all.map(\.name), ["Clients", "Travaux"])
+        do {
+            try await store.rename(work0, to: "Ailleurs")
+            XCTFail("Il n'existe plus")
+        } catch { XCTAssertEqual((error as? KeyForgeError)?.code, .notFound) }
+
+        let kept = try await store.items(ItemListing(state: .all).query())
+        XCTAssertEqual(kept.map(\.title), ["A", "B", "C", "D"])
+        XCTAssertEqual(kept.map(\.folder), ["", "Clients", "Travaux", "Clients"])
+    }
+
     func testSearchSortsByRelevance() {
         XCTAssertEqual(ItemListing().query().sort, .title)
         XCTAssertEqual(ItemListing().query(" ban ").sort, .relevance)

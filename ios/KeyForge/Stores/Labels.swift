@@ -5,6 +5,15 @@ func counted(_ count: Int, _ one: String, _ many: String) -> String {
     "\(count.formatted()) \(count > 1 ? many : one)"
 }
 
+/// « 12 entrées, 2 archivées, 1 à la corbeille ».
+func entryCounts(_ active: Int, archived: Int, trashed: Int) -> String {
+    [
+        counted(active, "entrée", "entrées"),
+        archived > 0 ? counted(archived, "archivée", "archivées") : nil,
+        trashed > 0 ? "\(trashed)\u{A0}à\u{A0}la\u{A0}corbeille" : nil,
+    ].compactMap { $0 }.joined(separator: ", ")
+}
+
 /// « 30 s », « 2 min », « 4 h ».
 func durationLabel(_ seconds: UInt32) -> String {
     switch seconds {
