@@ -112,11 +112,25 @@ impl Otp {
             Some(secret) => (secret, CodeFormat::Steam),
             None => (text, CodeFormat::Decimal { digits: 6 }),
         };
-        let secret = base32::decode(secret).ok_or(AuthError::Format)?;
-        if secret.len() < MIN_TYPED_SECRET {
-            return Err(AuthError::InvalidSecret);
-        }
+        let secret = typed_secret(secret)?;
         Self::new(secret, Algorithm::Sha1, format, OtpKind::Totp { period: 30 }, "", "")
+    }
+
+    /// Un générateur à partir d'une clé en base32 saisie à la main, quand le site donne ses autres
+    /// paramètres à côté. Un lien est refusé : il a déjà les siens.
+    pub fn from_key(
+        key: &str,
+        algorithm: Algorithm,
+        format: CodeFormat,
+        kind: OtpKind,
+        issuer: &str,
+        account: &str,
+    ) -> Result<Self> {
+        let key = key.trim();
+        if key.len() > Limits::SECRET {
+            return Err(AuthError::TooLarge);
+        }
+        Self::new(typed_secret(key)?, algorithm, format, kind, issuer, account)
     }
 
     /// Le générateur d'une entrée du coffre, s'il y en a un de valide.
@@ -258,6 +272,12 @@ impl Otp {
     fn at_counter(&self, counter: u64) -> Self {
         Otp { kind: OtpKind::Hotp { counter }, ..self.clone() }
     }
+}
+
+/// Une clé en base32 saisie à la main.
+fn typed_secret(text: &str) -> Result<SecretBytes> {
+    let secret = base32::decode(text).ok_or(AuthError::Format)?;
+    if secret.len() < MIN_TYPED_SECRET { Err(AuthError::InvalidSecret) } else { Ok(secret) }
 }
 
 #[cfg(test)]
@@ -404,6 +424,34 @@ mod tests {
         assert_eq!(Otp::parse("pas du tout !"), Err(AuthError::Format));
         assert_eq!(Otp::parse(&"A".repeat(Limits::SECRET + 1)), Err(AuthError::TooLarge));
         assert_eq!(Otp::parse(&"A".repeat(Limits::SECRET)), Err(AuthError::TooLarge));
+    }
+
+    /// Un site qui n'affiche que « clé, SHA-256, 8 chiffres, 60 s ».
+    #[test]
+    fn cle_et_ses_parametres() {
+        let (eight, minute) = (CodeFormat::Decimal { digits: 8 }, OtpKind::Totp { period: 60 });
+        let key = "gezd gnbv gy3t qojq gezd gnbv gy3t qojq gezd gnbv gy3t qojq geza";
+        let otp = Otp::from_key(key, Algorithm::Sha256, eight, minute, " Banque ", "ada@exemple.fr").unwrap();
+        assert_eq!((otp.issuer(), otp.account()), ("Banque", "ada@exemple.fr"));
+        // Le vecteur du RFC 6238 pour SHA-256 à 59 s : la même clé, la période d'à côté.
+        assert_eq!(otp.code_at(at(119)).unwrap().expose(), "46119246");
+        assert_eq!(Otp::parse(otp.uri().expose()).unwrap(), otp);
+
+        let six = CodeFormat::Decimal { digits: 6 };
+        let counter = OtpKind::Hotp { counter: 7 };
+        let otp = Otp::from_key("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", Algorithm::Sha1, six, counter, "", "");
+        let otp = Otp::parse(otp.unwrap().uri().expose()).unwrap();
+        assert_eq!(otp.next_hotp().unwrap().0.expose(), "162583");
+
+        let refused = |key: &str, format, kind| Otp::from_key(key, Algorithm::Sha1, format, kind, "", "");
+        let link = "otpauth://totp/a?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assert_eq!(refused(link, six, minute), Err(AuthError::Format));
+        assert_eq!(refused("bonjour", six, minute), Err(AuthError::InvalidSecret));
+        assert_eq!(refused(&"A".repeat(Limits::SECRET + 1), six, minute), Err(AuthError::TooLarge));
+        let nine = CodeFormat::Decimal { digits: 9 };
+        assert!(matches!(refused(key, nine, minute), Err(AuthError::InvalidParameter(_))));
+        let long = OtpKind::Totp { period: 301 };
+        assert!(matches!(refused(key, six, long), Err(AuthError::InvalidParameter(_))));
     }
 
     #[test]

@@ -38,8 +38,9 @@ sync (domain, crypto : pure)                               │
 
 Une crate ne dépend que de celles de son `Cargo.toml`. En particulier, `recovery`, `guard`,
 `share`, `developer` et `formats` reçoivent des enregistrements de `keyforge-domain` et en
-rendent : elles ne connaissent ni la base ni le coffre. `core` assemble. `formats` dépend aussi
-d'`auth` : une seule définition d'un code de validation lisible.
+rendent : elles ne connaissent ni la base ni le coffre. `core` assemble. `formats` et `vault` dépendent
+aussi d'`auth` : une seule définition d'un code de validation lisible. `testkit` (jeux de données) et
+`memwatch` (allocateur témoin, § 10) ne servent qu'aux tests ; `unsafe` n'est permis que dans `memwatch`.
 
 ## 3. Hiérarchie de clés
 
@@ -163,10 +164,11 @@ Option<u64>)`, `generation()`. `MasterKeys { vault, identity }`. Coffres : crée
 supprimer (avec son contenu, sur confirmation de l'appelant). Entrées : `items(filter)`, `item(id)`,
 `save_item(item, now)` (garde l'ancienne version, `HISTORY_MAX` = 20), `trash`, `restore`,
 `purge`, `purge_expired_trash(now)` (30 jours), `archive`, `duplicate`, `move_to`, `revisions(id)`,
-`restore_revision`. `search(query, filter)` (sans casse ni accents, titre, sites, identifiant,
-étiquettes, dossier ; jamais dans les secrets). Accès typé générique aux autres
-enregistrements : `all::<T: Record>()`, `get::<T>(id)`, `put::<T>(record)`, `remove::<T>(id)`,
-et `transaction(|tx| …)` pour plusieurs à la fois. `rotate_master(&new, now)`,
+`restore_revision`. `search(query, filter)` (sans casse ni accents : titre, sites, identifiant, noms
+techniques, service et compte d'un code de validation, algorithme et empreinte d'une clé SSH, sujet et
+émetteur d'un certificat, titulaire d'une carte, étiquettes, dossier ; jamais dans les secrets, ni dans le
+lien d'un code). Accès typé générique aux autres enregistrements : `all::<T: Record>()`, `get::<T>(id)`,
+`put::<T>(record)`, `remove::<T>(id)`, et `transaction(|tx| …)` pour plusieurs à la fois. `rotate_master(&new, now)`,
 `rotate_data_keys(now)`. `verify()` relit et authentifie tout.
 
 ### `keyforge-generator`
@@ -177,7 +179,8 @@ personnalisé. Chaque résultat porte son entropie en bits. Analyse de robustess
 craquage (**mêmes règles que KeyForge 1**, à une près : un accent composé ou décomposé compte pareil).
 
 ### `keyforge-auth`
-`Otp::parse(texte)` (lien `otpauth://` TOTP ou HOTP, ou secret base32), `uri()`, `code_at(now)`,
+`Otp::parse(texte)` (lien `otpauth://` TOTP ou HOTP, ou secret base32), `Otp::from_key` (secret base32 et
+ses paramètres, donnés à côté par le site), `uri()`, `code_at(now)`,
 `next_hotp()` (rend le code et l'état au compteur suivant), `verify` à fenêtre, `seconds_remaining`.
 Mêmes tolérances que `TOTP.swift`. Codes de secours : consommer, compter. Lecture des exports
 `otpauth-migration://` de Google Authenticator.
@@ -199,6 +202,8 @@ pas de la taille.
 `Backup` (toutes les sections), `write_backup(backup, fichiers, phrase, cost, écrivain) ->
 BackupRecord`, `read_backup(lecteur, phrase) -> VerifiedBackup`, `VerifiedBackup::preview()`,
 `plan_restore(existant, stratégie)`. Lit aussi les anciennes sauvegardes texte de KeyForge 1.
+`Backup::select` complète un choix de ce qu'il lui faut pour être restauré seul ; un projet choisi vient avec
+tous ses secrets, corbeille et archives comprises, mais un secret choisi n'amène pas les autres.
 
 ### `keyforge-formats`
 Imports : CSV (Mots de passe d'Apple, Chrome, Firefox, Bitwarden, 1Password), JSON Bitwarden
@@ -220,7 +225,8 @@ action), décisions pures (`must_lock(now, …)`), bornes et valeurs par défaut
 
 ### `keyforge-developer`
 Projets et environnements, `.env` (lecture et écriture fidèles : guillemets, échappements,
-commentaires, `export`), génération de secrets de test, secrets à renouveler, renouvellement.
+commentaires, `export`), génération de secrets de test, secrets à renouveler, renouvellement. Un secret
+neuf peut porter son échéance et son rythme ; une échéance passée est refusée.
 
 ### `keyforge-share`
 Contacts (ajout depuis un paquet, empreinte, vérifier, révoquer), envoyer (session v4 vers un
@@ -264,12 +270,23 @@ messages déjà lus est tenue par `keyforge_crypto::replay`, aussi longtemps que
   en a une pour les entrées créées et une pour les modifiées.
 - **Sans version** : l'historique est borné, donc ce qui ne remplace aucun contenu n'y prend pas de place :
   un état (favori, archive, corbeille), un code consommé (`use_recovery_code`) ou rendu
-  (`release_recovery_code`), un compteur, le projet et l'environnement d'un secret (`assign_secret`).
+  (`release_recovery_code`), un compteur, le projet et l'environnement d'un secret (`assign_secret`), le
+  nouveau nom d'un dossier ou d'une étiquette (`rename_folder`, `rename_tag`).
+- **Dossiers et étiquettes** : ce ne sont que des noms portés par les entrées. Les renommer ou les supprimer
+  vaut pour tous les coffres, archives et corbeille comprises, sans casse ni accents, sous-dossiers
+  compris ; `Travaux` n'est pas dans `Travail`. Les entrées changées sont datées, pour l'emporter dans
+  iCloud. Un nom déjà pris réunit les deux. Supprimer un dossier remonte son contenu d'un cran ; supprimer
+  une étiquette garde une version de chaque entrée. `folder_summaries` et `tag_summaries` les comptent.
+- **Dupliquer** un secret de développement en sort la copie du projet : deux fois le même nom dans un
+  environnement, et l'export `.env` n'en garderait qu'un.
 - **Panne à la validation** : la session rouvre la base elle-même et rend l'issue réelle, `Ok` si le
   changement est sur le disque. Si elle ne peut pas la rouvrir, tout appel rend `NeedsReopen` :
   verrouiller et rouvrir.
 - **Renouveler les clés** : verser d'abord les dépôts du remplissage automatique, `rotate_keys`, puis
   refaire l'instantané. En erreur, garder les deux séries ; l'une des deux ouvre, jamais un mélange.
+  `rotate_keys` ne change pas les clés de données : une ancienne clé maîtresse et une ancienne copie de la
+  base les livrent encore ; si l'une a pu fuiter, `rotate_data_keys` aussi. Finir dans les deux cas par
+  `compact`, à la charge de l'app : la base garde un temps, dans sa place libre, ce qui vient d'être remplacé.
 - **Erreurs** : `CoreError { code, message }`, `code` étant une énumération stable que l'app
   traduit en action ; le message est en français, sans secret.
 
@@ -410,7 +427,8 @@ un secret n'est rendu que par un appel qui le nomme.
 - `AutofillReader`, pour l'extension. `Dotenv`, un fichier `.env` lu.
 - Fonctions libres pour ce qui ne touche pas au coffre : clés, générateur, analyse, codes de validation,
   décisions de confidentialité, lecture d'un en-tête de sauvegarde ou d'un CSV. `readCertificate` et
-  `readSshKey` remplissent une entrée d'après ce que l'utilisateur colle ; `writePolicy` et `readPolicy`
+  `readSshKey` remplissent une entrée d'après ce que l'utilisateur colle ; `otpLink` fait le lien d'une clé
+  de validation dont les paramètres sont donnés à côté ; `writePolicy` et `readPolicy`
   gardent la politique hors du coffre, pour l'app verrouillée.
 
 ### Types en Swift
@@ -435,8 +453,9 @@ un secret n'est rendu que par un appel qui le nomme.
   un secret. L'objet en cause est fermé, et la session avec lui si elle s'en servait : leur état n'est
   plus sûr. C'est pourquoi `panic = "abort"` est interdit.
 - **La mémoire que le cœur libère est effacée**, tampons d'UniFFI compris (allocateur
-  `zeroizing-alloc`). Les copies que Swift garde ne peuvent pas l'être : ne lire une entrée entière
-  qu'au moment de la montrer.
+  `zeroizing-alloc`). Les tests du pont posent dessous un témoin (`keyforge-memwatch`) : une seule zone
+  rendue sans être à zéro les fait échouer. Les copies que Swift garde ne peuvent pas être effacées : ne lire
+  une entrée entière qu'au moment de la montrer.
 - Tout appel est synchrone ; l'app appelle hors du fil principal.
 
 ### Fichiers produits

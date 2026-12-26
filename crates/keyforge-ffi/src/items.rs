@@ -6,8 +6,8 @@ pub(crate) use keyforge_core::domain::{
     Payment, RecoveryCode, RecoveryCodes, SecureNote, SshKey,
 };
 pub(crate) use keyforge_core::{
-    ItemFilter, ItemQuery, ItemSort, ItemState, ItemSummary, RevisionSummary, ValidationCode, VaultDetails,
-    VaultSummary,
+    ItemFilter, ItemQuery, ItemSort, ItemState, ItemSummary, LabelSummary, RevisionSummary, ValidationCode,
+    VaultDetails, VaultSummary,
 };
 
 pub(crate) type SaveOutcome = keyforge_core::Saved;
@@ -359,8 +359,8 @@ pub struct ItemQuery {
     pub filter: ItemFilter,
     /// L'ordre.
     pub sort: ItemSort,
-    /// Un texte cherché dans les titres, sites, identifiants, étiquettes et dossiers, jamais dans
-    /// les secrets. Vide : tout.
+    /// Un texte cherché dans ce que montrent les listes (titres, sites, identifiants, comptes,
+    /// titulaires), les étiquettes et les dossiers, jamais dans les secrets. Vide : tout.
     #[uniffi(default)]
     pub text: String,
     /// Seulement celles qui portent un code de validation.
@@ -403,6 +403,19 @@ pub struct ItemSummary {
     pub has_otp: bool,
     /// Est une passkey, ou un identifiant dont le site a une passkey active dans KeyForge.
     pub has_passkey: bool,
+}
+
+/// Un dossier ou une étiquette, et les entrées qui y sont, tous coffres confondus.
+#[uniffi::remote(Record)]
+pub struct LabelSummary {
+    /// L'étiquette, ou le chemin du dossier (`Travail/Clients`), dans sa forme la plus courante.
+    pub name: String,
+    /// Les entrées en usage.
+    pub active: Count,
+    /// Les entrées archivées.
+    pub archived: Count,
+    /// Les entrées à la corbeille.
+    pub trashed: Count,
 }
 
 /// Une version passée d'une entrée, sans secret.
