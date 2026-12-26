@@ -100,22 +100,29 @@ private struct VaultHome: View {
     @Binding var arriving: UUID?
     let open: (VaultRoute) -> Void
     @Environment(VaultStore.self) private var vault
+    @Environment(\.addsLow) private var addsLow
     @State private var new: NewItem?
     @State private var home: UUID?
 
+    private var add: some View {
+        Menu {
+            NewItemButtons { new = NewItem(kind: $0, template: $1) }
+        } label: {
+            AddLabel()
+        }
+        .accessibilityLabel("Ajouter une entrée")
+    }
+
     var body: some View {
-        ItemBrowser(state: .active, home: $home, arriving: $arriving, open: { open(.item($0)) }) {
+        ItemBrowser(
+            state: .active, home: $home, arriving: $arriving, open: { open(.item($0)) }, low: { if addsLow { add } }
+        ) {
             Button { open(.codes) } label: { Label("Codes", systemImage: "clock.badge.checkmark") }
             Button { open(.list(.archived)) } label: { Label("Archives", systemImage: "archivebox") }
             Button { open(.list(.trashed)) } label: { Label("Corbeille", systemImage: "trash") }
             Button { open(.vaults) } label: { Label("Gérer les coffres", systemImage: "lock.shield") }
         } trailing: {
-            Menu {
-                NewItemButtons { new = NewItem(kind: $0, template: $1) }
-            } label: {
-                Image(systemName: "plus.circle.fill").font(.title3)
-            }
-            .accessibilityLabel("Ajouter une entrée")
+            if !addsLow { add }
         } empty: {
             EmptyVaultView {
                 Haptics.tap()
@@ -145,7 +152,7 @@ struct ShelfView: View {
     }
 
     var body: some View {
-        ItemBrowser(state: state, home: $home) {} trailing: {
+        ItemBrowser(state: state, home: $home, low: {}) {} trailing: {
             if isTrash, count > 0 {
                 Button("Vider", role: .destructive) { isConfirming = true }
             }

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Une liste d'entrées : recherche, filtres, tri et sélection. Quand la largeur le permet, la fiche
 /// choisie s'affiche à côté ; sinon elle s'ouvre par-dessus.
-struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
+struct ItemBrowser<Extras: View, Trailing: View, Low: View, Empty: View>: View {
     let state: ItemState
     /// Le coffre montré, pour l'écran qui l'entoure. `nil` : tous.
     @Binding var home: UUID?
@@ -13,6 +13,8 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     @ViewBuilder let extras: Extras
     /// Son bouton principal.
     @ViewBuilder let trailing: Trailing
+    /// Le même, à portée du pouce, là où il s'y trouve.
+    @ViewBuilder let low: Low
     @ViewBuilder let empty: Empty
 
     @Environment(VaultStore.self) private var vault
@@ -22,6 +24,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listing: ItemListing
     @State private var search = ""
+    @State private var isSearching = false
     /// `nil` : pas encore lue.
     @State private var items: [ItemSummary]?
     @State private var facets = ItemFacets()
@@ -34,12 +37,13 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     @State private var picked: Set<UUID> = []
     @State private var purging: [UUID]?
     @State private var tagging: Selection?
+    @State private var backingUp: Selection?
     @State private var isCheckingFiles = false
 
     init(
         state: ItemState, home: Binding<UUID?>, arriving: Binding<UUID?> = .constant(nil),
-        open: @escaping (UUID) -> Void = { _ in }, @ViewBuilder extras: () -> Extras,
-        @ViewBuilder trailing: () -> Trailing, @ViewBuilder empty: () -> Empty
+        open: @escaping (UUID) -> Void = { _ in }, @ViewBuilder low: () -> Low,
+        @ViewBuilder extras: () -> Extras, @ViewBuilder trailing: () -> Trailing, @ViewBuilder empty: () -> Empty
     ) {
         self.state = state
         _home = home
@@ -47,6 +51,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
         self.open = open
         self.extras = extras()
         self.trailing = trailing()
+        self.low = low()
         self.empty = empty()
         _listing = State(initialValue: ItemListing(state: state))
     }
@@ -73,7 +78,9 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            column.frame(maxWidth: isWide ? max(300, width * 0.38) : .infinity)
+            column
+                .safeAreaInset(edge: .bottom) { bottom }
+                .frame(maxWidth: isWide ? max(300, width * 0.38) : .infinity)
             if isWide {
                 Divider().overlay(Color.line)
                 detail.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -96,6 +103,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
             ItemActions(vault, toasts).purge(ids) { endSelection() }
         }
         .sheet(item: $tagging) { OrganizeSheet(ids: $0.ids, onDone: endSelection) }
+        .sheet(item: $backingUp) { ItemBackupView(ids: $0.ids) }
         .sheet(isPresented: $isCheckingFiles) { DamagedFilesView.sheet() }
     }
 
@@ -265,15 +273,20 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
             if items.isEmpty { nothing }
         }
         .scrollContentBackground(.hidden)
-        .searchable(text: $search, prompt: "Titre, site, étiquette…")
+        .searchable(text: $search, isPresented: $isSearching, prompt: "Titre, site, étiquette…")
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) {
-            if isSelecting {
-                SelectionBar(
-                    state: state, items: items.filter { picked.contains($0.id) }, purge: { purging = $0 },
-                    organize: { tagging = Selection(ids: $0) }, onDone: endSelection
-                )
-            }
+    }
+
+    /// Sous la liste, dont la dernière ligne défile au-dessus : ce qui se fait à la sélection, ou l'ajout.
+    @ViewBuilder
+    private var bottom: some View {
+        if isSelecting {
+            SelectionBar(
+                state: state, items: (items ?? []).filter { picked.contains($0.id) }, purge: { purging = $0 },
+                organize: { tagging = Selection(ids: $0) }, backUp: { backingUp = Selection(ids: $0) }, onDone: endSelection
+            )
+        } else if !isSearching {
+            low.lowAction()
         }
     }
 
@@ -493,6 +506,7 @@ private struct SelectionBar: View {
     let items: [ItemSummary]
     let purge: ([UUID]) -> Void
     let organize: ([UUID]) -> Void
+    let backUp: ([UUID]) -> Void
     let onDone: () -> Void
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
@@ -541,6 +555,7 @@ private struct SelectionBar: View {
                 actions.setArchived(ids, state != .archived)
                 onDone()
             }
+            button("Sauvegarder", "lock.doc") { backUp(ids) }
             button("Supprimer", "trash", tint: .danger) { actions.trash(ids) { onDone() } }
         }
     }
@@ -563,6 +578,17 @@ struct BarLabelStyle: LabelStyle {
         .padding(.horizontal, 10)
         .frame(minWidth: 64, minHeight: 48)
         .contentShape(Rectangle())
+    }
+}
+
+/// La sauvegarde chiffrée de ces seules entrées. Son contenu peut encore se compléter.
+struct ItemBackupView: View {
+    let ids: [UUID]
+
+    var body: some View {
+        ForgeSheet(title: "Sauvegarder", close: "Fermer") {
+            CreateBackupPane(plan: BackupPlan(extent: .chosen, selection: BackupSelection(items: Set(ids))))
+        }
     }
 }
 

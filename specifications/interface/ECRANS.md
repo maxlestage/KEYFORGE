@@ -16,6 +16,9 @@ iPhone : cinq onglets. iPad : la même liste en barre latérale, avec les outils
 | **Outils** | Identités, Partage, Développeur, Récupération, Journal |
 | **Réglages** | Sécurité et confidentialité, iCloud, apparence, remplissage automatique, à propos |
 
+Sur iPhone, le bouton d'ajout du Coffre et des Codes est en bas à droite, à portée du pouce ; il s'efface
+pendant une recherche ou une sélection. Sur iPad, il reste dans la barre du haut.
+
 L'app s'ouvre sur l'écran de démarrage, puis sur Générer si le coffre est verrouillé et n'est pas
 demandé : le générateur reste utilisable sans ouvrir le coffre, comme aujourd'hui. Un coffre à créer, à
 mettre à jour ou en panne s'ouvre sur l'Accueil.
@@ -27,14 +30,14 @@ l'analyse d'un mot de passe, dans Générer.
 
 | Module | Écrans | Action principale |
 |---|---|---|
-| **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, historique d'une entrée, gestion des coffres, actions en lot | ajouter |
-| **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils, historique de séance, analyse d'un mot de passe | copier, enregistrer |
+| **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, trois modèles de note (pièce d'identité, coordonnées, compte bancaire), historique d'une entrée, gestion des coffres, actions en lot, sauvegarde de la sélection | ajouter |
+| **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils (prêts, et les siens, gardés sur l'appareil), chemin vers une clé SSH ou une identité, historique de séance, analyse d'un mot de passe | copier, enregistrer |
 | **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture | créer |
-| **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR ou lien, codes de secours à cocher | copier le code |
+| **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR (appareil photo ou image) ou lien, QR code d'un code rangé, codes de secours à cocher | copier le code |
 | **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |
 | **Guard** | score, chaque point perdu expliqué, constats groupés, accès direct à l'entrée à corriger, liste locale de fuites | corriger |
 | **Développeur** | projets, environnements, import et export `.env`, secrets à renouveler | ajouter un secret |
-| **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter | ajouter |
+| **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter (en clair après confirmation, ou chiffré) | ajouter |
 | **Récupération** | sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu et stratégie, import et export d'autres gestionnaires | sauvegarder |
 | **Confidentialité** | délais, presse-papiers, masquage, authentification par action, trois niveaux prêts | choisir un niveau |
 | **Crypto** | ce qui protège quoi, algorithmes, renouvellement des clés, vérification de la base, état de la Secure Enclave | vérifier |
