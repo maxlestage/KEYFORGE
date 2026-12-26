@@ -180,6 +180,50 @@ final class VaultModuleTests: XCTestCase {
         XCTAssertNotNil(unnamed.problem(since: nil), "un champ rempli a un nom")
     }
 
+    /// Un modèle donne des champs à une note : un seul suffit, et ceux laissés vides ne se rangent pas.
+    @MainActor
+    func testTemplates() async throws {
+        let store = try await openStore()
+        for template in ItemTemplate.allCases {
+            var draft = ItemDraft(new: template)
+            XCTAssertEqual(draft.kind, .secureNote)
+            XCTAssertEqual(draft.fullTitle, template.label)
+            XCTAssertNotNil(draft.problem(since: nil), "un modèle laissé vide ne se range pas")
+            let index = try XCTUnwrap(draft.fields.lastIndex { $0.isHidden } ?? draft.fields.indices.last)
+            draft.fields[index].value = " \u{A0}"
+            XCTAssertNotNil(draft.problem(since: nil))
+            draft.fields[index].value = "FR76 0000"
+            XCTAssertNil(draft.problem(since: nil))
+            let ids = try await store.create(draft)
+            let item = try await store.item(try XCTUnwrap(ids.first))
+            XCTAssertEqual(item.fields, [
+                CustomField(label: draft.fields[index].label, value: "FR76 0000", hidden: draft.fields[index].isHidden),
+            ])
+            XCTAssertEqual(item.payload, .secureNote(SecureNote(content: "")))
+            XCTAssertNil(item.expiresAt, "l'échéance se propose, elle ne s'invente pas")
+
+            // Rangée, c'est une note : elle se modifie sans exiger de texte.
+            let original = ItemDraft(item)
+            var edited = original
+            edited.fields[0].value = "FR76 1111"
+            XCTAssertNil(edited.problem(since: original))
+            try await store.update(item.id, with: edited, since: original)
+            let updated = try await store.item(item.id)
+            XCTAssertEqual(updated.fields.map(\.value), ["FR76 1111"])
+        }
+        // Les numéros sont masqués, sauf ceux que l'on donne à tout le monde.
+        XCTAssertEqual(ItemDraft(new: .bankAccount).fields.filter(\.isHidden).map(\.label), ["IBAN"])
+        XCTAssertEqual(ItemDraft(new: .contactDetails).fields.filter(\.isHidden).count, 0)
+        // Une note ordinaire garde ses règles, et ses champs vides.
+        var note = try draft(.secureNote, "Note")
+        XCTAssertNotNil(note.problem(since: nil))
+        note.fields = [FieldDraft(CustomField(label: "Code", value: "1")), FieldDraft(CustomField(label: "Vide", value: ""))]
+        XCTAssertNil(note.problem(since: nil))
+        let ids = try await store.create(note)
+        let kept = try await store.item(try XCTUnwrap(ids.first))
+        XCTAssertEqual(kept.fields.map(\.label), ["Code", "Vide"])
+    }
+
     /// Une entrée venue d'ailleurs, incomplète, se renomme quand même.
     func testIncompleteEntryStaysEditable() throws {
         let item = newItem(vault: UUID(), title: "Vide", payload: .payment(Payment(holder: "Ada")))

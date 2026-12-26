@@ -194,6 +194,35 @@ final class ScreenLogicTests: XCTestCase {
         XCTAssertEqual(reference.displayFields().last?.value, SecretString(missing.uuidString))
     }
 
+    /// Une clé d'API dit de quel projet elle est, avant son environnement.
+    func testProjectIsNamed() {
+        let id = UUID()
+        let secret = ApiSecret(name: "CLE", value: "v", service: "Stripe", project: id, environment: "production")
+        let item = newItem(vault: vault, title: "x", payload: .apiSecret(secret))
+        XCTAssertEqual(
+            item.displayFields(project: "Boutique").map(\.label), ["Nom", "Valeur", "Service", "Projet", "Environnement"]
+        )
+        XCTAssertFalse(item.displayFields().contains { $0.label == "Projet" }, "un projet inconnu ne se nomme pas")
+        guard case .api(let draft) = ItemDraft(item).content else { return XCTFail("clé d'API") }
+        XCTAssertEqual(draft.project, id)
+    }
+
+    /// Un code se donne en un lien complet ; à compteur, il ne se copie pas.
+    func testCodeToHandOver() throws {
+        func link(_ payload: Payload) -> SecretString? { newItem(vault: vault, title: "Banque", payload: payload).codeLink }
+        let whole: SecretString = "otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME&digits=8"
+        let own = try readOtp(text: XCTUnwrap(link(.otp(Otp(uri: whole)))))
+        XCTAssertEqual([own.issuer, own.account], ["ACME", "john"])
+        XCTAssertEqual(own.digits, 8)
+        let bare = try readOtp(text: XCTUnwrap(link(.login(Login(username: "ada", otp: "JBSWY3DPEHPK3PXP")))))
+        XCTAssertEqual([bare.issuer, bare.account], ["Banque", "ada"])
+        XCTAssertEqual(try otpCode(text: bare.uri), try otpCode(text: "JBSWY3DPEHPK3PXP"))
+        XCTAssertNil(link(.otp(Otp(uri: "otpauth://hotp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME&counter=3"))))
+        XCTAssertNil(link(.login(Login(username: "ada", password: "p"))))
+        XCTAssertNil(link(.login(Login(username: "ada", otp: "illisible"))))
+        XCTAssertNil(link(.secureNote(SecureNote(content: "JBSWY3DPEHPK3PXP"))))
+    }
+
     // MARK: Générateur
 
     /// Les options rangées par KeyForge 1 se relisent, et donnent les mêmes secrets.

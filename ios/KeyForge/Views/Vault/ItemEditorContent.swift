@@ -11,7 +11,10 @@ struct ContentSection: View {
         case .login(let login):
             LoginSections(draft: bind(login) { if case .login(let value) = $0 { value } else { nil } } set: { .login($0) }, isNew: isNew)
         case .note(let text):
-            NoteSection(text: bind(text) { if case .note(let value) = $0 { value } else { nil } } set: { .note($0) })
+            NoteSection(
+                text: bind(text) { if case .note(let value) = $0 { value } else { nil } } set: { .note($0) },
+                isOptional: draft.template != nil
+            )
         case .payment(let card):
             PaymentSection(card: bind(card) { if case .payment(let value) = $0 { value } else { nil } } set: { .payment($0) })
         case .api(let secret):
@@ -183,11 +186,16 @@ private struct LoginSections: View {
 
 private struct NoteSection: View {
     @Binding var text: SecretString
+    /// Un modèle a déjà ses champs.
+    var isOptional = false
 
     var body: some View {
         Section {
-            TextField("Contenu", text: $text.value, prompt: .hint("Le texte à garder secret"), axis: .vertical)
-                .lineLimit(6...20)
+            TextField(
+                "Contenu", text: $text.value, prompt: .hint(isOptional ? "Le reste (facultatif)" : "Le texte à garder secret"),
+                axis: .vertical
+            )
+            .lineLimit((isOptional ? 2 : 6)...20)
         } header: {
             Text("Contenu").formNote()
         } footer: {
@@ -236,6 +244,9 @@ private struct PaymentSection: View {
 
 private struct ApiSection: View {
     @Binding var secret: ApiSecretDraft
+    /// Le nom de son projet, dès qu'il est lu.
+    @State private var project: String?
+    @Environment(VaultStore.self) private var vault
 
     var body: some View {
         Section {
@@ -247,7 +258,7 @@ private struct ApiSection: View {
             TextField("Service", text: $secret.service, prompt: .hint("Service (ex. Stripe)"))
             TextField("Environnement", text: $secret.environment, prompt: .hint("Environnement (ex. production)"))
                 .textInputAutocapitalization(.never)
-                .disabled(secret.isInProject)
+                .disabled(secret.project != nil)
             Picker("À renouveler", selection: $secret.rotateEveryDays) {
                 Text("Jamais").tag(UInt32?.none)
                 ForEach(secret.periods, id: \.self) { Text("Tous les \($0) jours").tag(Optional($0)) }
@@ -255,8 +266,10 @@ private struct ApiSection: View {
         } header: {
             Text("Clé d'API").formNote()
         } footer: {
-            if secret.isInProject {
-                Text("Cette clé appartient à un projet\u{A0}: son environnement se choisit dans l'outil Développeur.").formNote()
+            if let id = secret.project {
+                Text("Cette clé appartient \(project.map { "au projet «\u{A0}\($0)\u{A0}»" } ?? "à un projet")\u{A0}: son environnement se choisit dans l'outil Développeur.")
+                    .formNote()
+                    .task { project = try? await vault.read { try $0.project(id).name } }
             }
         }
     }

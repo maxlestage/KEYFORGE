@@ -372,7 +372,7 @@ struct QuickAccess: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: min(side, 240)), spacing: 10)], spacing: 10) {
                 ForEach(routes, id: \.self) { route in
                     if case .newItem = route {
-                        Menu { NewItemButtons { open(.newItem($0)) } } label: { tile(route) }
+                        Menu { NewItemButtons { open(.newItem($0, $1)) } } label: { tile(route) }
                     } else {
                         Button { open(route) } label: { tile(route) }.buttonStyle(PressableStyle())
                     }

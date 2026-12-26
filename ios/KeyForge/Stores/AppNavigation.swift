@@ -88,7 +88,7 @@ enum VaultRoute: Hashable, Sendable {
 
 /// Une feuille ouverte au-dessus de l'app, d'où qu'on soit.
 enum AppSheet: Identifiable, Hashable, Sendable {
-    case newItem(ItemKind)
+    case newItem(ItemKind, ItemTemplate? = nil)
     case send
     case backUp
     case verifyBackup
@@ -122,7 +122,7 @@ final class AppNavigation {
         case .trash: showVault([.list(.trashed)])
         case .codes: showVault([.codes])
         case .generator: destination = .generator
-        case .newItem(let kind): sheet = .newItem(kind)
+        case .newItem(let kind, let template): sheet = .newItem(kind, template)
         case .share: sheet = .send
         case .backUp: sheet = .backUp
         case .verifyBackup: sheet = .verifyBackup
