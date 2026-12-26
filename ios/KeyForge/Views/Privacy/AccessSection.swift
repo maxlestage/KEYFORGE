@@ -9,11 +9,12 @@ struct AccessSection: View {
     @Environment(VaultStore.self) private var vault
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var access = SystemAccess.now()
+    /// `nil` : pas encore lu.
+    @State private var access: SystemAccess?
 
     var body: some View {
         Section {
-            ForEach(access.lines(sync: vault.status?.sync ?? SyncStatus())) { line in
+            ForEach(access?.lines(sync: vault.status?.sync ?? SyncStatus()) ?? []) { line in
                 ControlRow(
                     title: line.title, detail: line.detail, symbol: line.symbol, color: line.isRefused ? .warning : .ember,
                     action: line.link.map { link in { follow(link) } }
@@ -27,6 +28,7 @@ struct AccessSection: View {
         .listRowBackground(Color.surface)
         // Au retour des Réglages d'iOS, l'état est relu.
         .task(id: scenePhase) {
+            if access == nil { access = .now() }
             guard scenePhase == .active else { return }
             var access = SystemAccess.now()
             access.fillsPasswords = await AutoFillProvider.isEnabled()
