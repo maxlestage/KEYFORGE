@@ -119,6 +119,7 @@ ios/
 ├── KeyForgeAutoFill.entitlements remplissage automatique, trousseau partagé (extension)
 ├── KeyForgeAutoFill-Info.plist  point d'extension et capacités du fournisseur d'identifiants
 ├── KeyForgeTests/               tests XCTest, et les captures des écrans (ScreenshotTests)
+├── KeyForgeUITests/             quelques parcours touchés dans la vraie app, et l'audit d'accessibilité
 └── Design/icon.svg              source de l'icône
 ```
 
@@ -166,6 +167,11 @@ Dans Xcode : ⌘U. `ScreenshotTests` dessine chaque écran et chaque état de pa
 les principaux en très grand texte et sur iPad, sur un vrai coffre d'exemple (`SampleVault`) ; la CI publie
 les images.
 
+Le schéma **KeyForgeUITests** touche l'app comme quelqu'un : premier lancement, identifiant ajouté et retrouvé,
+verrouillage, relance, secret forgé et rangé, puis chaque écran relu par l'audit d'accessibilité d'Apple. Chaque
+test a son coffre vide, par un argument de lancement qui ne se compile qu'en Debug (`InterfaceTest`, dans
+`KeyForgeApp.swift`). Il faut un simulateur, et une app signée pour lui : pas de `CODE_SIGNING_ALLOWED=NO`.
+
 Sans Mac, `scripts/tester-session-swift.sh` compile `Session/`, `Stores/`, `AutoFill/` et leurs services
 sous Linux et lance les mêmes tests XCTest contre le vrai cœur, avec un trousseau simulé.
 
@@ -186,7 +192,13 @@ Le code Swift de KeyForge 1 qui a écrit `vectors/legacy` est gardé dans `scrip
 
 [`.github/workflows/testflight.yml`](../.github/workflows/testflight.yml) archive, signe et
 envoie l'app et son extension sur TestFlight, à la demande (*Actions → TestFlight → Run
-workflow*, avec une version facultative). Le numéro de build augmente à chaque envoi.
+workflow*, avec une version et un commit facultatifs). Le numéro de build augmente à chaque envoi.
+
+Il refuse un commit qui n'est pas dans `master`, ou dont une tâche de `core.yml` ou les tests de `ios.yml` ne
+sont pas verts (`scripts/verifier-ci.sh <commit>` le dit d'avance). Un commit qui ne touche ni au code ni au
+projet n'a pas d'exécution : lancez les deux workflows à la main dessus. Avant l'envoi,
+`scripts/valider-archive.sh` relit l'archive. Après, une release GitHub garde les empreintes du build
+([`SECURITY.md`](../SECURITY.md#vérifier-une-version)).
 
 Une fois pour toutes :
 
@@ -210,5 +222,7 @@ des entitlements (remplissage automatique, partage de trousseau).
 [`.github/workflows/ios.yml`](../.github/workflows/ios.yml) compile le cœur Rust, puis l'application
 pour le simulateur, et lance les tests sur un iPhone simulé (machine `xcode-27`, le Xcode le plus récent
 installé) à chaque push qui touche `ios/` ou `crates/`. Les captures des écrans sont publiées ; en cas
-d'échec, le `.xcresult` aussi. [`core.yml`](../.github/workflows/core.yml) lance sous Linux les tests
-qui n'ont pas besoin d'Apple.
+d'échec, le `.xcresult` aussi. Les tests d'interface suivent, dans une tâche à part.
+[`core.yml`](../.github/workflows/core.yml) lance sous Linux les tests qui n'ont pas besoin d'Apple.
+[`dependances.yml`](../.github/workflows/dependances.yml) relit chaque semaine les
+dépendances du cœur et du site. Le compilateur Rust est celui de `rust-toolchain.toml`, partout.

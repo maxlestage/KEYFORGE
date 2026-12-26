@@ -1,6 +1,11 @@
 # Compile, signe et envoie KeyForge (app + extension de remplissage automatique) sur
 # TestFlight. Lancement manuel : Actions → TestFlight → Run workflow.
 #
+#   valider    refuse un commit hors de master, ou dont une vérification exigée n'est pas verte
+#   prepare    App Store Connect, sans Xcode
+#   upload     archive, relit l'archive, envoie : a la clé d'Apple, ne peut pas écrire dans le dépôt
+#   publier    empreintes, attestation, étiquette et release : écrit dans le dépôt, sans la clé
+#
 # Secrets du dépôt (Settings → Secrets and variables → Actions) :
 #   ASC_KEY_ID        Key ID de la clé API App Store Connect
 #   ASC_ISSUER_ID     Issuer ID (en haut de la page des clés)
@@ -28,11 +33,38 @@ concurrency:
   group: testflight
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
+  # Avant tout le reste : rien ne s'attend ni ne se signe pour un commit qui n'a pas fait ses preuves.
+  valider:
+    name: Commit de master, vérifications vertes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      # Complet : les jobs suivants construisent celui-ci, même si master avance entre-temps.
+      commit: ${{ steps.ci.outputs.commit }}
+    steps:
+      # La règle est celle de la branche qui livre, pas celle du commit livré.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Lire les vérifications du commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: scripts/verifier-ci.sh "$COMMIT"
+
   # Côté App Store Connect, sans Xcode : sur Ubuntu, il démarre tout de suite au lieu
   # d'attendre un runner macOS, et arrête tout avant l'archive s'il manque quelque chose.
   prepare:
     name: App Store Connect (bundle IDs, Team ID, app)
+    needs: valider
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -46,7 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.commit || github.sha }}
+          ref: ${{ needs.valider.outputs.commit }}
 
       - name: Check the secrets
         env:
@@ -97,11 +129,13 @@ jobs:
 
   upload:
     name: Archive and upload to TestFlight
-    needs: prepare
+    needs: [valider, prepare]
     # Xcode 27 et le SDK iOS 27, exigés par App Store Connect à partir d'avril 2027
     # (ITMS-90725). Image GitHub dédiée, sur macOS 27 (Apple Silicon).
     runs-on: xcode-27
     timeout-minutes: 60
+    outputs:
+      construction: ${{ steps.empreintes.outputs.construction }}
     defaults:
       run:
         working-directory: ios
@@ -111,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.commit || github.sha }}
+          ref: ${{ needs.valider.outputs.commit }}
 
       - name: Select the newest Xcode
         run: |
@@ -121,9 +155,7 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
-      # Absent des commits d'avant le cœur Rust.
       - name: Build the Rust core
-        if: hashFiles('.github/actions/coeur-ios/action.yml') != ''
         uses: ./.github/actions/coeur-ios
         with:
           cible: device
@@ -165,6 +197,33 @@ jobs:
             || { grep -E "error:|ARCHIVE FAILED" "$RUNNER_TEMP/archive.log"; tail -n 80 "$RUNNER_TEMP/archive.log"; exit 1; }
           grep -E "ARCHIVE SUCCEEDED" "$RUNNER_TEMP/archive.log"
 
+      # Extension, versions, confidentialité, droits, signature : rien ne part si quelque chose manque.
+      - name: Validate the archive
+        run: ../scripts/valider-archive.sh "$RUNNER_TEMP/KeyForge.xcarchive" "$(( 100 + ${{ github.run_number }} ))"
+
+      # Ce que cette machine est seule à pouvoir mesurer. Avant l'envoi : une erreur ici n'arrive pas
+      # après coup. L'archive n'est pas publiée : elle porte le profil de signature.
+      - name: Fingerprints of the build
+        id: empreintes
+        run: |
+          infos="$RUNNER_TEMP/KeyForge.xcarchive/Products/Applications/KeyForge.app/Info.plist"
+          lire() { /usr/libexec/PlistBuddy -c "Print :$1" "$infos"; }
+          sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+          coeur=../target/aarch64-apple-ios/release/libkeyforge_ffi.a
+          archive="$RUNNER_TEMP/KeyForge.xcarchive.zip"
+          test -f "$coeur"
+          ditto -c -k --keepParent "$RUNNER_TEMP/KeyForge.xcarchive" "$archive"
+          {
+            echo "construction<<FIN"
+            echo "version=$(lire CFBundleShortVersionString)"
+            echo "build=$(lire CFBundleVersion)"
+            echo "xcode=$(xcodebuild -version | paste -sd' ' -)"
+            echo "rust=$(rustc --version)"
+            echo "coeur=$(sha "$coeur")"
+            echo "archive=$(sha "$archive")"
+            echo "FIN"
+          } | tee -a "$GITHUB_OUTPUT"
+
       - name: Upload to TestFlight
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -188,3 +247,41 @@ jobs:
       - name: Remove the API key
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
+
+  # À part : le droit d'écrire dans le dépôt n'approche pas de la clé d'Apple. En échec, le build est
+  # quand même chez Apple : relancer ce seul job (Re-run failed jobs).
+  publier:
+    name: Empreintes, attestation et release
+    needs: [valider, upload]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      COMMIT: ${{ needs.valider.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.valider.outputs.commit }}
+      - name: Écrire EMPREINTES.txt
+        id: empreintes
+        env:
+          CONSTRUCTION: ${{ needs.upload.outputs.construction }}
+        run: scripts/empreintes.sh <(printf '%s\n' "$CONSTRUCTION") "$COMMIT" EMPREINTES.txt
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: EMPREINTES.txt
+      - name: Étiquette et release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITRE: ${{ steps.empreintes.outputs.titre }}
+          ETIQUETTE: ${{ steps.empreintes.outputs.etiquette }}
+        run: |
+          {
+            echo "Build envoyé sur TestFlight. Vérifier une version : [SECURITY.md](https://github.com/$GITHUB_REPOSITORY/blob/$COMMIT/SECURITY.md#vérifier-une-version)."
+            echo; echo '```'; cat EMPREINTES.txt; echo '```'
+          } > notes.md
+          gh release create "$ETIQUETTE" EMPREINTES.txt --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
+            --title "$TITRE" --notes-file notes.md --prerelease

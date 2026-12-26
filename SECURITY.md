@@ -11,6 +11,28 @@ N'ouvrez pas d'issue publique et n'envoyez pas de vrais secrets. Indiquez la ver
 propos), les étapes et l'effet constaté. Merci de laisser le temps de publier un correctif avant
 d'en parler ; votre nom est cité si vous le souhaitez.
 
+## Vérifier une version
+
+Chaque build envoyé sur TestFlight a son étiquette et sa release sur GitHub, à partir du build 118 :
+`v<version>-build.<numéro>`. Le numéro se lit dans l'app, *Réglages → À propos → Version*. La release
+contient `EMPREINTES.txt` : le commit, les versions de Xcode et de Rust, et l'empreinte SHA-256 de la source,
+de `Cargo.lock`, du cœur compilé et de l'archive.
+
+```sh
+# Ce fichier vient bien du workflow de livraison de ce dépôt.
+gh attestation verify EMPREINTES.txt --repo maxlestage/KEYFORGE \
+  --signer-workflow maxlestage/KEYFORGE/.github/workflows/testflight.yml
+# La source que vous lisez est celle du build.
+git archive --format=tar <commit> | shasum -a 256
+git show <commit>:Cargo.lock | shasum -a 256
+```
+
+**Ce que cela ne prouve pas** : que l'app installée sur votre téléphone est faite de ces octets. Apple signe de
+nouveau l'app, puis la chiffre avant de la livrer ; aucune empreinte publiée ici ne se compare au
+binaire livré. Ces empreintes disent quelle source et quelle machine ont produit le build. L'archive n'est pas
+publiée, car elle porte le profil de signature : son empreinte ne sert qu'à qui l'aurait. Celle du cœur ne se
+retrouve qu'avec le même compilateur et les mêmes chemins ; la construction à l'identique n'est pas garantie.
+
 ## Ce qui est protégé
 
 Les entrées de tous les coffres (secrets **et** titres, sites, étiquettes), les fichiers, les clés
@@ -48,7 +70,7 @@ l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 | SEC-001 | Aucun secret en clair sur le disque, sauf la copie de ce que vous ouvrez ou exportez, effacée au verrouillage ou, si l'app a été tuée, à l'ouverture suivante du coffre | `keyforge-vault`, `keyforge-files` | tests qui cherchent les clairs dans les fichiers |
 | SEC-002 | Chiffrement authentifié | `keyforge-crypto` | altération de chaque octet |
 | SEC-003 | Clés dans le trousseau | `ios/…/Services/KeyRing.swift` | tests XCTest, trousseau simulé et simulateur |
-| SEC-004 | Secure Enclave si possible | `ios/…/Services/VaultEnclave.swift` | tests XCTest ; sur un vrai appareil, à la main |
+| SEC-004 | Secure Enclave si possible | `ios/…/Services/VaultEnclave.swift` | tests XCTest ; sur un vrai appareil, à la main : étapes 3 à 6 de [`ESSAIS-APPAREIL.md`](specifications/ESSAIS-APPAREIL.md) |
 | SEC-005 | Effacement mémoire | l'allocateur du pont (`keyforge-ffi`) efface toute mémoire que le cœur libère ; types `SecretString`, `SecretBytes`, `Zeroizing` | relecture ; voir la limite ci-dessous |
 | SEC-006 | Sauvegardes protégées | `keyforge-recovery` | corruption, mauvaise phrase, troncature, fichiers piégés à la mémoire mesurée |
 | SEC-007 | Imports vérifiés | `keyforge-formats`, `keyforge-recovery` | tests de propriétés, fuzzing |
