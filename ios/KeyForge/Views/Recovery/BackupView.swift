@@ -56,7 +56,7 @@ private struct RestorePane: View {
     private struct Weighed {
         var strategy: RestoreStrategy
         var revision: Int
-        var changes: RestoreChanges
+        var outlook: RestoreOutlook
     }
 
     /// Le fichier que l'écran d'avant connaît déjà.
@@ -85,7 +85,7 @@ private struct RestorePane: View {
     /// La sauvegarde ouverte ; le coffre la ferme en se fermant.
     @State private var backup: OpenedBackup?
     @State private var strategy = RestoreStrategy.merge
-    @State private var changes: RestoreChanges?
+    @State private var outlook: RestoreOutlook?
     @State private var isConfirming = false
     @State private var presence = ScreenPresence()
 
@@ -147,7 +147,7 @@ private struct RestorePane: View {
         .onChange(of: vault.isOpen) { _, isOpen in
             // Le coffre s'est fermé, la sauvegarde avec lui : la rouvrir.
             if !isOpen, phase.needsBackup {
-                (backup, changes, weighed, phase, isConfirming) = (nil, nil, nil, .form, false)
+                (backup, outlook, weighed, phase, isConfirming) = (nil, nil, nil, .form, false)
                 problem = "La sauvegarde s'est refermée avec le coffre. Rouvrez-la."
             }
         }
@@ -270,7 +270,7 @@ private struct RestorePane: View {
         let phrase = phrase, strategy = strategy, limit = acceptingCost ? info?.cost : nil
         Task {
             do {
-                let (opened, changes) = try await operation.run(calls: 2) { trackers in
+                let (opened, outlook) = try await operation.run(calls: 2) { trackers in
                     try await vault.prepareToRestore()
                     return try await vault.keepingOpen {
                         try await vault.read { session in
@@ -278,10 +278,7 @@ private struct RestorePane: View {
                                 file: file, phrase: phrase, limit: limit, tracker: trackers[0]
                             )
                             do {
-                                let changes = try session.previewRestore(
-                                    backup: opened, strategy: strategy, tracker: trackers[1]
-                                )
-                                return (opened, changes)
+                                return (opened, try session.restoreOutlook(of: opened, strategy, tracker: trackers[1]))
                             } catch {
                                 opened.close()
                                 throw error
@@ -291,8 +288,8 @@ private struct RestorePane: View {
                 }
                 // L'écran s'est fermé pendant l'ouverture : la sauvegarde ne reste pas en mémoire.
                 guard !presence.isGone else { return opened.close() }
-                (backup, self.changes, phase) = (opened, changes, .preview)
-                weighed = Weighed(strategy: strategy, revision: vault.revision, changes: changes)
+                (backup, self.outlook, phase) = (opened, outlook, .preview)
+                weighed = Weighed(strategy: strategy, revision: vault.revision, outlook: outlook)
                 Haptics.success()
             } catch {
                 // Un refus à cause du calcul demandé peut se lever ; les autres, non.
@@ -312,15 +309,12 @@ private struct RestorePane: View {
     private func preview(_ backup: OpenedBackup) -> some View {
         let content = backup.preview()
         return VStack(alignment: .leading, spacing: 16) {
-            Label("Sauvegarde du \(content.createdAt.formatted(date: .long, time: .shortened))", systemImage: "shippingbox.fill")
+            Label("\(content.mode.label) du \(content.createdAt.formatted(date: .long, time: .shortened))", systemImage: "shippingbox.fill")
                 .font(.headline)
             VStack(alignment: .leading, spacing: 6) {
-                count(content.items, "entrée", "entrées", "key.fill")
-                count(content.files, "fichier joint", "fichiers joints", "doc.fill")
-                count(content.identities, "identité", "identités", "person.text.rectangle.fill")
-                count(content.contacts, "contact", "contacts", "person.2.fill")
-                count(content.projects, "projet", "projets", "curlybraces")
+                ForEach(content.lines, id: \.label) { Label($0.label, systemImage: $0.symbol) }
             }
+            .font(.subheadline)
 
             Divider().overlay(Color.line)
             Picker("Comment restaurer", selection: $strategy) {
@@ -331,22 +325,8 @@ private struct RestorePane: View {
             .pickerStyle(.segmented)
             Text(explanation).font(.footnote).foregroundStyle(Color.textSecondary)
 
-            if let changes {
-                VStack(alignment: .leading, spacing: 6) {
-                    count(changes.summary.created, "élément ajouté", "éléments ajoutés", "plus.circle.fill")
-                    count(changes.summary.replaced, "élément remplacé", "éléments remplacés", "arrow.triangle.2.circlepath")
-                    count(changes.summary.unchanged, "élément déjà en place", "éléments déjà en place", "checkmark.circle.fill")
-                    count(changes.summary.conflicts, "contradiction réglée", "contradictions réglées", "arrow.triangle.branch")
-                    count(UInt64(changes.missing.count), "renvoi vers un élément absent", "renvois vers des éléments absents", "questionmark.circle.fill")
-                    if changes.settings {
-                        Label("Les réglages de confidentialité de la sauvegarde remplacent les vôtres", systemImage: "gearshape.fill")
-                    }
-                    if !changes.deleted.isEmpty {
-                        Label("\(counted(changes.deleted.count, "élément effacé", "éléments effacés")) de ce coffre", systemImage: "trash.fill")
-                            .foregroundStyle(Color.danger)
-                    }
-                }
-                .font(.subheadline)
+            if let outlook {
+                RestoreOutlookView(outlook: outlook)
             } else if let weighing, weighing.isRunning {
                 OperationView(
                     title: "Calcul de l'aperçu", note: "La sauvegarde est comparée à votre coffre. Rien n'est écrit.",
@@ -360,12 +340,12 @@ private struct RestorePane: View {
             Button {
                 if strategy != .replace { return restore(backup) }
                 // Rien à perdre : la question suffit.
-                if changes?.losesContent == true { phase = .offering } else { isConfirming = true }
+                if outlook?.changes.losesContent == true { phase = .offering } else { isConfirming = true }
             } label: {
                 Label("Restaurer", systemImage: "arrow.down.doc.fill").frame(maxWidth: .infinity)
             }
             .buttonStyle(EmberButtonStyle())
-            .disabled(changes == nil)
+            .disabled(outlook == nil)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
@@ -400,18 +380,13 @@ private struct RestorePane: View {
         }
     }
 
-    @ViewBuilder
-    private func count(_ value: UInt64, _ one: String, _ many: String, _ symbol: String) -> some View {
-        if value > 0 { Label(counted(Int(clamping: value), one, many), systemImage: symbol).font(.subheadline) }
-    }
-
     private func weigh(_ backup: OpenedBackup, _ strategy: RestoreStrategy) {
         weighing?.stop()
         problem = nil
         if let weighed, weighed.strategy == strategy, weighed.revision == vault.revision {
-            return changes = weighed.changes
+            return outlook = weighed.outlook
         }
-        (changes, halt) = (nil, nil)
+        (outlook, halt) = (nil, nil)
         let operation = LongOperation(), revision = vault.revision
         weighing = operation
         Task {
@@ -419,14 +394,14 @@ private struct RestorePane: View {
                 let found = try await operation.run { trackers in
                     try await vault.keepingOpen {
                         try await vault.read {
-                            try $0.previewRestore(backup: backup, strategy: strategy, tracker: trackers[0])
+                            try $0.restoreOutlook(of: backup, strategy, tracker: trackers[0])
                         }
                     }
                 }
                 // Un autre choix a pu être fait entre-temps.
                 guard strategy == self.strategy else { return }
-                changes = found
-                weighed = Weighed(strategy: strategy, revision: revision, changes: found)
+                outlook = found
+                weighed = Weighed(strategy: strategy, revision: revision, outlook: found)
             } catch {
                 guard strategy == self.strategy else { return }
                 halt = OperationHalt(error)?.message("La comparaison à votre coffre", "Rien n'a changé.")
@@ -440,7 +415,7 @@ private struct RestorePane: View {
     }
 
     private func restore(_ backup: OpenedBackup) {
-        guard let changes else { return }
+        guard let changes = outlook?.changes else { return }
         (problem, halt) = (nil, nil)
         let strategy = strategy
         Task {
@@ -506,6 +481,73 @@ private struct RestorePane: View {
         }
         .frame(maxWidth: .infinity)
         .forgeCard()
+    }
+}
+
+/// Ce qu'une restauration changerait dans ce coffre. Ce qui serait effacé est nommé.
+struct RestoreOutlookView: View {
+    let outlook: RestoreOutlook
+    /// Les noms des entrées effacées sont dépliés.
+    @State var isExpanded = false
+
+    var body: some View {
+        let changes = outlook.changes
+        VStack(alignment: .leading, spacing: 6) {
+            count(changes.summary.created, "élément ajouté", "éléments ajoutés", "plus.circle.fill")
+            count(changes.summary.replaced, "élément remplacé", "éléments remplacés", "arrow.triangle.2.circlepath")
+            count(changes.summary.unchanged, "élément déjà en place", "éléments déjà en place", "checkmark.circle.fill")
+            count(changes.summary.conflicts, "contradiction réglée", "contradictions réglées", "arrow.triangle.branch")
+            count(UInt64(changes.missing.count), "renvoi vers un élément absent", "renvois vers des éléments absents", "questionmark.circle.fill")
+            if changes.settings {
+                Label("Les réglages de confidentialité de la sauvegarde remplacent les vôtres", systemImage: "gearshape.fill")
+            }
+            ForEach(changes.lostRecords, id: \.self) { RemarkLine.warning($0) }
+            if !changes.deleted.isEmpty { deletions(changes) }
+        }
+        .font(.subheadline)
+    }
+
+    @ViewBuilder
+    private func deletions(_ changes: RestoreChanges) -> some View {
+        Text("Effacé de ce coffre")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.danger)
+            .padding(.top, 8)
+            .accessibilityAddTraits(.isHeader)
+        ForEach(changes.otherDeletions, id: \.label) { line in
+            Label(line.label, systemImage: line.symbol)
+        }
+        if !outlook.deletedItems.isEmpty {
+            DisclosureGroup(isExpanded: $isExpanded) {
+                // Paresseuse : il peut y en avoir des milliers.
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(outlook.deletedItems) { item in
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title.isEmpty ? "Sans titre" : item.title).foregroundStyle(Color.textPrimary)
+                                let detail = item.trashedAt == nil ? item.subtitle : "À la corbeille"
+                                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(Color.textSecondary) }
+                            }
+                        } icon: {
+                            Image(systemName: item.kind.symbol).foregroundStyle(Color.textSecondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
+            } label: {
+                Label(counted(outlook.deletedItems.count, "entrée", "entrées"), systemImage: "trash.fill")
+                    .foregroundStyle(Color.danger)
+                    .frame(minHeight: 44)
+            }
+            .tint(.danger)
+        }
+    }
+
+    @ViewBuilder
+    private func count(_ value: UInt64, _ one: String, _ many: String, _ symbol: String) -> some View {
+        if value > 0 { Label(counted(Int(clamping: value), one, many), systemImage: symbol) }
     }
 }
 

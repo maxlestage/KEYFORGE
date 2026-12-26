@@ -12,9 +12,6 @@ struct CreateBackupPane: View {
         case done(BackupReport)
     }
 
-    /// Le moins que le cœur accepte.
-    private static let shortest = 8
-
     private let onKept: ((Bool) -> Void)?
     @Environment(VaultStore.self) private var vault
     @State private var phase = Phase.form
@@ -26,10 +23,7 @@ struct CreateBackupPane: View {
     /// Le fichier a été donné à une autre app, ou rangé hors de KeyForge.
     @State private var isKept = false
     @State private var isChoosing = false
-    @State private var phrase: SecretString = ""
-    @State private var reveals = false
-    /// La phrase tirée au sort : elle garde l'entropie de son tirage tant qu'elle n'est pas retouchée.
-    @State private var forged: ForgedSecret?
+    @State private var typed = NewBackupPhrase()
     /// Chiffré. L'app qui le reçoit peut le lire encore après la fermeture de cet écran : il s'efface
     /// au lancement suivant.
     @State private var file: URL?
@@ -41,13 +35,6 @@ struct CreateBackupPane: View {
         self.onKept = onKept
         _plan = State(initialValue: plan)
     }
-
-    private var strength: StrengthReading {
-        if let forged, forged.value == phrase { return forged.strength }
-        return .of(phrase)
-    }
-
-    private var isLongEnough: Bool { phrase.value.unicodeScalars.count >= Self.shortest }
 
     var body: some View {
         Group {
@@ -126,13 +113,17 @@ struct CreateBackupPane: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
 
-            PhraseField(phrase: $phrase, reveals: $reveals)
+            PhraseField(phrase: $typed.phrase, reveals: $typed.isShown)
+            // Là dès le départ : apparue pendant la frappe, elle déplacerait la suite sous le doigt.
+            if typed.asksAgain {
+                VStack(alignment: .leading, spacing: 8) {
+                    SecretInput(title: "La même, encore", text: $typed.again.value).inWell()
+                    if typed.differs { ForgeNote("Les deux phrases sont différentes.") }
+                }
+            }
 
             Button {
-                let options = PassphraseOptions(wordCount: 6, separator: .hyphen, capitalize: true, includeNumber: true)
-                forged = try? forgeSecret(recipe: options.recipe)
-                phrase = forged?.value ?? phrase
-                reveals = true
+                typed.forge()
                 Haptics.tap(.medium)
             } label: {
                 Label("Générer une phrase de passe", systemImage: "wand.and.stars")
@@ -142,7 +133,8 @@ struct CreateBackupPane: View {
             .buttonStyle(PressableStyle())
             .foregroundStyle(Color.gold)
 
-            if !phrase.isEmpty {
+            if !typed.phrase.isEmpty {
+                let strength = typed.forgedStrength ?? StrengthReading.of(typed.phrase)
                 VStack(spacing: 8) {
                     StrengthBar(strength: strength)
                     StrengthLabel(strength: strength)
@@ -173,10 +165,14 @@ struct CreateBackupPane: View {
                 Label("Chiffrer et sauvegarder", systemImage: "lock.doc.fill")
             }
             .buttonStyle(EmberButtonStyle())
-            .disabled(!isLongEnough || !plan.hasContent)
+            .disabled(!typed.isReady || !plan.hasContent)
 
-            if !isLongEnough && !phrase.isEmpty {
-                Text("Au moins \(Self.shortest) caractères.")
+            if !typed.isLongEnough && !typed.phrase.isEmpty {
+                Text("Au moins \(NewBackupPhrase.shortest) caractères.")
+                    .font(.caption)
+                    .foregroundStyle(Color.textSecondary)
+            } else if typed.isLongEnough && typed.asksAgain && typed.again.isEmpty {
+                Text("Tapez la phrase une seconde fois, ou affichez-la.")
                     .font(.caption)
                     .foregroundStyle(Color.textSecondary)
             } else if !plan.hasContent {
@@ -187,7 +183,7 @@ struct CreateBackupPane: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
-        .animation(.snappy, value: phrase.isEmpty)
+        .animation(.snappy, value: typed.phrase.isEmpty)
     }
 
     // MARK: Résultat
@@ -238,7 +234,7 @@ struct CreateBackupPane: View {
             // Deux appuis de suite ne font qu'une sauvegarde.
             guard await vault.authorize(.export, reason: "Sauvegardez votre coffre"), phase == .form else { return }
             phase = .working
-            let phrase = phrase, request = plan.request(withoutDamagedFiles: withoutDamagedFiles)
+            let phrase = typed.phrase, request = plan.request(withoutDamagedFiles: withoutDamagedFiles)
             do {
                 let name = "KeyForge \(Date().formatted(.iso8601.year().month().day())).keyforge"
                 let target = try WorkFolder.make().appendingPathComponent(name)
@@ -250,7 +246,7 @@ struct CreateBackupPane: View {
                         }
                     }
                 }
-                (self.phrase, forged, damaged, savedRevision) = ("", nil, [], vault.revision)
+                (typed, damaged, savedRevision) = (NewBackupPhrase(), [], vault.revision)
                 phase = .done(report)
                 Haptics.success()
             } catch {

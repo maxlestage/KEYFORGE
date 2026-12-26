@@ -54,7 +54,9 @@ l'analyse d'un mot de passe, dans Générer.
   Coffres mis de côté. Le compte rendu, montré par-dessus l'app, dit ce qui est repris, déjà là, différent
   (dans l'historique) ou non repris.
 - **Coffres mis de côté** : regarder dedans, y revenir (l'actuel est gardé), effacer pour de bon.
-- **Remplacer** : proposer d'abord une sauvegarde complète du coffre actuel.
+- **Remplacer** : nommer les entrées qui seraient effacées et compter le reste, puis proposer une sauvegarde
+  complète du coffre actuel.
+- **Phrase de sauvegarde** : tapée sans se voir, elle se tape deux fois ; montrée ou tirée au sort, une seule.
 - **Opération longue** : étape, avancement et « Annuler ». Une relecture arrêtée après une restauration se dit
   « faite, mais pas confirmée ».
 - **iCloud** : l'activation dit ce qui part et ce qui reste. Couper efface la copie
