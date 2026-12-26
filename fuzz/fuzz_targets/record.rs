@@ -8,6 +8,7 @@ use keyforge_domain::{
 };
 use keyforge_fuzz::{NOW, VAULT, login, mode};
 use keyforge_generator::analyze;
+use keyforge_guard::{KeyFlaw, audit};
 use keyforge_storage::{SCHEMA_KEY, StorageError, Store, Table};
 use keyforge_vault::{ItemFilter, MasterKeys, VaultEngine, VaultError, VaultTx};
 use libfuzzer_sys::fuzz_target;
@@ -107,13 +108,14 @@ fn authentic(data: &[u8]) {
         let _ = item.effective_expiry();
         let _ = keyforge_auth::Otp::of_item(item).map(|otp| otp.code_at(NOW));
     }
-    let _ = keyforge_guard::audit(
+    let _ = audit(
         &items,
         &engine.all().unwrap(),
         &engine.all().unwrap(),
         &engine.all().unwrap(),
         NOW,
         |password| analyze(password).bits,
+        |_| vec![KeyFlaw::Weak, KeyFlaw::NotYetValid],
     );
 }
 

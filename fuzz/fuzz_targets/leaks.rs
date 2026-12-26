@@ -42,6 +42,6 @@ fuzz_target!(|data: &[u8]| {
     } else if let Ok(text) = core::str::from_utf8(data) {
         assert!(analyze(text).bits.is_finite());
         let items: Vec<Item> = text.split('\n').take(32).map(|p| login(1, "A", "", p, "")).collect();
-        audit(&items, &[], &[], &[], NOW, |password| analyze(password).bits);
+        audit(&items, &[], &[], &[], NOW, |password| analyze(password).bits, |_| Vec::new());
     }
 });
