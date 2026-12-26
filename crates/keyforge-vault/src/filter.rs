@@ -45,7 +45,7 @@ impl ItemFilter {
         Prepared {
             filter: self,
             tag: self.tag.as_deref().map(fold),
-            folder: self.folder.as_deref().map(|folder| fold(folder.trim_matches('/'))),
+            folder: self.folder.as_deref().map(fold),
         }
     }
 }
@@ -74,13 +74,19 @@ impl Prepared<'_> {
     }
 }
 
+/// Les noms d'un chemin de dossier, du plus haut au plus bas, sans vide ni espace autour :
+/// `Travail / Clients`, venu d'un import, est `Travail/Clients`. Rien pour la racine.
+pub fn folder_names(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').map(str::trim).filter(|name| !name.is_empty())
+}
+
+/// `folder` : déjà plié.
 fn in_folder(item: &str, folder: &str) -> bool {
-    let item = fold(item.trim_matches('/'));
-    match item.strip_prefix(folder) {
-        Some("") => true,
-        Some(rest) => !folder.is_empty() && rest.starts_with('/'),
-        None => false,
+    let (mut item, mut folder) = (folder_names(item), folder_names(folder).peekable());
+    if folder.peek().is_none() {
+        return item.next().is_none();
     }
+    folder.all(|wanted| item.next().is_some_and(|name| fold(name) == wanted))
 }
 
 #[cfg(test)]
@@ -95,5 +101,8 @@ mod tests {
         assert!(!in_folder("Travail", "travail/clients"));
         assert!(in_folder("", ""));
         assert!(!in_folder("Travail", ""));
+        assert!(in_folder("Travail / Clients", "travail/clients"));
+        assert!(in_folder("Travail / Clients", "travail"));
+        assert!(!in_folder("Travaux", "travail"));
     }
 }

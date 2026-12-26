@@ -1204,6 +1204,7 @@ dependencies = [
 name = "keyforge-vault"
 version = "2.0.0"
 dependencies = [
+ "keyforge-auth",
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-storage",

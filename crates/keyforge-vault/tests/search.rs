@@ -66,6 +66,77 @@ fn champs_cherches_et_secrets_jamais() {
     }
 }
 
+/// Ce que la liste montre sous le titre se cherche : le compte d'un code, l'algorithme d'une clé, le
+/// titulaire d'une carte. Leurs secrets, jamais.
+#[test]
+fn codes_cles_cartes_et_certificats() {
+    let (mut engine, _) = memory();
+    let home = home(&engine);
+    let otp = |uri: &str| Payload::Otp(Otp { uri: uri.into() });
+    let ssh = SshKey {
+        algorithm: "ssh-ed25519".into(),
+        public_key: "ssh-ed25519 AAAApublique".into(),
+        private_key: "BEGIN OPENSSH privee".into(),
+        passphrase: "phrasedecle".into(),
+        fingerprint: "SHA256:Zk9+aBc".into(),
+    };
+    let card = Payment {
+        holder: "Ada Lovelace".into(),
+        number: "4970123412341234".into(),
+        security_code: "737".into(),
+        pin: "8642".into(),
+        ..Payment::default()
+    };
+    let certificate = Certificate {
+        subject: "CN=exemple.fr".into(),
+        issuer: "CN=Autorité Racine".into(),
+        private_key: "BEGIN PRIVATE privee".into(),
+        ..Certificate::default()
+    };
+    let items = [
+        ("GitHub", otp("otpauth://totp/Forge:ada%40exemple.org?secret=JBSWY3DPEHPK3PXP&issuer=Forge")),
+        ("GitHub pro", otp("otpauth://hotp/ada%40travail.example?secret=GEZDGNBVGY3TQOJQ&counter=4")),
+        ("Clé nue", otp("GEZDGNBVGY3TQOJQGEZDGNBV")),
+        ("Lien abîmé", otp("otpauth://totp/perdu?secret=")),
+        ("Serveur", Payload::SshKey(ssh)),
+        ("Carte bleue", Payload::Payment(card)),
+        ("Site", Payload::Certificate(certificate)),
+    ]
+    .map(|(title, payload)| Item::new(home, title, payload, NOW));
+    engine.transaction(|tx| items.iter().try_for_each(|item| tx.put(item))).unwrap();
+
+    for (query, title) in [
+        ("ada@exemple.org", "GitHub"),
+        ("github forge", "GitHub"),
+        ("travail.example", "GitHub pro"),
+        ("ED25519", "Serveur"),
+        ("sha256:zk9+abc", "Serveur"),
+        ("lovelace", "Carte bleue"),
+        ("autorite racine", "Site"),
+        ("cn=exemple.fr", "Site"),
+    ] {
+        assert_eq!(found(&engine, query), [title], "{query}");
+    }
+    for secret in [
+        "jbswy3dpehpk3pxp",
+        "gezdgnbvgy3tqojq",
+        "otpauth",
+        "secret",
+        "counter",
+        "perdu",
+        "aaaapublique",
+        "privee",
+        "phrasedecle",
+        "4970",
+        "1234",
+        "737",
+        "8642",
+        "begin",
+    ] {
+        assert_eq!(found(&engine, secret), [""; 0], "{secret}");
+    }
+}
+
 #[test]
 fn filtres() {
     let engine = filled();
