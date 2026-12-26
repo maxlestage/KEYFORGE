@@ -296,6 +296,9 @@ final class ScreenshotTests: XCTestCase {
         }
         try await shoot(stage, [
             shot("identites", NavigationStack { IdentitiesView() }),
+            shot("passkeys", NavigationStack { IdentitiesView(opening: .passkeys) }),
+            shot("cles-du-coffre", NavigationStack { IdentitiesView(opening: .vaultKeys) }),
+            shot("cles-du-coffre", NavigationStack { IdentitiesView(opening: .vaultKeys) }, isLarge: true),
             page("identite", .identity(sample.identity)),
             shot("identite-renommer", RenameIdentityView(identity: identity)),
             shot("identite-creer", CreateIdentityView { _ in }),

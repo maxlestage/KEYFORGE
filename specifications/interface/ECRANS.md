@@ -29,7 +29,7 @@ l'analyse d'un mot de passe, dans Générer.
 |---|---|---|
 | **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, historique d'une entrée, gestion des coffres, actions en lot | ajouter |
 | **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils, historique de séance, analyse d'un mot de passe | copier, enregistrer |
-| **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture | créer |
+| **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture ; clés SSH et certificats du coffre | créer |
 | **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR ou lien, codes de secours à cocher | copier le code |
 | **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |
 | **Guard** | score, chaque point perdu expliqué, constats groupés, accès direct à l'entrée à corriger, liste locale de fuites | corriger |
