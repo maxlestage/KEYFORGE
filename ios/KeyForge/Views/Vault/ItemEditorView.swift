@@ -315,6 +315,9 @@ private struct CustomFieldsSection: View {
     var body: some View {
         Section {
             ForEach($fields) { $field in
+                // Ce que VoiceOver en dit : son nom, ou à défaut « Valeur ».
+                let name = field.label.trimmed
+                let title = name.isEmpty ? "Valeur" : name
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"))
@@ -334,14 +337,14 @@ private struct CustomFieldsSection: View {
                         } label: {
                             Image(systemName: "minus.circle.fill").foregroundStyle(Color.danger).tapTarget()
                         }
-                        .accessibilityLabel("Retirer ce champ")
+                        .accessibilityLabel(name.isEmpty ? "Retirer ce champ" : "Retirer le champ \(name)")
                         .padding(.leading, 18)
                     }
                     .buttonStyle(.borderless)
                     if field.isHidden {
-                        SecretInput(title: "Valeur", text: $field.value.value, allowsLines: true)
+                        SecretInput(title: title, hint: "Valeur", text: $field.value.value, allowsLines: true)
                     } else {
-                        TextField("Valeur", text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
+                        TextField(title, text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
                     }
                 }
                 .padding(.vertical, 4)
