@@ -223,23 +223,28 @@ struct OneTimeCodeCard: View {
 // MARK: - Le donner
 
 /// Le QR code d'un code déjà rangé, pour une autre app ou un autre appareil. À n'ouvrir qu'une fois
-/// `authorize(.reveal)` accordé ; il se referme comme un secret révélé se masque.
+/// `authorize(.reveal)` accordé ; il se referme comme un secret révélé se masque, en laissant le temps d'ouvrir
+/// l'autre app et de viser.
 struct CodeQRView: View {
     let link: SecretString
     @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    @State private var isDrawn = false
+
+    private var delay: UInt32 { max(settings.policy.revealTimeout, 30) }
 
     var body: some View {
         ForgeSheet(title: "QR code", close: "Fermer") {
-            QRCodeImage(text: link.value, label: "QR code du code de validation")
+            QRCodeImage(text: link.value, label: "QR code du code de validation") { isDrawn = true }
                 .frame(maxWidth: 320)
                 .padding(12)
                 .background(Color.paper, in: RoundedRectangle(cornerRadius: 18))
             RemarkLine.warning("Quiconque scanne ce QR code obtient les mêmes codes que vous, aujourd'hui et plus tard.")
-            ForgeNote("Scannez-le avec l'app d'authentification de l'autre appareil. Il se referme tout seul au bout de \(durationLabel(settings.policy.revealTimeout)).")
+            ForgeNote("Scannez-le avec l'app d'authentification de l'autre appareil. Il se referme tout seul au bout de \(durationLabel(delay)).")
         }
-        .task {
-            try? await Task.sleep(for: .seconds(settings.policy.revealTimeout))
+        .task(id: isDrawn) {
+            guard isDrawn else { return }
+            try? await Task.sleep(for: .seconds(delay))
             if !Task.isCancelled { dismiss() }
         }
     }
