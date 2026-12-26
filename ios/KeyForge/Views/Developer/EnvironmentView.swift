@@ -563,7 +563,7 @@ struct ExportDotenvView: View {
                 .forgeCard()
             }
         }
-        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project])) }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project]), isExport: true) }
         .tracksPresence(presence)
         .toolSheet("Exporter en .env")
     }
