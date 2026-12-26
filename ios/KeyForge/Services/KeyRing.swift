@@ -94,6 +94,14 @@ struct EnclaveProtector: KeyProtector {
     }
 }
 
+extension SessionKeys {
+    mutating func wipe() {
+        vault.value.wipe()
+        identity.value.wipe()
+        autofill.value.wipe()
+    }
+}
+
 struct KeyRing: Sendable {
     enum Role: String, CaseIterable, Sendable {
         case vault, identity, autofill
@@ -120,7 +128,8 @@ struct KeyRing: Sendable {
 
         /// Tirées par le cœur.
         static func random() -> Keys {
-            let keys = generateSessionKeys()
+            var keys = generateSessionKeys()
+            defer { keys.wipe() }
             return Keys(
                 vault: [UInt8](keys.vault.value), identity: [UInt8](keys.identity.value),
                 autofill: [UInt8](keys.autofill.value)
@@ -637,7 +646,8 @@ struct KeyRing: Sendable {
     /// Range une clé, la relit et l'ouvre. Rend ce qui est rangé.
     @discardableResult
     private func lay(_ key: [UInt8], _ role: Role, _ slot: Slot, with protector: (any KeyProtector)?) throws -> Data {
-        let data = try Self.pack(key, with: protector)
+        var data = try Self.pack(key, with: protector)
+        defer { data.wipe() }
         try write(data, role, slot)
         guard let stored = try read(role, slot), stored == data,
               try Self.open(stored, with: protector) == key
@@ -663,7 +673,12 @@ struct KeyRing: Sendable {
     }
 
     private static func pack(_ key: [UInt8], with protector: (any KeyProtector)?) throws -> Data {
-        try protector.map { Data([Form.wrapped.rawValue]) + (try $0.wrap(key)) } ?? Data([Form.plain.rawValue]) + Data(key)
+        if let protector { return Data([Form.wrapped.rawValue]) + (try protector.wrap(key)) }
+        // À sa taille dès le départ : aucune copie de la clé ne reste derrière.
+        var data = Data(capacity: 1 + key.count)
+        data.append(Form.plain.rawValue)
+        data.append(contentsOf: key)
+        return data
     }
 
     private static func form(of data: Data) throws -> Form {

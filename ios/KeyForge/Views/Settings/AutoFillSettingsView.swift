@@ -9,6 +9,17 @@ struct AutoFillSettingsView: View {
     }
 }
 
+enum AutoFillProvider {
+    /// Vrai si l'utilisateur a choisi KeyForge dans les réglages d'iOS.
+    static func isEnabled() async -> Bool {
+        await withCheckedContinuation { continuation in
+            ASCredentialIdentityStore.shared.getState { state in
+                continuation.resume(returning: state.isEnabled)
+            }
+        }
+    }
+}
+
 private struct AutoFillSection: View {
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
@@ -60,22 +71,13 @@ private struct AutoFillSection: View {
         .task(id: scenePhase) {
             // Au retour des Réglages d'iOS, l'état est relu.
             let wasEnabled = isEnabled
-            isEnabled = await Self.isProviderEnabled()
+            isEnabled = await AutoFillProvider.isEnabled()
             if isEnabled, !wasEnabled { await vault.republishAutofill() }
         }
     }
 
-    /// Vrai si l'utilisateur a choisi KeyForge dans les réglages d'iOS.
-    private static func isProviderEnabled() async -> Bool {
-        await withCheckedContinuation { continuation in
-            ASCredentialIdentityStore.shared.getState { state in
-                continuation.resume(returning: state.isEnabled)
-            }
-        }
-    }
-
     private var footer: String {
-        var text = "Avec le remplissage automatique, vos identifiants KeyForge sont proposés au-dessus du clavier dans Safari et vos apps, sans ouvrir KeyForge\u{202F}; chaque mot de passe n'est rempli qu'après \(BiometricAuth.label). Dans Réglages → Général → Remplissage automatique et mots de passe, activez KeyForge."
+        var text = "Avec le remplissage automatique, vos identifiants KeyForge sont proposés au-dessus du clavier dans Safari et vos apps, sans ouvrir KeyForge\u{202F}; chaque mot de passe n'est rempli qu'après \(BiometricAuth.label). Dans Réglages → Général → Remplissage automatique et mots de passe, activez KeyForge. Pour vous les proposer, iOS garde de son côté la liste des sites et des noms d'utilisateur, coffre verrouillé compris, jamais un mot de passe\u{202F}; elle se vide quand vous effacez le coffre."
         if PasswordsExport.isAvailable {
             text += " Le transfert copie vos identifiants dans l'app Mots de passe d'Apple, qui les synchronise par le trousseau iCloud (chiffré de bout en bout)\u{A0}: ils restent disponibles même sans KeyForge. Seuls le titre, l'identifiant, le mot de passe et le site sont transférés."
         }

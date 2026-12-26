@@ -72,7 +72,7 @@ struct ItemEditorView: View {
                     if isSaving {
                         ProgressView()
                     } else {
-                        Button("Enregistrer") { save() }.bold()
+                        Button("Enregistrer") { save() }.bold().keyboardShortcut("s")
                     }
                 }
             }

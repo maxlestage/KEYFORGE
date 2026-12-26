@@ -54,6 +54,39 @@ struct BackupPlan: Equatable, Sendable {
     }
 }
 
+/// La phrase d'une nouvelle sauvegarde. Tapée sans se voir, elle se tape deux fois : une faute de frappe
+/// donnerait un fichier que personne ne rouvrirait, et la relecture, faite avec la même faute, dirait « bon ».
+struct NewBackupPhrase: Equatable {
+    /// Le moins que le cœur accepte.
+    static let shortest = 8
+
+    var phrase: SecretString = ""
+    var again: SecretString = ""
+    /// L'utilisateur la voit.
+    var isShown = false
+    /// Celle tirée au sort : elle garde l'entropie de son tirage tant qu'elle n'est pas retouchée.
+    private(set) var forged: ForgedSecret?
+
+    /// Vrai s'il faut la retaper : ni vue, ni tirée au sort.
+    var asksAgain: Bool { !isShown && !isForged }
+    var isLongEnough: Bool { phrase.value.unicodeScalars.count >= Self.shortest }
+    /// La seconde ne dit pas la même chose que la première.
+    var differs: Bool { asksAgain && !again.isEmpty && again != phrase }
+    var isReady: Bool { isLongEnough && (!asksAgain || again == phrase) }
+
+    /// La solidité de son tirage. `nil` : elle est tapée.
+    var forgedStrength: StrengthReading? { isForged ? forged?.strength : nil }
+
+    private var isForged: Bool { forged?.value == phrase }
+
+    /// Une phrase tirée au sort, montrée pour être notée.
+    mutating func forge() {
+        let options = PassphraseOptions(wordCount: 6, separator: .hyphen, capitalize: true, includeNumber: true)
+        guard let new = try? forgeSecret(recipe: options.recipe) else { return }
+        (forged, phrase, again, isShown) = (new, new.value, "", true)
+    }
+}
+
 extension BackupSelection {
     /// « 2 coffres, 1 contact et les réglages ».
     var summary: String {
@@ -107,6 +140,64 @@ extension BackupReport {
 extension RestoreChanges {
     /// Vrai si restaurer fait disparaître, ou recouvre, quelque chose que ce coffre a maintenant.
     var losesContent: Bool { !deleted.isEmpty || summary.replaced > 0 || settings }
+
+    /// Ce qui serait effacé en plus des entrées, une ligne par genre. Une clé part avec son identité.
+    var otherDeletions: [(label: String, symbol: String)] {
+        let kinds: [(RecordKind, String, String, String)] = [
+            (.vault, "coffre", "coffres", "lock.shield.fill"),
+            (.file, "fichier joint", "fichiers joints", "doc.fill"),
+            (.revision, "version passée", "versions passées", "clock.arrow.circlepath"),
+            (.identity, "identité", "identités", "person.text.rectangle.fill"),
+            (.contact, "contact", "contacts", "person.2.fill"),
+            (.project, "projet", "projets", "curlybraces"),
+        ]
+        return kinds.compactMap { kind, one, many, symbol in
+            let count = deleted.count { $0.kind == kind }
+            return count > 0 ? (counted(count, one, many), symbol) : nil
+        }
+    }
+
+    /// Ce que la sauvegarde contient et qui ne reviendra pas, faute de ce dont il dépend. Le reste de
+    /// `skipped` est déjà en place.
+    var lostRecords: [String] {
+        func line(_ reason: RecordSkipReason, _ one: String, _ many: String) -> String? {
+            let count = skipped.count { $0.reason == reason }
+            return count > 0 ? counted(count, one, many) : nil
+        }
+        return [
+            line(
+                .missingVault, "élément ne sera pas restauré\u{A0}: son coffre n'est ni dans la sauvegarde, ni ici.",
+                "éléments ne seront pas restaurés\u{A0}: leur coffre n'est ni dans la sauvegarde, ni ici."
+            ),
+            line(
+                .missingItem, "version passée ne sera pas restaurée\u{A0}: son entrée n'existe plus nulle part.",
+                "versions passées ne seront pas restaurées\u{A0}: leur entrée n'existe plus nulle part."
+            ),
+            line(
+                .missingIdentity, "clé privée ne sera pas restaurée\u{A0}: son identité n'existe plus nulle part.",
+                "clés privées ne seront pas restaurées\u{A0}: leur identité n'existe plus nulle part."
+            ),
+        ].compactMap { $0 }
+    }
+}
+
+/// Ce qu'une restauration ferait, et les entrées qu'elle effacerait, à nommer avant de confirmer.
+struct RestoreOutlook: Equatable, Sendable {
+    var changes: RestoreChanges
+    /// Par titre, corbeille comprise.
+    var deletedItems: [ItemSummary] = []
+}
+
+extension KeyForgeSession {
+    func restoreOutlook(
+        of backup: OpenedBackup, _ strategy: RestoreStrategy, tracker: OperationTracker? = nil
+    ) throws -> RestoreOutlook {
+        let changes = try previewRestore(backup: backup, strategy: strategy, tracker: tracker)
+        let deleted = Set(changes.deleted.filter { $0.kind == .item }.map(\.id))
+        guard !deleted.isEmpty else { return RestoreOutlook(changes: changes) }
+        let items = try self.items(query: ItemQuery(filter: ItemFilter(state: .all), sort: .title))
+        return RestoreOutlook(changes: changes, deletedItems: items.filter { deleted.contains($0.id) })
+    }
 }
 
 /// « 1,2 Mo ».

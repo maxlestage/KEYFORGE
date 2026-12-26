@@ -36,7 +36,7 @@ struct CryptoView: View {
             Button("Clés maîtresses seulement") { renew(resealing: false) }
             Button("Toutes les clés, et tout chiffrer de nouveau") { renew(resealing: true) }
         } message: {
-            Text("Les clés maîtresses suffisent si vous craignez pour le trousseau de cet appareil\u{A0}: c'est l'affaire d'un instant. Tout chiffrer de nouveau est plus long, et sert si vous pensez que le coffre lui-même a pu être copié. Vos entrées, vos sauvegardes et vos autres appareils ne changent pas.")
+            Text("Par précaution, les clés maîtresses suffisent\u{A0}: c'est l'affaire d'un instant. Si une clé ou le coffre lui-même a pu être copié, renouvelez-les toutes\u{A0}: c'est plus long, et ce qui a été copié n'ouvrira pas la suite. Vos entrées, vos sauvegardes et vos autres appareils ne changent pas.")
         }
     }
 
@@ -216,7 +216,7 @@ private struct OutcomeCard: View {
             case .renewed(let resealed):
                 line("Clés renouvelées", resealed
                     ? "Clés maîtresses et clés des données sont neuves, et chaque enregistrement a été chiffré de nouveau."
-                    : "Les clés maîtresses sont neuves. Les anciennes n'ouvrent plus rien.")
+                    : "Les clés maîtresses sont neuves, et les anciennes n'ouvrent plus ce coffre. Si l'une d'elles a pu être copiée, renouvelez aussi toutes les clés\u{A0}: celles des données, elles, n'ont pas changé.")
             case .resumed:
                 line("Renouvellement terminé", "Le coffre s'est ouvert, et une seule série de clés reste en service.")
             case .failed(let work, let message, let isDamaged):

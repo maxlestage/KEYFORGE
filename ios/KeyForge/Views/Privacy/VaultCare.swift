@@ -76,12 +76,11 @@ final class VaultCare {
             try await vault.renewKeys()
             if resealing {
                 self.work = .resealing
-                try await vault.change(.none) { session in
-                    try session.rotateDataKeys()
-                    // Les anciens scellés ne servent plus. Une place non rendue n'est pas un échec.
-                    _ = try? session.compact()
-                }
+                try await vault.change(.none) { try $0.rotateDataKeys() }
             }
+            // Les anciens scellés, et les clés sous leurs anciennes enveloppes, ne servent plus. Une place non
+            // rendue n'est pas un échec.
+            _ = try? await vault.change(.none) { try $0.compact() }
             return .renewed(resealed: resealing)
         }
         await loadDates(vault)

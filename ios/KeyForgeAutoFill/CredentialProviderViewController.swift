@@ -28,11 +28,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         ])
         host.didMove(toParent: self)
 
-        // L'app qui demande passe en arrière-plan : le coffre se ferme, sans attendre que l'écran parte.
-        NotificationCenter.default.addObserver(
-            forName: .NSExtensionHostDidEnterBackground, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.close() }
+        let moments: [(Notification.Name, AutoFillModel.Host)] = [
+            (.NSExtensionHostWillResignActive, .inactive), (.NSExtensionHostDidEnterBackground, .background),
+            (.NSExtensionHostDidBecomeActive, .active),
+        ]
+        for (name, host) in moments {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.hostBecame(host) }
+            }
         }
     }
 

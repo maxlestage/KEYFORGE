@@ -45,6 +45,12 @@ public struct SecretBytes: Hashable, Sendable {
     public var isEmpty: Bool { value.isEmpty }
 }
 
+extension Data {
+    /// Remet ces octets à zéro. N'efface que ce qui n'appartient à personne d'autre : partagés, ils sont
+    /// d'abord recopiés, et l'autre garde les siens intacts. Au mieux, donc, jamais au risque d'une clé en usage.
+    public mutating func wipe() { resetBytes(in: startIndex..<endIndex) }
+}
+
 extension SecretString: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public var description: String { "[secret]" }
     public var debugDescription: String { description }

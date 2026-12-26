@@ -186,7 +186,7 @@ struct VaultEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Enregistrer") { save() }.bold().disabled(isSaving || name.trimmed.isEmpty)
+                    Button("Enregistrer") { save() }.bold().keyboardShortcut("s").disabled(isSaving || name.trimmed.isEmpty)
                 }
             }
         }

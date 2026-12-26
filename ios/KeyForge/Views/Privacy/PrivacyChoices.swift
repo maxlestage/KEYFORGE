@@ -157,3 +157,65 @@ extension PrivacyPolicy {
         }
     }
 }
+
+// MARK: - Accès
+
+/// Ce que KeyForge peut atteindre hors de lui-même.
+struct SystemAccess: Equatable, Sendable {
+    enum Camera: Sendable { case unasked, allowed, refused, restricted }
+
+    enum Biometry: Equatable, Sendable {
+        /// Avec son nom : « Face ID ».
+        case allowed(String), refused(String)
+        /// Le code de l'appareil la remplace.
+        case unused
+        case noPasscode
+    }
+
+    enum Link: Equatable, Sendable {
+        case page(ControlRoute)
+        /// La page de KeyForge dans Réglages.
+        case systemSettings
+    }
+
+    struct Line: Identifiable, Equatable, Sendable {
+        var id: String { title }
+        var title: String
+        var detail: String
+        var symbol: String
+        /// Refusé, une partie de KeyForge ne marche pas.
+        var isRefused = false
+        /// Où le changer. `nil` : il n'y a rien à y changer.
+        var link: Link?
+    }
+
+    var camera = Camera.unasked
+    var biometry = Biometry.unused
+    /// KeyForge est choisi pour le remplissage automatique. `nil` : iOS ne l'a pas encore dit.
+    var fillsPasswords: Bool?
+
+    func lines(sync: SyncStatus) -> [Line] {
+        let camera = switch camera {
+        case .unasked: Line(title: "Appareil photo", detail: "Pas encore demandé. iOS posera la question au premier QR code.", symbol: "camera.fill")
+        case .allowed: Line(title: "Appareil photo", detail: "Autorisé, pour lire un QR code quand vous le demandez.", symbol: "camera.fill", link: .systemSettings)
+        case .refused: Line(title: "Appareil photo", detail: "Refusé\u{A0}: les QR codes ne se lisent pas ici. Touchez pour l'autoriser dans Réglages.", symbol: "camera.fill", isRefused: true, link: .systemSettings)
+        case .restricted: Line(title: "Appareil photo", detail: "Interdit sur cet appareil, par Temps d'écran ou par une organisation.", symbol: "camera.fill", isRefused: true)
+        }
+        let biometry = switch biometry {
+        case .allowed(let name): Line(title: name, detail: "Autorisé, pour ouvrir le coffre et confirmer un geste.", symbol: "person.badge.shield.checkmark.fill", link: .systemSettings)
+        case .refused(let name): Line(title: name, detail: "Refusé\u{A0}: le code de l'appareil le remplace. Touchez pour l'autoriser dans Réglages.", symbol: "person.badge.shield.checkmark.fill", isRefused: true, link: .systemSettings)
+        case .unused: Line(title: "Biométrie", detail: "Pas configurée sur cet appareil\u{A0}: son code la remplace.", symbol: "person.badge.shield.checkmark.fill")
+        case .noPasscode: Line(title: "Biométrie", detail: "Cet appareil n'a pas de code\u{A0}: rien ne peut vérifier que c'est vous.", symbol: "person.badge.shield.checkmark.fill", isRefused: true)
+        }
+        let fill = switch fillsPasswords {
+        case true?: "Activé\u{A0}: KeyForge remplit dans Safari et vos apps, après votre accord."
+        case false?: "Pas activé dans iOS."
+        case nil: "…"
+        }
+        return [
+            camera, biometry,
+            Line(title: "Remplissage automatique", detail: fill, symbol: "rectangle.and.pencil.and.ellipsis", link: .page(.autofill)),
+            Line(title: "iCloud", detail: sync.title, symbol: sync.symbol, isRefused: sync.isIncomplete, link: .page(.sync)),
+        ]
+    }
+}

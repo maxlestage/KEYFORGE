@@ -97,7 +97,7 @@ private struct JournalList: View {
                 Label("Importance", systemImage: "exclamationmark.triangle.fill")
             }
         } footer: {
-            Text("Le journal reste dans ce coffre, sur cet appareil\u{A0}: ni synchronisé, ni sauvegardé. Il garde un an, et 2\u{A0}000 lignes au plus. Il ne contient aucun secret.").formNote()
+            Text("Le journal reste dans ce coffre, sur cet appareil\u{A0}: ni synchronisé, ni sauvegardé. Il garde un an, et 2\u{A0}000 lignes au plus. Il ne contient aucun secret. Remplir un mot de passe, un code ou une passkey n'y laisse pas de ligne\u{A0}: seul ce que le remplissage automatique enregistre y figure.").formNote()
         }
         .listRowBackground(Color.surface)
     }

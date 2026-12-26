@@ -4,6 +4,8 @@ import SwiftUI
 enum IdentityRoute: Hashable {
     case identity(UUID)
     case passkeys
+    /// Les clés SSH et les certificats rangés comme entrées.
+    case vaultKeys
 }
 
 /// Les identités de cet appareil : clés SSH, clés de signature, identité Brocolis, certificats, et les
@@ -26,6 +28,8 @@ struct IdentitiesView: View {
                 IdentityDetailView(id: id, follow: { self.route = .identity($0) }, close: { self.route = nil })
             case .passkeys:
                 PasskeysView()
+            case .vaultKeys:
+                VaultKeysView()
             }
         }
         .navigationTitle("Identités")
@@ -44,6 +48,7 @@ private struct IdentityList: View {
     /// `nil` : pas encore lues.
     @State private var groups: IdentityGroups?
     @State private var passkeys = 0
+    @State private var vaultKeys = 0
     @State private var sheet: Sheet?
     /// L'identité neuve, à montrer une fois la feuille fermée.
     @State private var next: UUID?
@@ -112,6 +117,14 @@ private struct IdentityList: View {
                         symbol: "person.badge.key.fill"
                     )
                 }
+                if vaultKeys > 0 {
+                    RouteRow(to: IdentityRoute.vaultKeys, route: $route) {
+                        ForgeRowLabel(
+                            title: "Clés et certificats du coffre", detail: counted(vaultKeys, "entrée", "entrées"),
+                            symbol: "key.horizontal.fill"
+                        )
+                    }
+                }
                 Button {
                     sheet = .verify
                 } label: {
@@ -150,10 +163,12 @@ private struct IdentityList: View {
         guard vault.isOpen else { return }
         let query = ItemQuery(filter: ItemFilter(state: .active, kinds: [.passkey]), sort: .title)
         do {
-            let (identities, count) = try await vault.read { (try $0.identities(), try $0.items(query: query).count) }
+            let (identities, count, keys) = try await vault.read {
+                (try $0.identities(), try $0.items(query: query).count, try $0.items(query: .vaultKeys).count)
+            }
             guard !Task.isCancelled else { return }
             withAnimation(groups == nil ? nil : .snappy) { groups = IdentityGroups(identities) }
-            passkeys = count
+            (passkeys, vaultKeys) = (count, keys)
         } catch {
             if vault.isOpen, !Task.isCancelled { toasts.show(error) }
         }
@@ -213,6 +228,9 @@ struct PasskeysView: View {
             } else {
                 ProgressView()
             }
+            ForgeSection(title: "Où elles sont", symbol: "icloud.fill") {
+                ForEach((vault.status?.sync ?? SyncStatus()).passkeyNotes, id: \.self) { ForgeNote($0) }
+            }
         }
         .task(id: vault.version) { await load() }
     }
@@ -234,6 +252,56 @@ struct PasskeysView: View {
         do {
             let found = try await vault.items(ItemQuery(filter: ItemFilter(state: .active, kinds: [.passkey]), sort: .title))
             if !Task.isCancelled { passkeys = found }
+        } catch {
+            if vault.isOpen, !Task.isCancelled { toasts.show(error) }
+        }
+    }
+}
+
+// MARK: - Clés et certificats du coffre
+
+/// Les clés SSH et les certificats rangés comme entrées. Chacun ouvre sa fiche, celle du Coffre.
+struct VaultKeysView: View {
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @State private var keys: [ItemSummary]?
+    @State private var shown: UUID?
+
+    var body: some View {
+        List {
+            if let keys {
+                Section {
+                    ForEach(keys) { key in
+                        RouteRow(to: key.id, route: $shown) { ItemRow(item: key, home: home(of: key)) }
+                    }
+                    if keys.isEmpty { ForgeNote("Il n'y en a plus dans le coffre.").listRowBackground(Color.surface.opacity(0.85)) }
+                } header: {
+                    Text("Clés et certificats du coffre").formNote()
+                } footer: {
+                    Text("Ce sont des entrées du coffre\u{A0}: elles se modifient depuis leur fiche, et suivent la synchronisation iCloud si elle est activée. Les identités, elles, restent sur cet appareil et se renouvellent ici.").formNote()
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .navigationDestination(item: $shown) { VaultDetailView(id: $0).id($0) }
+        .task(id: vault.version) { await load() }
+        // Verrouillé, le coffre referme ses fiches.
+        .onChange(of: vault.showsContent) { _, isShown in
+            if !isShown { shown = nil }
+        }
+    }
+
+    private func home(of key: ItemSummary) -> String? {
+        vault.vaults.count > 1 ? vault.vaults.first { $0.id == key.vault }?.details.name : nil
+    }
+
+    private func load() async {
+        guard vault.isOpen else { return }
+        do {
+            let found = try await vault.items(.vaultKeys)
+            if !Task.isCancelled { keys = found }
         } catch {
             if vault.isOpen, !Task.isCancelled { toasts.show(error) }
         }

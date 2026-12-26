@@ -397,6 +397,8 @@ struct QuickAccess: View {
         .padding(10)
         .frame(maxWidth: .infinity, minHeight: 76)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.surfaceHigh))
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .hoverEffect(.lift)
     }
 
     private static func name(_ route: ControlRoute) -> (title: String, symbol: String) {

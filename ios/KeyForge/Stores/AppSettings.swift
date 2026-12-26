@@ -18,8 +18,8 @@ enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
 
 /// Les réglages. Aucun secret.
 ///
-/// Trois sont propres à l'appareil et ne vivent qu'ici : verrouillage biométrique, apparence,
-/// accueil. Les autres appartiennent au coffre, qui les partage entre les appareils : la politique
+/// Quatre sont propres à l'appareil et ne vivent qu'ici : verrouillage biométrique, claviers tiers,
+/// apparence, accueil. Les autres appartiennent au coffre, qui les partage entre les appareils : la politique
 /// de confidentialité, et les six préférences de `SharedPreference`. Ce qui en est gardé ici est une
 /// copie, pour servir coffre fermé : le générateur, le presse-papiers et l'écran la suivent.
 ///
@@ -34,6 +34,9 @@ final class AppSettings {
         static let haptics = "settings.haptics"
         static let defaultMode = "settings.defaultMode"
         static let onboardingDone = "settings.onboardingDone"
+        static let refusesKeyboards = "settings.refusesKeyboards"
+        /// Les ouvertures refusées pas encore inscrites au journal du coffre.
+        static let unlockRefusals = "settings.unlockRefusals"
         static let appearance = "settings.appearance"
         static let passwordOptions = "generator.passwordOptions"
         static let passphraseOptions = "generator.passphraseOptions"
@@ -57,6 +60,22 @@ final class AppSettings {
     /// Ne le changer que par `VaultStore.setBiometricLock`, qui déplace aussi les clés.
     var biometricLock: Bool {
         didSet { defaults.set(biometricLock, forKey: Keys.biometricLock) }
+    }
+
+    /// Seul le clavier d'iOS sert dans KeyForge. Ne le changer que par `VaultStore.setKeyboardRefusal`.
+    var refusesKeyboards: Bool {
+        didSet { defaults.set(refusesKeyboards, forKey: Keys.refusesKeyboards) }
+    }
+
+    /// Le même, pour `AppDelegate`, qu'iOS interroge hors de toute vue.
+    nonisolated static func refusesKeyboards(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: Keys.refusesKeyboards) as? Bool ?? true
+    }
+
+    /// Un nombre, gardé ici : l'app fermée après des essais refusés, l'ouverture suivante les inscrit au journal.
+    var unlockRefusals: UInt64 {
+        get { UInt64(clamping: defaults.integer(forKey: Keys.unlockRefusals)) }
+        set { defaults.set(Int(clamping: newValue), forKey: Keys.unlockRefusals) }
     }
 
     var onboardingDone: Bool {
@@ -100,6 +119,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         biometricLock = defaults.object(forKey: Keys.biometricLock) as? Bool ?? true
+        refusesKeyboards = Self.refusesKeyboards(in: defaults)
         onboardingDone = defaults.bool(forKey: Keys.onboardingDone)
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         haptics = defaults.object(forKey: Keys.haptics) as? Bool ?? true

@@ -132,6 +132,10 @@ final class AutoFillModel {
         case answered
     }
 
+    /// L'app qui demande : devant, un instant de côté (sélecteur d'apps, centre de notifications), ou quittée.
+    enum Host { case active, inactive, background }
+
+    private(set) var host = Host.active
     private(set) var request: Request = .list(AutofillPlace(), nil)
     private(set) var phase = Phase.locked
     private(set) var list = AutofillList(suggested: [], others: [])
@@ -174,6 +178,13 @@ final class AutoFillModel {
         case .create(let creation): AutofillPlace(sites: [creation.request.relyingParty])
         case .insertText, .insertFromVault, .configuration: AutofillPlace()
         }
+    }
+
+    /// Vrai si l'écran se couvre : il a de quoi montrer un secret, un code ou un compte, et il est enregistré,
+    /// recopié ou diffusé, ou l'app qui demande n'est plus devant. Toujours : l'extension ne voit pas les
+    /// réglages de l'app. L'écran verrouillé, lui, ne montre rien et dit pourquoi Face ID se présente.
+    func isCovered(isCaptured: Bool) -> Bool {
+        phase == .ready && request != .configuration && (isCaptured || host != .active)
     }
 
     /// Les passkeys du site, filtrées par la recherche.
@@ -481,6 +492,12 @@ final class AutoFillModel {
 
     func finishConfiguration() {
         answer(.configured)
+    }
+
+    /// L'app qui demande passe derrière, ou revient. Quittée, elle ferme le coffre, sans attendre que l'écran parte.
+    func hostBecame(_ host: Host) {
+        self.host = host
+        if host == .background { close() }
     }
 
     /// L'écran est parti : plus rien ne reste en mémoire.

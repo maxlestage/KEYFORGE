@@ -52,8 +52,10 @@ privées, les sessions de partage, les contacts, le journal et les sauvegardes.
 | Copie iCloud, si l'utilisateur active la synchronisation (coupée par défaut) | Trousseau iCloud, chiffré de bout en bout par Apple ; éléments scellés par KeyForge sous une clé distincte de celle du coffre | Cette clé est elle aussi dans le trousseau iCloud : qui entre dans le compte Apple et ses appareils de confiance peut lire la copie, comme pour l'app Mots de passe |
 | Futur ordinateur quantique | Échange hybride X25519 **et** ML-KEM-768 | La Secure Enclave et les signatures (P-256, Ed25519) ne sont pas post-quantiques ; elles protègent l'appareil et l'instant présent, pas un message intercepté |
 | Autre app sur l'appareil | Bac à sable d'iOS, groupe de trousseau privé, presse-papiers local et expirant | Une copie reste lisible tant qu'elle n'a pas expiré |
+| Clavier tiers, qui lit et peut envoyer ce qui se tape | L'app les refuse : seul le clavier d'iOS s'y affiche. Le réglage est actif par défaut, et le couper demande de s'authentifier | Il se coupe, pour qui dépend d'un clavier ajouté (langue, accessibilité). L'extension de remplissage suit iOS, qui n'impose son clavier que dans un champ masqué |
+| Suggestions au-dessus du clavier, une fois KeyForge activé dans le remplissage automatique | iOS reçoit le site et le nom d'utilisateur de chaque identifiant, code et passkey, et la référence des passkeys ; jamais un mot de passe, un code ni une clé privée | iOS garde cette liste de son côté, hors du chiffrement de KeyForge et coffre verrouillé compris. Elle se vide quand vous effacez le coffre |
 | Extension de remplissage compromise | Elle ne possède ni la clé du coffre ni celle des identités, seulement un instantané des identifiants, codes et passkeys. Ses dépôts, ou un instantané que vous reprenez, passent par les règles du coffre : tailles bornées, et rien n'est remplacé sans garder la version d'avant | Cet instantané contient des mots de passe |
-| Regard par-dessus l'épaule, sélecteur d'apps | Secrets masqués, écran couvert, verrouillage automatique | |
+| Regard par-dessus l'épaule, sélecteur d'apps, écran enregistré ou recopié | Secrets masqués, écran couvert, verrouillage automatique. L'extension de remplissage se couvre toujours, quel que soit le réglage de l'app | Une photo de l'écran, ou une capture faite à l'instant où un secret est montré |
 | Fuite par un journal | Le journal ne contient ni titre, ni site, ni secret ; il est chiffré | |
 
 **Ce que KeyForge ne peut pas empêcher** : un iOS compromis au niveau système (jailbreak, logiciel
@@ -86,6 +88,10 @@ zone qu'il rend, tampons du pont et des bibliothèques compris, y compris l'anci
 Restent hors de sa portée la pile et les registres, une app tuée avant d'avoir libéré, et ce que Swift garde :
 dès qu'un secret est affiché ou rempli, il devient une `String` Swift, qu'iOS ne permet pas d'effacer de façon
 garantie. KeyForge n'en demande une qu'au moment de l'usage, et l'oublie au verrouillage.
+Les trois clés maîtresses (coffre, identités, remplissage) passent elles aussi par Swift, du trousseau et de la
+Secure Enclave jusqu'au cœur. L'app remet à zéro les copies de travail qu'elle fait elle-même, au mieux ; celles du
+trousseau, de CryptoKit et du pont, et la série gardée en mémoire le temps d'ouvrir ou de renouveler, ne sont pas
+effacées de façon garantie. Un iOS compromis qui lit la mémoire de l'app pendant qu'elle s'ouvre peut les y trouver.
 
 ## Cryptographie
 

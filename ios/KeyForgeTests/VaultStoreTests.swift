@@ -404,6 +404,55 @@ final class VaultStoreTests: XCTestCase {
         XCTAssertEqual(home, first, "un coffre disparu laisse la place au premier")
     }
 
+    /// Accepter un clavier tiers demande toujours le propriétaire ; le refuser de nouveau, jamais.
+    @MainActor
+    func testKeyboards() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        let (store, settings) = device.store(owner)
+        XCTAssertTrue(settings.refusesKeyboards, "refusés tant que rien n'est choisi")
+        owner.accepts = false
+        var isDone = await store.setKeyboardRefusal(false)
+        XCTAssertFalse(isDone)
+        XCTAssertTrue(AppSettings.refusesKeyboards(in: device.defaults))
+        owner.accepts = true
+        isDone = await store.setKeyboardRefusal(false)
+        XCTAssertTrue(isDone && !settings.refusesKeyboards)
+        XCTAssertFalse(AppSettings.refusesKeyboards(in: device.defaults))
+        XCTAssertFalse(AppSettings(defaults: device.defaults).refusesKeyboards)
+        let requests = owner.requests
+        isDone = await store.setKeyboardRefusal(true)
+        XCTAssertTrue(isDone && settings.refusesKeyboards)
+        XCTAssertEqual(owner.requests, requests)
+    }
+
+    /// Des ouvertures refusées, puis l'app tuée : l'ouverture suivante les inscrit au journal, une fois.
+    @MainActor
+    func testRefusalsOutliveAKilledApp() async throws {
+        let device = try FakeDevice(self), owner = FakeOwner()
+        var (store, settings) = await started(device, owner)
+        await locked(store)
+        owner.accepts = false
+        for count in 1...2 {
+            (store, settings) = device.store(owner)
+            let isOpen = await store.unlock()
+            XCTAssertFalse(isOpen)
+            XCTAssertEqual(settings.unlockRefusals, UInt64(count))
+        }
+        owner.accepts = true
+        (store, settings) = device.store(owner)
+        _ = await store.unlock()
+        XCTAssertEqual(settings.unlockRefusals, 0)
+        func failures() async throws -> [JournalEntry] {
+            try await store.read { try $0.journalPage(JournalChoice()).entries.filter { $0.kind == .unlockFailed } }
+        }
+        var entries = try await failures()
+        XCTAssertEqual(entries.count, 1)
+        await locked(store)
+        _ = await store.unlock()
+        entries = try await failures()
+        XCTAssertEqual(entries.count, 1, "comptées une seule fois")
+    }
+
     /// Couper le verrouillage demande toujours le propriétaire, même si les clés sont encore dans le trousseau.
     @MainActor
     func testTurningTheLockOffAlwaysAsks() async throws {
@@ -632,6 +681,45 @@ final class VaultStoreTests: XCTestCase {
         await eventually("effacé") { store.status?.hasAside == false }
         let titles = try await store.items(active).map(\.title)
         XCTAssertEqual(titles, ["Mail"])
+    }
+
+    /// Mis de côté en bon état, puis abîmé : ses identifiants se reprennent quand même.
+    @MainActor
+    func testAsideVaultDamagedSince() async throws {
+        let (device, first) = try await aside()
+        let (store, _) = device.store()
+        _ = await store.unlock()
+        let login = Login(username: "grace", password: "autre", urls: ["forum.fr"])
+        try await store.add(title: "Forum", payload: .login(login))
+        // Revenir au premier met de côté l'autre, qui s'ouvrait.
+        let isBack = try await store.returnTo(first)
+        XCTAssertTrue(isBack)
+        let vaults = try await store.asideVaults()
+        let other = try XCTUnwrap(vaults.first)
+        XCTAssertTrue(other.wasReadable && other.hasCopy && !other.needsImport)
+        try Data(repeating: 7, count: 9_000).write(
+            to: device.folder.aside(other.id).appendingPathComponent(VaultFolder.databaseName)
+        )
+        for look in [{ _ = try await store.asideContents(other.id) }, { _ = try await store.returnTo(other.id) }] {
+            do {
+                try await look()
+                XCTFail("ouvert")
+            } catch { XCTAssertTrue(other.isLost(after: error), "\(error)") }
+        }
+        // Une panne passagère, un refus, ou plus rien à reprendre : la proposition ne se montre pas.
+        XCTAssertFalse(other.isLost(after: StartupError(trouble: .unavailable, message: "")))
+        XCTAssertFalse(other.isLost(after: StartupError(trouble: .keysRefused, message: "")))
+        XCTAssertFalse(other.isLost(after: VaultStoreError.authenticationRefused))
+        var bare = other
+        bare.hasCopy = false
+        XCTAssertFalse(bare.isLost(after: StartupError(trouble: .databaseDamaged, message: "")))
+
+        XCTAssertTrue(store.isOpen)
+        let report = try await store.importCopy(other.id)
+        XCTAssertEqual(report.created.count, 1)
+        XCTAssertFalse(report.canErase, "sa base est encore là")
+        let titles = try await store.items(active).map(\.title)
+        XCTAssertEqual(Set(titles), ["Banque", "Forum"], "le compte de «\u{A0}Mail\u{A0}» est déjà celui de «\u{A0}Banque\u{A0}»")
     }
 
     /// Un appareil fermé : « Banque » est de côté, « Mail » en place.

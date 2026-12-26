@@ -237,8 +237,19 @@ final class ScreenshotTests: XCTestCase {
             )
         }
         .background(ForgeBackground(intensity: 0.5))
+        // « Remplacer » nomme ce qu'il efface.
+        var changes = RestoreChanges(
+            summary: RestoreSummary(created: 2, replaced: 1, deleted: 5, unchanged: 38, skipped: 1, conflicts: 0),
+            deleted: contents.items.prefix(3).map { RecordRef(kind: .item, id: $0.id) },
+            skipped: [SkippedRecord(kind: .item, id: UUID(), reason: .missingVault)], conflicts: [], missing: [], settings: true
+        )
+        changes.deleted += [RecordRef(kind: .vault, id: UUID()), RecordRef(kind: .contact, id: UUID())]
+        let outlook = RestoreOutlook(changes: changes, deletedItems: Array(contents.items.prefix(3)))
+        let restore = ToolScroll { RestoreOutlookView(outlook: outlook, isExpanded: true).forgeCard() }
+            .background(ForgeBackground(intensity: 0.5))
         let aside = NavigationStack { AsideVaultsView() }
         try await shoot(stage, [
+            shot("restaurer-remplacer", restore), shot("restaurer-remplacer", restore, isLarge: true),
             shot("avancement", progress), shot("garder-avant-de-remplacer", offer),
             shot("mis-de-cote", aside), shot("mis-de-cote-contenu", AsideContentsView(contents: contents)),
             shot("recuperation-mis-de-cote", NavigationStack { RecoveryView() }, size: Self.tall),
@@ -296,6 +307,9 @@ final class ScreenshotTests: XCTestCase {
         }
         try await shoot(stage, [
             shot("identites", NavigationStack { IdentitiesView() }),
+            shot("passkeys", NavigationStack { IdentitiesView(opening: .passkeys) }),
+            shot("cles-du-coffre", NavigationStack { IdentitiesView(opening: .vaultKeys) }),
+            shot("cles-du-coffre", NavigationStack { IdentitiesView(opening: .vaultKeys) }, isLarge: true),
             page("identite", .identity(sample.identity)),
             shot("identite-renommer", RenameIdentityView(identity: identity)),
             shot("identite-creer", CreateIdentityView { _ in }),

@@ -29,14 +29,14 @@ l'analyse d'un mot de passe, dans Générer.
 |---|---|---|
 | **Coffre** | liste (coffre, type, étiquette, dossier, favoris, archives, corbeille, recherche), fiche, éditeur par type, historique d'une entrée, gestion des coffres, actions en lot | ajouter |
 | **Générateur** | tous les modes, chacun avec ses curseurs près du secret, profils, historique de séance, analyse d'un mot de passe | copier, enregistrer |
-| **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture | créer |
+| **Identité** | liste, création (SSH, signature, Brocolis), import, fiche (empreinte, QR, export public), renouveler, révoquer ; passkeys en lecture ; clés SSH et certificats du coffre | créer |
 | **Auth** | codes en direct dans la fiche et dans une liste « Codes », ajout par QR ou lien, codes de secours à cocher | copier le code |
 | **Partage** | contacts, vérification d'empreinte, envoyer (texte, entrée, fichier), recevoir, sessions | envoyer |
 | **Guard** | score, chaque point perdu expliqué, constats groupés, accès direct à l'entrée à corriger, liste locale de fuites | corriger |
 | **Développeur** | projets, environnements, import et export `.env`, secrets à renouveler | ajouter un secret |
 | **Fichiers** | dans le coffre, type Document : ajouter (Fichiers, Photos), aperçu, exporter | ajouter |
 | **Récupération** | sauvegarder (complète, choisie, archive), vérifier, restaurer avec aperçu et stratégie, import et export d'autres gestionnaires | sauvegarder |
-| **Confidentialité** | délais, presse-papiers, masquage, authentification par action, trois niveaux prêts | choisir un niveau |
+| **Confidentialité** | délais, presse-papiers, masquage, claviers tiers, authentification par action, accès accordés par iOS, trois niveaux prêts | choisir un niveau |
 | **Crypto** | ce qui protège quoi, algorithmes, renouvellement des clés, vérification de la base, état de la Secure Enclave | vérifier |
 | **Contrôle** | l'accueil : score, sauvegarde, échéances, iCloud, activité récente | la première chose à corriger |
 
@@ -54,7 +54,9 @@ l'analyse d'un mot de passe, dans Générer.
   Coffres mis de côté. Le compte rendu, montré par-dessus l'app, dit ce qui est repris, déjà là, différent
   (dans l'historique) ou non repris.
 - **Coffres mis de côté** : regarder dedans, y revenir (l'actuel est gardé), effacer pour de bon.
-- **Remplacer** : proposer d'abord une sauvegarde complète du coffre actuel.
+- **Remplacer** : nommer les entrées qui seraient effacées et compter le reste, puis proposer une sauvegarde
+  complète du coffre actuel.
+- **Phrase de sauvegarde** : tapée sans se voir, elle se tape deux fois ; montrée ou tirée au sort, une seule.
 - **Opération longue** : étape, avancement et « Annuler ». Une relecture arrêtée après une restauration se dit
   « faite, mais pas confirmée ».
 - **iCloud** : l'activation dit ce qui part et ce qui reste. Couper efface la copie

@@ -836,8 +836,8 @@ fn help(l: Lang) -> Doc {
                         "For a verification code, edit the account's entry, then “Scanner le QR code du site” (scan the site's QR code). On iOS 18 and later, the code is offered above the keyboard.",
                     ),
                     t(
-                        "Quand un site propose de créer une passkey, choisissez KeyForge. Vous retrouvez les vôtres dans «\u{a0}Outils → Identités → Passkeys\u{a0}».",
-                        "When a site offers to create a passkey, choose KeyForge. You will find yours in “Outils → Identités → Passkeys” (tools, identities).",
+                        "Quand un site propose de créer une passkey, choisissez KeyForge. Vous retrouvez les vôtres dans «\u{a0}Outils → Identités → Passkeys\u{a0}»\u{a0}: elles sont dans votre coffre, restent sur l'appareil, ou suivent la synchronisation iCloud de KeyForge si vous l'activez. Celles de l'app Mots de passe sont gérées et synchronisées par Apple\u{a0}: elles n'y figurent pas.",
+                        "When a site offers to create a passkey, choose KeyForge. You will find yours in “Outils → Identités → Passkeys” (tools, identities): they live in your vault and stay on the device, or follow KeyForge's iCloud sync if you turn it on. Those of the Passwords app are managed and synced by Apple: they aren't listed there.",
                     ),
                     t(
                         "Sur iOS 26 et plus récent, «\u{a0}Transférer vers l'app Mots de passe\u{a0}», dans la même page, copie le titre, le site, le nom d'utilisateur et le mot de passe de vos identifiants vers l'app d'Apple ou un autre gestionnaire. Le reste ne part pas.",

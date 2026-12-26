@@ -3,6 +3,7 @@ import SwiftUI
 /// La confidentialité : trois niveaux prêts, puis chaque réglage, avec ce qu'il fait et ses bornes.
 /// Affaiblir un réglage demande toujours de s'authentifier.
 struct PrivacyView: View {
+    let open: (ControlRoute) -> Void
     @Environment(AppSettings.self) private var settings
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
@@ -29,6 +30,7 @@ struct PrivacyView: View {
             }
             levelSection(policy).disabled(vault.isMissing)
             lockSection
+            keyboardSection
             ForEach(PrivacySetting.Family.allCases) { family in
                 Section {
                     ForEach(infos.filter { $0.setting.family == family }) { row($0, policy) }
@@ -46,6 +48,7 @@ struct PrivacyView: View {
                 .listRowBackground(Color.surface)
                 .disabled(vault.isMissing)
             }
+            AccessSection(open: open)
         }
         .disabled(isChanging)
         .scrollContentBackground(.hidden)
@@ -132,13 +135,35 @@ struct PrivacyView: View {
         .listRowBackground(Color.surface)
     }
 
-    private func setLock(_ isOn: Bool) {
+    private func setLock(_ isOn: Bool) { change { await vault.setBiometricLock(isOn) } }
+
+    private func change(_ body: @escaping @MainActor () async -> Bool) {
         isChanging = true
         Task {
             defer { isChanging = false }
             // Refusé, le réglage n'a pas bougé.
-            if await vault.setBiometricLock(isOn) { Haptics.success() }
+            if await body() { Haptics.success() }
         }
+    }
+
+    // MARK: Claviers
+
+    private var keyboardSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { settings.refusesKeyboards }, set: { isOn in change { await vault.setKeyboardRefusal(isOn) } }
+            )) {
+                SettingLabel(
+                    name: "Claviers tiers refusés", symbol: "keyboard",
+                    explanation: "Dans KeyForge, seul le clavier d'iOS s'affiche. Un clavier ajouté, avec l'accès complet, peut lire et envoyer ce que vous tapez."
+                )
+            }
+        } header: {
+            Text("Saisie").formNote()
+        } footer: {
+            Text("Coupez-le si vous dépendez d'un clavier ajouté, pour votre langue ou l'accessibilité. Le changement vaut au plus tard au prochain lancement de KeyForge, sur cet appareil. L'écran du remplissage automatique, lui, suit toujours iOS.").formNote()
+        }
+        .listRowBackground(Color.surface)
     }
 
     // MARK: Réglages

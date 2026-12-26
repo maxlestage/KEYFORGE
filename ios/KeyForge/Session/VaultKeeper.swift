@@ -448,7 +448,7 @@ final class VaultKeeper: @unchecked Sendable {
 
     private func create(in folder: VaultFolder, with keys: KeyRing.Keys) throws {
         try step(folder.prepare)
-        session = try step { try KeyForgeSession.create(directory: folder.url, keys: keys.forCore) }
+        session = try step { try keys.lend { try KeyForgeSession.create(directory: folder.url, keys: $0) } }
         try? step(folder.prepare)
     }
 
@@ -462,14 +462,14 @@ final class VaultKeeper: @unchecked Sendable {
 
         func open(_ keys: KeyRing.Keys) throws -> KeyForgeSession {
             try step {
-                if acceptingOlder, let known {
-                    return try KeyForgeSession.openAcceptingOlder(
-                        directory: folder.url, keys: keys.forCore, expectedGeneration: known
-                    )
+                try keys.lend { keys in
+                    if acceptingOlder, let known {
+                        return try KeyForgeSession.openAcceptingOlder(
+                            directory: folder.url, keys: keys, expectedGeneration: known
+                        )
+                    }
+                    return try KeyForgeSession.open(directory: folder.url, keys: keys, expectedGeneration: known)
                 }
-                return try KeyForgeSession.open(
-                    directory: folder.url, keys: keys.forCore, expectedGeneration: known
-                )
             }
         }
 
@@ -481,7 +481,7 @@ final class VaultKeeper: @unchecked Sendable {
             } catch let error as KeyForgeError {
                 switch Startup.remedy(for: error.code, keys: keys, triedRenewed: triedRenewed) {
                 case .finishCreation:
-                    session = try step { try KeyForgeSession.create(directory: folder.url, keys: tried.forCore) }
+                    session = try step { try tried.lend { try KeyForgeSession.create(directory: folder.url, keys: $0) } }
                 case .tryRenewedKeys:
                     guard let renewed = try ring.renewed(with: grant.protector) else { throw KeyRingError.incomplete }
                     (tried, triedRenewed) = (renewed, true)
@@ -742,7 +742,7 @@ final class VaultKeeper: @unchecked Sendable {
         _ = try refreshAutofill()
         let current = try ring.current(with: protector)
         let new = try ring.prepareRenewal(with: protector)
-        try step { try session.rotateKeys(keys: new.forCore) }
+        try step { try new.lend { try session.rotateKeys(keys: $0) } }
         saveGeneration()
         renewal = .promote(previousAutofill: current.autofill)
         needsSnapshot = true
@@ -1213,6 +1213,13 @@ extension KeyRing.Keys {
             vault: SecretBytes(Data(vault)), identity: SecretBytes(Data(identity)),
             autofill: SecretBytes(Data(autofill))
         )
+    }
+
+    /// La prête au cœur le temps d'un appel, où il en prend sa copie, puis efface celle-ci.
+    func lend<T>(_ body: (SessionKeys) throws -> T) rethrows -> T {
+        var keys = forCore
+        defer { keys.wipe() }
+        return try body(keys)
     }
 }
 

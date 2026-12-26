@@ -22,6 +22,26 @@ extension IdentityType {
     }
 }
 
+extension SyncStatus {
+    /// Où vont les passkeys du coffre. Celles d'Apple sont ailleurs, et c'est dit aussi.
+    var passkeyNotes: [String] {
+        let own = switch mode {
+        case .off: "Ces passkeys sont dans votre coffre KeyForge et restent sur cet appareil."
+        case .waiting: "Ces passkeys sont dans votre coffre KeyForge. Elles suivront sa synchronisation iCloud, qui attend encore la clé du compte."
+        case .on: "Ces passkeys sont dans votre coffre KeyForge et suivent sa synchronisation iCloud."
+        }
+        return [
+            own,
+            "Celles de l'app Mots de passe d'Apple sont gérées et synchronisées par Apple\u{A0}: elles n'apparaissent pas ici.",
+        ]
+    }
+}
+
+extension ItemQuery {
+    /// Les clés SSH et les certificats rangés comme entrées, à côté des identités.
+    static let vaultKeys = ItemQuery(filter: ItemFilter(state: .active, kinds: [.sshKey, .certificate]), sort: .title)
+}
+
 extension NewIdentityKind {
     static let all: [NewIdentityKind] = [.ssh(.ed25519), .ssh(.p256), .signing, .brocolis]
 

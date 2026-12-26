@@ -3,8 +3,26 @@ import SwiftUI
 /// L'écran de l'extension, aux couleurs de la forge.
 struct AutoFillRootView: View {
     @Bindable var model: AutoFillModel
+    @Environment(\.isSceneCaptured) private var isCaptured
+
+    private var isCovered: Bool { model.isCovered(isCaptured: isCaptured) }
 
     var body: some View {
+        screen
+            .accessibilityHidden(isCovered)
+            .overlay {
+                if isCovered {
+                    CoverView(isCaptured: isCaptured, cancel: { model.cancel() }) { model.hostBecame(.active) }
+                }
+            }
+            // Une question passerait par-dessus : elle se repose ensuite.
+            .onChange(of: isCovered) { _, isCovered in
+                if isCovered { model.chosenElsewhere = nil }
+            }
+            .tint(.ember)
+    }
+
+    private var screen: some View {
         NavigationStack {
             content
                 .background(Color.ink.ignoresSafeArea())
@@ -22,7 +40,6 @@ struct AutoFillRootView: View {
                 }
                 .toolbarBackground(Color.ink, for: .navigationBar)
         }
-        .tint(.ember)
     }
 
     @ViewBuilder
@@ -51,7 +68,7 @@ struct AutoFillRootView: View {
     private var ready: some View {
         switch model.request {
         case .insertText:
-            ForgeInsertView { model.insert($0) } openVault: { model.start(.insertFromVault) }
+            ForgeInsertView(isAway: model.host == .background) { model.insert($0) } openVault: { model.start(.insertFromVault) }
                 .navigationTitle("Forger un secret")
                 .navigationBarTitleDisplayMode(.inline)
         case .configuration:
@@ -65,6 +82,38 @@ struct AutoFillRootView: View {
                 .navigationTitle(model.place.name ?? (model.wantsCode ? "Codes de validation" : "KeyForge"))
                 .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+// MARK: Couvert
+
+/// Ce qui cache tout l'écran, barre comprise. On peut toujours annuler.
+private struct CoverView: View {
+    let isCaptured: Bool
+    let cancel: () -> Void
+    /// L'app qui demande est devant, même si iOS ne l'a pas dit : on touche l'écran.
+    let resume: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            MessageView(
+                symbol: "eye.slash.fill", title: "Écran caché",
+                message: isCaptured
+                    ? "Cet écran est enregistré, recopié ou diffusé\u{A0}: KeyForge cache ce qu'il contient. Arrêtez la capture pour continuer."
+                    : "KeyForge le cache dès que l'app qui l'a ouvert n'est plus devant."
+            )
+            if !isCaptured {
+                Button(action: resume) { ForgeLabel("Continuer") }
+            }
+            Button(action: cancel) {
+                Text("Annuler").foregroundStyle(Color.textSecondary).frame(minHeight: 44).tapTarget()
+            }
+        }
+        .padding(20)
+        .forgeColumn()
+        .background(Color.ink.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 }
 
@@ -469,6 +518,8 @@ enum Haptics {
 }
 
 private struct ForgeInsertView: View {
+    /// L'app qui demande est quittée : le secret forgé ne l'attend pas.
+    let isAway: Bool
     let insert: (SecretString) -> Void
     let openVault: () -> Void
     @State private var options = ForgeOptions.load()
@@ -512,6 +563,9 @@ private struct ForgeInsertView: View {
             options.store()
             forge()
         }
+        .onChange(of: isAway) { _, isAway in
+            if isAway { forged = nil } else { forge() }
+        }
     }
 
     private var secretCard: some View {
@@ -520,7 +574,7 @@ private struct ForgeInsertView: View {
                 Text(forged?.value.value ?? " ")
                     .font(.system(.title3, design: .monospaced).weight(.semibold))
                     .foregroundStyle(Color.textPrimary)
-                    .textSelection(.enabled)
+                    // Pas de sélection : copié par le menu d'iOS, il échapperait à la politique du presse-papiers.
                     .frame(maxWidth: .infinity, minHeight: secretHeight, alignment: .leading)
                     .contentTransition(.numericText())
             }

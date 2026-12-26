@@ -536,6 +536,9 @@ rien refaire.
 - Renouvellement coupé : l'extension a pu sceller des dépôts sous l'ancienne clé de remplissage. Le
   cœur accepte aussi cette ancienne clé à l'ouverture des dépôts ; l'app les verse et réécrit
   l'instantané **avant** de promouvoir les clés neuves.
+- Les copies de travail des clés que l'app fait elle-même (ouvrir l'enveloppe, ranger, prêter au cœur par
+  `Keys.lend`) sont remises à zéro (`Data.wipe`). Un tampon partagé est recopié avant : jamais une clé en usage
+  n'est touchée. C'est au mieux : `SECURITY.md` dit ce qui reste (SEC-005).
 - Les clés survivent à une désinstallation, la base non : un repère dans le conteneur distingue une
   installation neuve d'une base disparue. Une base disparue n'est jamais recréée en silence.
 
@@ -583,6 +586,12 @@ rien refaire.
   effacés, fin d'un renouvellement, suggestions d'iOS. Fermer le fait d'abord. Chaque suite se rejoue.
 - **Arrière-plan** : le cœur se ferme toujours. Dans le délai de la politique (`background_lock`), revenir
   rouvre avec l'authentification déjà faite ; au-delà, il faut s'authentifier.
+- **Ouvertures refusées** : leur nombre est gardé dans `UserDefaults` et n'en part qu'une fois inscrit au
+  journal, à l'ouverture suivante : fermer l'app après des essais refusés n'efface pas la trace.
+- **Claviers tiers** : refusés dans l'app (`AppDelegate`), un réglage propre à l'appareil, actif par défaut, hors de
+  la politique et de ses niveaux ; le couper demande de s'authentifier. L'extension n'a pas ce délégué.
+- Un coffre mis de côté en bon état, puis abîmé, ne s'ouvre plus : après cet échec durable, ses identifiants se
+  reprennent comme ceux d'un coffre mis de côté en panne.
 - Les réglages partagés sont copiés dans `UserDefaults`, pour servir coffre fermé. Une préférence changée
   coffre fermé y est notée, et versée à l'ouverture suivante, après la fusion.
 - Les mêmes tests tournent dans Xcode et sous Linux (`scripts/tester-session-swift.sh`), app coupée après
@@ -619,7 +628,12 @@ l'utilisateur cherche lui-même, et confirme.
   réglages propres à l'extension (des options, jamais un secret). Un secret du coffre demande une
   authentification, puis l'avertissement (`ChosenByUser`) ; seuls l'identifiant, le mot de passe et le code
   peuvent s'insérer.
-- Le coffre se ferme et la liste s'efface quand l'écran part ou que l'app qui demande passe en arrière-plan.
+- Le coffre se ferme et la liste s'efface quand l'écran part ou que l'app qui demande passe en arrière-plan. Un
+  secret forgé et pas encore inséré est alors oublié : au retour, un autre est tiré.
+- **L'écran se couvre**, « Annuler » restant accessible, dès qu'il a de quoi montrer un compte, un code ou un secret
+  et qu'il est enregistré, recopié ou diffusé, ou que l'app qui demande n'est plus devant. C'est fixe : l'extension
+  ne voit pas les réglages de l'app. Remplir une entrée précise, sans rien afficher, marche quand même.
+- Un secret n'y est jamais sélectionnable : le menu Copier d'iOS échapperait à la politique du presse-papiers.
 - Lire les dépôts **avant** l'instantané : l'app n'efface un dépôt qu'après avoir écrit l'instantané qui
   le contient.
 - Une passkey n'est rendue au site, un code à compteur n'est montré, qu'une fois le dépôt rangé et relu.
@@ -644,6 +658,8 @@ vide, la politique de confidentialité restaurée ne s'applique qu'après authen
 - Clair, sombre, ou réglage du système (défaut). Aucune couleur fixe dans une vue : tout vient de
   `Theme`. Contraste d'au moins 4,5:1 pour le texte.
 - iPhone : onglets. iPad : barre latérale et colonnes. Mêmes écrans, aucune logique en double.
+- Au clavier, avec Commande : 1 à 9 (destinations), N (ajouter), F (chercher dans le Coffre), L (verrouiller), S
+  (enregistrer). Un raccourci ne répond que sur l'écran visible, et rien ne change sous une feuille ouverte.
 - `AppNavigation` (une par fenêtre) tient la destination, la pile du coffre et la feuille du moment. Un écran
   demande un `ControlRoute` : une page s'ouvre dans sa pile (`ControlStack`), le reste revient à
   `AppNavigation.open`. Un écran quitté garde son état ; le verrouillage emporte ce qui vient du coffre.

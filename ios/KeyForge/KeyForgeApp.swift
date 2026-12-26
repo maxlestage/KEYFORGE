@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct KeyForgeApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var settings: AppSettings
     @State private var vault: VaultStore
     @State private var generator: GeneratorModel
@@ -46,6 +47,18 @@ struct KeyForgeApp: App {
                 break
             }
         }
+    }
+}
+
+/// Ce qu'iOS ne demande qu'au délégué de l'app.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Un clavier tiers avec accès complet lit et peut envoyer ce qui se tape. iOS impose déjà le sien dans un
+    /// champ masqué, pas dans une note ni dans un secret montré. L'extension de remplissage n'a pas ce délégué.
+    func application(
+        _ application: UIApplication,
+        shouldAllowExtensionPointIdentifier extensionPointIdentifier: UIApplication.ExtensionPointIdentifier
+    ) -> Bool {
+        extensionPointIdentifier != .keyboard || !AppSettings.refusesKeyboards()
     }
 }
 

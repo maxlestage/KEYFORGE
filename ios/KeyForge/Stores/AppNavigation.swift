@@ -48,6 +48,8 @@ enum AppDestination: Identifiable, Hashable, Sendable {
     case tool(AppTool)
 
     static let tabs: [AppDestination] = [.home, .vault, .generator, .tools, .settings]
+    /// Celles de l'iPad, dans l'ordre de la barre latérale. Neuf : une par chiffre du clavier.
+    static let sidebar = [.home, .vault, .generator] + AppTool.allCases.map(AppDestination.tool) + [.settings]
 
     var id: Self { self }
 

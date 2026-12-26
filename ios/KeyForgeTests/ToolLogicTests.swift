@@ -486,7 +486,57 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertEqual([secret.secret.name, secret.projectName, secret.secret.value.value], ["CLE_STRIPE", "Boutique", "valeur"])
     }
 
+    /// Les clés rangées comme entrées, et où vont les passkeys.
+    @MainActor
+    func testVaultKeysAndPasskeyNotes() async throws {
+        let (store, _, _) = try await started()
+        let key = SshKey(algorithm: "ssh-ed25519", publicKey: "ssh-ed25519 AAAA", privateKey: "clé", fingerprint: "SHA256:x")
+        try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "x")))
+        let kept = try await store.add(title: "Serveur", payload: .sshKey(key))
+        let thrown = try await store.add(title: "Ancien", payload: .sshKey(key))
+        try await store.trash([thrown])
+        let found = try await store.items(.vaultKeys).map(\.id)
+        XCTAssertEqual(found, [kept])
+
+        let notes = [SyncStatus.Mode.off, .waiting, .on].map { SyncStatus(mode: $0).passkeyNotes }
+        XCTAssertEqual(Set(notes.map(\.first)).count, 3)
+        XCTAssertTrue(notes[0][0].contains("cet appareil") && notes[2][0].contains("iCloud"))
+        XCTAssertTrue(notes.allSatisfy { $0.count == 2 && $0[1].contains("Apple") })
+    }
+
     // MARK: Récupération
+
+    /// Une phrase tapée sans se voir se tape deux fois ; vue, ou tirée au sort, une seule.
+    func testBackupPhraseIsTypedTwice() {
+        var typed = NewBackupPhrase()
+        XCTAssertTrue(typed.asksAgain, "les deux champs sont là dès le départ")
+        XCTAssertFalse(typed.isReady)
+        typed.phrase = "une longue phrase"
+        XCTAssertFalse(typed.isReady || typed.differs)
+        typed.again = "une longue phrqse"
+        XCTAssertTrue(typed.differs)
+        XCTAssertFalse(typed.isReady)
+        typed.again = typed.phrase
+        XCTAssertTrue(typed.isReady && !typed.differs)
+
+        // Vue, elle suffit ; cachée de nouveau, elle se retape.
+        (typed.isShown, typed.again) = (true, "")
+        XCTAssertTrue(typed.isReady && !typed.asksAgain)
+        typed.isShown = false
+        XCTAssertFalse(typed.isReady)
+        (typed.phrase, typed.again) = ("courte", "courte")
+        XCTAssertFalse(typed.isLongEnough || typed.isReady)
+
+        // Tirée au sort, puis cachée : personne ne l'a tapée. Retouchée, si.
+        typed.forge()
+        XCTAssertTrue(typed.isShown && typed.isReady && typed.again.isEmpty)
+        XCTAssertNotNil(typed.forgedStrength)
+        typed.isShown = false
+        XCTAssertTrue(typed.isReady && !typed.asksAgain)
+        typed.phrase.value += "x"
+        XCTAssertNil(typed.forgedStrength)
+        XCTAssertFalse(typed.isReady)
+    }
 
     @MainActor
     func testChosenBackupAndVerification() async throws {
@@ -841,5 +891,46 @@ final class ToolLogicTests: XCTestCase {
         let replacing = try await changes(.replace), merging = try await changes(.merge)
         XCTAssertTrue(replacing.losesContent)
         XCTAssertFalse(merging.losesContent)
+    }
+
+    /// « Remplacer » nomme les entrées qu'il effacerait, et compte le reste.
+    @MainActor
+    func testReplacingNamesWhatItRemoves() async throws {
+        let (store, _, _) = try await started()
+        try await store.add(title: "Gardée", payload: .login(Login(username: "ada", password: "secret")))
+        let target = try file("copie.keyforge"), request = quick
+        _ = try await store.change(.none) { try $0.createBackup(file: target, phrase: "une longue phrase", request: request) }
+        try await store.add(title: "Neuve", payload: .login(Login(username: "ada", password: "secret")))
+        let thrown = try await store.add(title: "Jetée", payload: .login(Login(username: "ada", password: "secret")))
+        try await store.trash([thrown])
+        try await store.createVault(VaultDetails(name: "Travail", icon: "briefcase.fill", color: "violet"))
+        func outlook(_ strategy: RestoreStrategy) async throws -> RestoreOutlook {
+            try await store.read {
+                try $0.restoreOutlook(of: $0.openBackup(file: target, phrase: "une longue phrase", limit: nil), strategy)
+            }
+        }
+        let replacing = try await outlook(.replace)
+        XCTAssertEqual(replacing.deletedItems.map(\.title), ["Jetée", "Neuve"])
+        XCTAssertEqual(replacing.changes.otherDeletions.map(\.label), ["1 coffre"])
+        for strategy in [RestoreStrategy.merge, .copies] {
+            let other = try await outlook(strategy)
+            XCTAssertEqual(other.deletedItems, [])
+            XCTAssertEqual(other.changes.otherDeletions.map(\.label), [])
+        }
+    }
+
+    /// Ce qui ne reviendra pas se dit ; ce qui est déjà en place, non.
+    func testSkippedRecordsAreTold() {
+        func changes(_ reasons: [RecordSkipReason]) -> RestoreChanges {
+            RestoreChanges(
+                summary: RestoreSummary(created: 0, replaced: 0, deleted: 0, unchanged: 0, skipped: 0, conflicts: 0),
+                deleted: [], skipped: reasons.map { SkippedRecord(kind: .item, id: UUID(), reason: $0) },
+                conflicts: [], missing: [], settings: false
+            )
+        }
+        XCTAssertEqual(changes([.identical, .alreadyPresent, .existingKept]).lostRecords, [])
+        let lost = changes([.missingVault, .missingVault, .missingItem, .missingIdentity]).lostRecords
+        XCTAssertEqual(lost.count, 3)
+        XCTAssertTrue(lost[0].hasPrefix("2 éléments") && lost[1].hasPrefix("1 version") && lost[2].hasPrefix("1 clé"), "\(lost)")
     }
 }
