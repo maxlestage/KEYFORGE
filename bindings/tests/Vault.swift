@@ -225,6 +225,22 @@ extension KeyForgeSession {
 
     try equal(try session.addTag(ids: [id, other], tag: "Maison"), 2)
     try equal(try session.tags(filter: ItemFilter(state: .active)), ["Maison"])
+    // Dossiers et étiquettes d'un coup, sous-dossiers compris.
+    _ = try session.setFolder(ids: [id], folder: "Travail/Clients")
+    _ = try session.setFolder(ids: [other], folder: "Travail")
+    try equal(try session.renameFolder(folder: "travail", newName: "Bureau"), 2)
+    try equal(try session.folderSummaries(), [
+        LabelSummary(name: "Bureau", active: 2, archived: 0, trashed: 0),
+        LabelSummary(name: "Bureau/Clients", active: 1, archived: 0, trashed: 0),
+    ])
+    try equal(try session.deleteFolder(folder: "Bureau"), 2)
+    try equal(try session.itemSummary(id: id).folder, "Clients")
+    try fails(.invalid) { try session.renameFolder(folder: "", newName: "Bureau") }
+    try equal(try session.renameTag(tag: "maison", newName: "Foyer"), 2)
+    try equal(try session.tagSummaries(), [LabelSummary(name: "Foyer", active: 2, archived: 0, trashed: 0)])
+    try fails(.invalid) { try session.renameTag(tag: "Foyer", newName: " ") }
+    try equal(try session.deleteTag(tag: "foyer"), 2)
+    try equal(try session.tagSummaries(), [])
     try equal(try session.setFavorite(ids: [id], favorite: true), 1)
     let work = try session.createVault(details: VaultDetails(name: "Travail", icon: "briefcase"))
     try equal(try session.moveItems(ids: [other], vault: work), 1)

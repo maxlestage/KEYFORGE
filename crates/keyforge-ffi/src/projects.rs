@@ -110,6 +110,12 @@ pub struct NewSecret {
     /// Le service qui l'a émis.
     #[uniffi(default)]
     pub service: String,
+    /// L'échéance que le service a donnée à cette valeur ; `invalid` si elle est passée.
+    #[uniffi(default)]
+    pub expires_at: Option<Millis>,
+    /// Tous les combien de jours le renouveler (de 1 à 3 650 ; `nil` : jamais).
+    #[uniffi(default)]
+    pub rotate_every_days: Option<u32>,
 }
 
 /// Le genre d'un secret de test.
@@ -328,6 +334,8 @@ impl KeyForgeSession {
                 name: &secret.name,
                 service: &secret.service,
                 value: secret.value.clone(),
+                expires_at: secret.expires_at,
+                rotate_every_days: secret.rotate_every_days,
             };
             session.add_secret(project, new, now)
         })

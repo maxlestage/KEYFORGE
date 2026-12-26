@@ -4,6 +4,7 @@ use crate::VaultEngine;
 use crate::filter::ItemFilter;
 use crate::fold::fold;
 use crate::state::IndexedItem;
+use keyforge_auth::Otp;
 use keyforge_domain::{Item, Limits, Payload};
 use std::collections::BTreeSet;
 
@@ -30,9 +31,12 @@ enum Rank {
 }
 
 impl SearchText {
-    /// Titre, sites, identifiant, noms techniques, étiquettes et dossier. Ni mot de passe, ni
-    /// note, ni champ libre (même visible : l'utilisateur y met ce qu'il veut).
+    /// Titre, sites, identifiant, noms techniques, étiquettes et dossier : au moins tout ce que
+    /// les listes montrent. Ni mot de passe, ni clé, ni numéro de carte, ni note, ni champ libre
+    /// (même visible : l'utilisateur y met ce qu'il veut).
     pub(crate) fn of(item: &Item) -> Self {
+        // Le lien d'un code contient sa clé : seuls le service et le compte en sortent.
+        let otp = matches!(item.payload, Payload::Otp(_)).then(|| Otp::of_item(item)).flatten();
         let mut rest: Vec<&str> = Vec::new();
         match &item.payload {
             Payload::Login(login) => {
@@ -42,13 +46,12 @@ impl SearchText {
             Payload::Passkey(passkey) => rest.extend([&*passkey.username, &*passkey.relying_party]),
             Payload::ApiSecret(api) => rest.extend([&*api.name, &*api.service, &*api.environment]),
             Payload::Recovery(codes) => rest.push(&codes.service),
-            Payload::Certificate(certificate) => rest.push(&certificate.subject),
+            Payload::Certificate(certificate) => rest.extend([&*certificate.subject, &*certificate.issuer]),
+            Payload::SshKey(key) => rest.extend([&*key.algorithm, &*key.fingerprint]),
+            Payload::Otp(_) => rest.extend(otp.iter().flat_map(|otp| [otp.issuer(), otp.account()])),
+            Payload::Payment(payment) => rest.push(&payment.holder),
             Payload::Document(document) => rest.push(&document.file_name),
-            Payload::SecureNote(_)
-            | Payload::SshKey(_)
-            | Payload::Otp(_)
-            | Payload::Identity(_)
-            | Payload::Payment(_) => {}
+            Payload::SecureNote(_) | Payload::Identity(_) => {}
         }
         rest.extend(item.tags.iter().map(String::as_str));
         rest.push(&item.folder);
@@ -124,8 +127,8 @@ impl VaultEngine {
         sorted(self.filtered(filter).map(|indexed| ((), indexed)))
     }
 
-    /// Cherche dans les titres, sites, identifiants, noms techniques, étiquettes et dossiers,
-    /// sans casse ni accents ; **jamais** dans les secrets. Tous les mots doivent être
+    /// Cherche dans les titres, sites, identifiants, noms techniques, titulaires, comptes des
+    /// codes de validation, étiquettes et dossiers, sans casse ni accents ; **jamais** dans les secrets. Tous les mots doivent être
     /// présents, dans n'importe quel ordre et n'importe quel champ.
     ///
     /// Classement : titre exact, début du titre, mots du titre, morceaux du titre, mots des

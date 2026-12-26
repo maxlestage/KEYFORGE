@@ -100,11 +100,17 @@ pub fn due_secrets(items: &[Item], now: Millis, soon_days: u32) -> Vec<DueSecret
     due
 }
 
-/// Choisit la période de renouvellement (`None` : jamais), et rend l'entrée modifiée.
-pub fn set_rotation(item: &Item, every_days: Option<u32>, now: Millis) -> Result<Item> {
+/// De un jour à [`MAX_ROTATION_DAYS`], ou jamais.
+pub(crate) fn check_period(every_days: Option<u32>) -> Result<()> {
     if every_days.is_some_and(|days| !(1..=MAX_ROTATION_DAYS).contains(&days)) {
         return Err(DeveloperError::InvalidPeriod);
     }
+    Ok(())
+}
+
+/// Choisit la période de renouvellement (`None` : jamais), et rend l'entrée modifiée.
+pub fn set_rotation(item: &Item, every_days: Option<u32>, now: Millis) -> Result<Item> {
+    check_period(every_days)?;
     let mut item = item.clone();
     let Payload::ApiSecret(secret) = &mut item.payload else { return Err(DeveloperError::NotAnApiSecret) };
     secret.rotate_every_days = every_days;

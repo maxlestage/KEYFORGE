@@ -39,7 +39,7 @@ mod vaults;
 
 pub use engine::{VaultEngine, VerifyReport};
 pub use error::{IntegrityFault, Result, VaultError};
-pub use filter::{ItemFilter, ItemState};
+pub use filter::{ItemFilter, ItemState, folder_names};
 pub use fold::fold;
 pub use items::{HISTORY_MAX, Saved, TRASH_DAYS};
 pub use keys::MasterKeys;

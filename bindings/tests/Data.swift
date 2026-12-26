@@ -206,6 +206,19 @@ import Foundation
     try equal(try Dotenv.read(file: export.path).names(), ["API_KEY", "PORT"])
     _ = try session.addSecret(
         project: project, secret: NewSecret(vault: vault, environment: "production", name: "API_KEY", value: "v"))
+    let soon = Date(timeIntervalSinceNow: 5 * 86_400)
+    let token = try session.addSecret(project: project, secret: NewSecret(
+        vault: vault, environment: "production", name: "JETON", value: "v", expiresAt: soon, rotateEveryDays: 90))
+    try equal(try session.dueSecrets().first?.item, token)
+    try fails(.invalid) {
+        try session.addSecret(project: project, secret: NewSecret(
+            vault: vault, environment: "production", name: "PASSE", value: "v", expiresAt: .distantPast))
+    }
+    // Une copie ne double pas la variable : elle est hors du projet.
+    let copy = try session.duplicate(id: token)
+    guard case .apiSecret(let copied) = try session.item(id: copy).payload else { throw CheckFailed(message: "type") }
+    try check(copied.project == nil && copied.environment == "production" && copied.value == "v")
+    try equal(try session.environmentSecrets(project: project, environment: "production").count, 2)
     try fails(.refused) { try session.removeEnvironment(project: project, name: "production") }
     try fails(.alreadyExists) { try session.assignSecret(id: key, project: project, environment: "production") }
     let other = try session.createProject(name: "Autre")
@@ -213,7 +226,7 @@ import Foundation
     try equal(try session.environmentSecrets(project: other, environment: "test").map(\.item.id), [key])
     try equal(try session.assignSecret(id: key, project: nil), .updated)
     try equal(try session.assignSecret(id: key, project: project, environment: "test"), .updated)
-    try equal(try session.deleteProject(id: project), 5)
+    try equal(try session.deleteProject(id: project), 6)
 }
 
 @Sendable func dashboardAndPrivacy(_ workspace: Workspace) throws {

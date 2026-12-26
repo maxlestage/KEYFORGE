@@ -26,6 +26,7 @@ pub use project::{
     DEFAULT_ENVIRONMENTS, NewSecret, add_environment, assign_secret, new_project, new_secret,
     remove_environment, rename_environment, reorder_environments, secrets_in,
 };
+use rotation::check_period;
 pub use rotation::{
     DueSecret, MAX_ROTATION_DAYS, RotationState, due_secrets, next_rotation, renew, renew_with_recipe,
     rotation_state, set_rotation,

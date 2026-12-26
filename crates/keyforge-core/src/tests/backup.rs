@@ -1,10 +1,11 @@
 use super::documents::{add, blob, corrupt, outside};
+use crate::developer::NewSecret;
 use crate::session::Source;
 use crate::testing::disk::{Fault, FaultyDisk};
 use crate::testing::*;
 use crate::{
-    BackupFormat, BackupReport, BackupRequest, BackupScope, Cost, ErrorCode, ItemQuery, KeyCost, OpenBackup,
-    Result, Session, SessionKeys, Tracker, inspect_backup,
+    BackupFormat, BackupReport, BackupRequest, BackupScope, Cost, Environment, ErrorCode, ItemQuery, KeyCost,
+    OpenBackup, Result, Session, SessionKeys, Tracker, inspect_backup,
 };
 use keyforge_domain::*;
 use keyforge_recovery::{Selection, Strategy};
@@ -173,6 +174,41 @@ fn selection() {
     new.session.item(kept).unwrap();
     new.session.item(inside).unwrap();
     assert_eq!(read(&mut new.session, document), b"contenu du contrat");
+    assert_eq!(code(new.session.item(bank)), ErrorCode::NotFound);
+}
+
+/// Ne choisir qu'un projet sauvegarde ses secrets, et les rend sur un coffre neuf.
+#[test]
+fn un_projet_seul_se_sauvegarde_et_se_restaure() {
+    let (mut t, bank, _) = filled();
+    let project = t.session.create_project("Boutique", "Le site", NOW).unwrap();
+    let (home, work) = (t.home(), t.vault("Travail"));
+    let mut add = |vault, environment, name| {
+        let new = NewSecret::new(vault, environment, name, "sk_1".into());
+        t.session.add_secret(project, new, NOW).unwrap()
+    };
+    let (key, url, old) =
+        (add(work, "production", "CLE"), add(home, "test", "URL"), add(work, "test", "VIEUX"));
+    t.session.trash(&[old], NOW).unwrap();
+
+    let selection = Selection { projects: [project].into(), ..Selection::default() };
+    let path = back_up(&mut t, BackupScope::Selective(Box::new(selection)));
+    let mut new = session();
+    let report = restore(&mut new, &path, Strategy::Merge, later(9));
+    assert!(report.verified && report.changes.dangling.is_empty());
+    let shown = new.session.projects().unwrap().remove(0);
+    assert_eq!((shown.id, shown.name.as_str(), shown.description.as_str()), (project, "Boutique", "Le site"));
+    for (id, name, variable) in [(key, "production", "CLE"), (url, "test", "URL")] {
+        let environment = Environment { project, name };
+        let secrets = new.session.environment_secrets(environment, 14, NOW).unwrap();
+        assert_eq!(
+            secrets.iter().map(|s| (s.item.id, s.name.as_str())).collect::<Vec<_>>(),
+            [(id, variable)]
+        );
+        let Payload::ApiSecret(secret) = new.session.item(id).unwrap().payload else { panic!("type") };
+        assert_eq!(secret.value.expose(), "sk_1");
+    }
+    assert!(new.session.item(old).unwrap().trashed_at.is_some());
     assert_eq!(code(new.session.item(bank)), ErrorCode::NotFound);
 }
 

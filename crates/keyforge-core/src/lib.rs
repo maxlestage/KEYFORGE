@@ -7,7 +7,7 @@
 //! |---|---|
 //! | `session` | créer, ouvrir, fermer, renouveler les clés, vérifier |
 //! | `change` | la transaction qui porte aussi le journal |
-//! | `vaults`, `items`, `codes` | coffres, entrées, codes de validation et de secours |
+//! | `vaults`, `items`, `labels`, `codes` | coffres, entrées, dossiers et étiquettes, codes de validation et de secours |
 //! | `sync`, `preferences` | la fusion avec le trousseau iCloud, et les réglages partagés |
 //! | les autres | un module de KeyForge chacun |
 //!
@@ -25,6 +25,7 @@ mod documents;
 mod error;
 mod identities;
 mod items;
+mod labels;
 mod migration;
 mod preferences;
 mod privacy;
@@ -59,6 +60,7 @@ pub use identities::{
     signing_key_fingerprint,
 };
 pub use items::{ItemQuery, ItemSort};
+pub use labels::LabelSummary;
 pub use migration::{MigrationReport, UnreadableV1Source, V1Source, V1Sources, unreadable_v1_sources};
 pub use preferences::Preference;
 pub use privacy::{read_policy, write_policy};

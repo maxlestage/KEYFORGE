@@ -4,8 +4,8 @@
 use crate::error::Result;
 use crate::guard::{Slot, contain};
 use crate::items::{
-    Item, ItemFilter, ItemQuery, ItemSummary, RevisionSummary, SaveOutcome, ValidationCode, VaultDetails,
-    VaultSummary,
+    Item, ItemFilter, ItemQuery, ItemSummary, LabelSummary, RevisionSummary, SaveOutcome, ValidationCode,
+    VaultDetails, VaultSummary,
 };
 use crate::types::{Count, FilePath, Id, Millis, SecretBytes, SecretString, now};
 use keyforge_core::{CoreError, Session, Tracker};
@@ -217,7 +217,11 @@ impl KeyForgeSession {
         self.call(|session, _| session.key_dates())
     }
 
-    /// Remplace les trois clés. `keys` doit être **déjà** rangé ; les anciennes ne se jettent
+    /// Remplace les trois clés, sans changer les clés de données : une ancienne clé et une ancienne copie de
+    /// la base les livrent encore. Si l'une a pu fuiter, `rotateDataKeys` ensuite. Dans les deux cas finir
+    /// par `compact` : la base garde un temps, dans sa place libre, ce qui vient d'y être remplacé.
+    ///
+    /// `keys` doit être **déjà** rangé ; les anciennes ne se jettent
     /// qu'après un succès. En erreur, garder les deux séries et essayer les anciennes puis les
     /// nouvelles à la prochaine ouverture.
     ///
@@ -227,7 +231,7 @@ impl KeyForgeSession {
     }
 
     /// Renouvelle les clés de données et rescelle chaque enregistrement. Les clés de la session ne
-    /// changent pas.
+    /// changent pas. Finir par `compact`.
     pub fn rotate_data_keys(&self) -> Result<()> {
         self.call(|session, now| session.rotate_data_keys(now))
     }
@@ -384,7 +388,46 @@ impl KeyForgeSession {
         self.call(|session, now| session.remove_tag(&ids, &tag, now))
     }
 
-    /// Copie une entrée, sans son historique ; rend l'identifiant de la copie.
+    /// Les dossiers, chacun suivi de ses sous-dossiers, et leurs nombres d'entrées, sous-dossiers compris.
+    /// Tous les coffres, archives et corbeille comprises.
+    pub fn folder_summaries(&self) -> Result<Vec<LabelSummary>> {
+        self.call(|session, _| session.folder_summaries())
+    }
+
+    /// Les étiquettes, par ordre alphabétique, et leurs nombres d'entrées. Tous les coffres, archives et
+    /// corbeille comprises.
+    pub fn tag_summaries(&self) -> Result<Vec<LabelSummary>> {
+        self.call(|session, _| session.tag_summaries())
+    }
+
+    /// Renomme un dossier dans tous les coffres : entrées et sous-dossiers suivent, archives et corbeille
+    /// comprises. `new_name` est un chemin entier ; vide, tout remonte à la racine ; s'il existe déjà, les
+    /// deux dossiers sont réunis. Ne crée pas de version. Rend le nombre d'entrées changées, 0 si le
+    /// dossier n'existe pas.
+    pub fn rename_folder(&self, folder: String, new_name: String) -> Result<Count> {
+        self.call(|session, now| session.rename_folder(&folder, &new_name, now))
+    }
+
+    /// Supprime un dossier, pas ce qu'il contient : entrées et sous-dossiers remontent dans celui
+    /// d'au-dessus. Ne crée pas de version.
+    pub fn delete_folder(&self, folder: String) -> Result<Count> {
+        self.call(|session, now| session.delete_folder(&folder, now))
+    }
+
+    /// Renomme une étiquette dans tous les coffres, archives et corbeille comprises ; si `new_name` existe
+    /// déjà, les deux sont réunies ; vide, `invalid`. Ne crée pas de version.
+    pub fn rename_tag(&self, tag: String, new_name: String) -> Result<Count> {
+        self.call(|session, now| session.rename_tag(&tag, &new_name, now))
+    }
+
+    /// Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
+    /// Chacune garde sa version d'avant.
+    pub fn delete_tag(&self, tag: String) -> Result<Count> {
+        self.call(|session, now| session.delete_tag(&tag, now))
+    }
+
+    /// Copie une entrée, sans son historique ; rend l'identifiant de la copie. Celle d'un secret de
+    /// développement est hors du projet : à rattacher avec `assignSecret`, sous un autre nom.
     pub fn duplicate(&self, id: Id) -> Result<Id> {
         self.call(|session, now| session.duplicate(id, now))
     }

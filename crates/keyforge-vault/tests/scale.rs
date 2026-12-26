@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use keyforge_domain::Item;
+use keyforge_domain::{Item, Otp, Payload};
 use keyforge_storage::Store;
 use keyforge_testkit::{NOW, login};
 use keyforge_vault::*;
@@ -33,6 +33,11 @@ fn cinq_mille_entrees() {
             let site = format!("https://service-{i}.exemple.fr");
             let mut item = login(home, &format!("Compte n° {i} é"), &format!("ada{i}"), "s3cret", &site);
             item.tags = vec![format!("lot {}", i % 50)];
+            // Une sur dix est un code de validation : son lien se lit à l'ouverture.
+            if i % 10 == 0 {
+                let uri = format!("otpauth://totp/Service:ada{i}%40exemple.fr?secret=JBSWY3DPEHPK3PXP");
+                item.payload = Payload::Otp(Otp { uri: uri.into() });
+            }
             item
         })
         .collect();

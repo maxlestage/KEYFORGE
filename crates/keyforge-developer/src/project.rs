@@ -1,4 +1,4 @@
-use crate::{DeveloperError, Result, is_valid_key};
+use crate::{DeveloperError, Result, check_period, is_valid_key};
 use keyforge_domain::{ApiSecret, Id, Item, Millis, Payload, Project, SecretString};
 
 /// Les environnements d'un projet neuf.
@@ -180,10 +180,22 @@ pub struct NewSecret<'a> {
     pub service: &'a str,
     /// La valeur.
     pub value: SecretString,
+    /// L'échéance que le service a donnée à cette valeur.
+    pub expires_at: Option<Millis>,
+    /// Tous les combien de jours le renouveler.
+    pub rotate_every_days: Option<u32>,
+}
+
+impl<'a> NewSecret<'a> {
+    /// Un secret sans service, ni échéance, ni rythme.
+    pub fn new(vault: Id, environment: &'a str, name: &'a str, value: SecretString) -> Self {
+        NewSecret { vault, environment, name, service: "", value, expires_at: None, rotate_every_days: None }
+    }
 }
 
 /// Une entrée neuve pour ce projet. `items` sert à refuser un nom déjà pris dans
-/// l'environnement.
+/// l'environnement. Une échéance passée ou une période hors bornes est refusée, comme au
+/// renouvellement.
 pub fn new_secret(project: &Project, items: &[Item], new: NewSecret<'_>, now: Millis) -> Result<Item> {
     check_environment(project, new.environment)?;
     if secrets_in(items, project.id, new.environment).iter().any(|(_, s)| s.name == new.name) {
@@ -196,6 +208,10 @@ pub(crate) fn build_secret(project: Id, new: NewSecret<'_>, now: Millis) -> Resu
     if !is_valid_key(new.name) {
         return Err(DeveloperError::InvalidKey);
     }
+    check_period(new.rotate_every_days)?;
+    if new.expires_at.is_some_and(|at| at <= now) {
+        return Err(DeveloperError::PastExpiry);
+    }
     let secret = ApiSecret {
         name: new.name.to_owned(),
         value: new.value,
@@ -203,9 +219,10 @@ pub(crate) fn build_secret(project: Id, new: NewSecret<'_>, now: Millis) -> Resu
         project: Some(project),
         environment: new.environment.to_owned(),
         rotated_at: None,
-        rotate_every_days: None,
+        rotate_every_days: new.rotate_every_days,
     };
-    let item = Item::new(new.vault, new.name, Payload::ApiSecret(secret), now);
+    let mut item = Item::new(new.vault, new.name, Payload::ApiSecret(secret), now);
+    item.expires_at = new.expires_at;
     item.validate()?;
     Ok(item)
 }
@@ -213,12 +230,12 @@ pub(crate) fn build_secret(project: Id, new: NewSecret<'_>, now: Millis) -> Resu
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::{MAX_ROTATION_DAYS, next_rotation};
     use keyforge_domain::DomainError;
     use keyforge_testkit::{NOW, note};
 
     pub(crate) fn secret(project: &Project, environment: &str, name: &str, value: &str) -> Item {
-        let new =
-            NewSecret { vault: Id::from_bytes([1; 16]), environment, name, service: "", value: value.into() };
+        let new = NewSecret::new(Id::from_bytes([1; 16]), environment, name, value.into());
         build_secret(project.id, new, NOW).unwrap()
     }
 
@@ -276,11 +293,8 @@ pub(crate) mod tests {
         let project = new_project("Boutique", NOW).unwrap();
         let items = [secret(&project, "test", "API_KEY", "x")];
         let new = |environment, name| NewSecret {
-            vault: Id::random(),
-            environment,
-            name,
             service: "Stripe",
-            value: "valeur".into(),
+            ..NewSecret::new(Id::random(), environment, name, "valeur".into())
         };
         let item = new_secret(&project, &items, new("production", "API_KEY"), NOW).unwrap();
         assert_eq!(item.title, "API_KEY");
@@ -291,6 +305,25 @@ pub(crate) mod tests {
             (new("test", "clé"), DeveloperError::InvalidKey),
         ] {
             assert_eq!(new_secret(&project, &items, new, NOW), Err(error));
+        }
+    }
+
+    #[test]
+    fn echeance_et_rythme_des_l_ajout() {
+        let project = new_project("Boutique", NOW).unwrap();
+        let add = |expires_at, rotate_every_days| {
+            let new = NewSecret::new(Id::random(), "test", "JETON", "valeur".into());
+            let new = NewSecret { expires_at, rotate_every_days, ..new };
+            new_secret(&project, &[], new, NOW)
+        };
+        let (soon, late) = (NOW.plus_days(20), NOW.plus_days(90));
+        assert_eq!(next_rotation(&add(None, None).unwrap()), None);
+        assert_eq!(next_rotation(&add(Some(soon), None).unwrap()), Some(soon));
+        assert_eq!(next_rotation(&add(None, Some(90)).unwrap()), Some(late));
+        assert_eq!(next_rotation(&add(Some(soon), Some(90)).unwrap()), Some(soon), "la plus proche");
+        assert_eq!(add(Some(NOW), None), Err(DeveloperError::PastExpiry));
+        for days in [0, MAX_ROTATION_DAYS + 1] {
+            assert_eq!(add(None, Some(days)), Err(DeveloperError::InvalidPeriod));
         }
     }
 

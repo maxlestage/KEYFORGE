@@ -11,6 +11,21 @@ import Foundation
     try equal(groupedCode(code: "123456").value.filter(\.isNumber), "123456")
     try fails(.invalid) { try readOtp(text: "pas un code !") }
 
+    // Une clé nue, et ses paramètres donnés à côté par le site.
+    let key: SecretString = "gezd gnbv gy3t qojq gezd gnbv gy3t qojq"
+    let link = try otpLink(
+        secret: key, algorithm: .sha256, kind: .totp(period: 60), digits: 8, issuer: "Banque", account: "ada")
+    let typed = try readOtp(text: link)
+    try equal(typed.uri, link)
+    try check(typed.algorithm == "SHA256" && typed.digits == 8 && typed.period == 60)
+    try check(typed.issuer == "Banque" && typed.account == "ada")
+    let counting = try otpLink(secret: key, algorithm: .sha1, kind: .hotp(counter: 7))
+    try check(try readOtp(text: counting).period == nil && readOtp(text: counting).digits == 6)
+    try check(counting.value.contains("counter=7"))
+    try fails(.invalid) { try otpLink(secret: link, algorithm: .sha1, kind: .totp(period: 30)) }
+    try fails(.invalid) { try otpLink(secret: key, algorithm: .sha1, kind: .totp(period: 301)) }
+    try fails(.invalid) { try otpLink(secret: key, algorithm: .sha1, kind: .totp(period: 30), digits: 9) }
+
     let session = try workspace.session()
     let id = try session.add("Exemple", Login(username: "ada", password: "x", otp: uri))
     guard case .timed(let code, let remaining, let period) = try session.code(id: id) else {

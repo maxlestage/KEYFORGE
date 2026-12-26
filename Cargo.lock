@@ -1015,6 +1015,7 @@ version = "2.0.0"
 dependencies = [
  "keyforge-auth",
  "keyforge-core",
+ "keyforge-memwatch",
  "keyforge-testkit",
  "tempfile",
  "thiserror",
@@ -1113,6 +1114,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyforge-memwatch"
+version = "2.0.0"
+
+[[package]]
 name = "keyforge-privacy"
 version = "2.0.0"
 dependencies = [
@@ -1204,6 +1209,7 @@ dependencies = [
 name = "keyforge-vault"
 version = "2.0.0"
 dependencies = [
+ "keyforge-auth",
  "keyforge-crypto",
  "keyforge-domain",
  "keyforge-storage",

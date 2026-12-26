@@ -323,7 +323,11 @@ impl Session {
     /// essayer les anciennes puis les nouvelles : celle qui ouvre est la bonne.
     ///
     /// Avant : verser les dépôts du remplissage automatique, scellés par l'ancienne clé. Après :
-    /// refaire l'instantané.
+    /// refaire l'instantané, puis [`Session::compact`], car la base garde un temps, dans sa place
+    /// libre, les clés de données sous leur ancienne enveloppe.
+    ///
+    /// Les clés de données, elles, ne changent pas : une ancienne clé et une ancienne copie de la
+    /// base les livrent encore. Si l'une a pu fuiter, [`Session::rotate_data_keys`] aussi.
     pub fn rotate_keys(&mut self, new: &SessionKeys, now: Millis) -> Result<()> {
         new.check()?;
         let masters = new.masters();

@@ -1,0 +1,22 @@
+[package]
+name = "keyforge-memwatch"
+description = "Un allocateur témoin : voit ce que contient la mémoire rendue. Tests seulement."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# Les règles de l'espace de travail, à une près : un allocateur ne s'écrit pas sans `unsafe`. Aucune
+# autre crate n'y a droit, et celle-ci n'entre pas dans l'app.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "warn"
+undocumented_unsafe_blocks = "deny"

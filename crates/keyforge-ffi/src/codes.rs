@@ -5,7 +5,36 @@ use crate::error::Result;
 use crate::guard::contain;
 use crate::items::ValidationCode;
 use crate::types::{Count, SecretString, now};
-use keyforge_auth::{AuthError, CodeFormat, Otp, OtpKind};
+use keyforge_auth::{AuthError, CodeFormat, Otp};
+
+pub(crate) use keyforge_auth::OtpKind;
+pub(crate) type OtpAlgorithm = keyforge_auth::Algorithm;
+
+/// L'algorithme d'un code de validation. SHA-1 si le site ne dit rien.
+#[uniffi::remote(Enum)]
+pub enum OtpAlgorithm {
+    /// SHA-1, le défaut.
+    Sha1,
+    /// SHA-256.
+    Sha256,
+    /// SHA-512.
+    Sha512,
+}
+
+/// Ce qui fait changer un code de validation.
+#[uniffi::remote(Enum)]
+pub enum OtpKind {
+    /// L'heure (TOTP).
+    Totp {
+        /// La durée d'un code, en secondes (5 à 300 ; 30 si le site ne dit rien).
+        period: u32,
+    },
+    /// Un compteur (HOTP).
+    Hotp {
+        /// Le compteur du prochain code (0 si le site ne dit rien).
+        counter: u64,
+    },
+}
 
 /// Un générateur de codes lu d'un lien ou d'un secret.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -44,6 +73,24 @@ impl From<&Otp> for OtpDetails {
 #[uniffi::export]
 pub fn read_otp(text: SecretString) -> Result<OtpDetails> {
     Ok(contain(|| Ok(OtpDetails::from(&Otp::parse(text.expose())?)))?)
+}
+
+/// Le lien `otpauth://` complet d'une clé en base32 dont le site donne les autres paramètres à côté :
+/// à ranger dans l'entrée à la place de la clé. `digits` : 6 à 8. `invalid` si la clé n'en est pas une
+/// (un lien déjà complet compris) ou si un paramètre est hors bornes.
+#[uniffi::export(default(digits = 6, issuer = "", account = ""))]
+pub fn otp_link(
+    secret: SecretString,
+    algorithm: OtpAlgorithm,
+    kind: OtpKind,
+    digits: u8,
+    issuer: String,
+    account: String,
+) -> Result<SecretString> {
+    Ok(contain(|| {
+        let format = CodeFormat::Decimal { digits };
+        Ok(Otp::from_key(secret.expose(), algorithm, format, kind, &issuer, &account)?.uri())
+    })?)
 }
 
 /// Le code d'un générateur qui n'est pas dans le coffre, en ce moment. `onDemand` pour un code à

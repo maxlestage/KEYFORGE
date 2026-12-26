@@ -1625,13 +1625,26 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func createVault(details: VaultDetails) throws  -> Id
 
     /**
+     * Supprime un dossier, pas ce qu'il contient : entrées et sous-dossiers remontent dans celui
+     * d'au-dessus. Ne crée pas de version.
+     */
+    func deleteFolder(folder: String) throws  -> Count
+
+    /**
+     * Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
+     * Chacune garde sa version d'avant.
+     */
+    func deleteTag(tag: String) throws  -> Count
+
+    /**
      * Supprime un coffre et **tout** son contenu, après confirmation ; rend le nombre d'entrées
      * effacées. Le dernier coffre est refusé.
      */
     func deleteVault(id: Id) throws  -> UInt64
 
     /**
-     * Copie une entrée, sans son historique ; rend l'identifiant de la copie.
+     * Copie une entrée, sans son historique ; rend l'identifiant de la copie. Celle d'un secret de
+     * développement est hors du projet : à rattacher avec `assignSecret`, sous un autre nom.
      */
     func duplicate(id: Id) throws  -> Id
 
@@ -1639,6 +1652,12 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Vide la corbeille d'un coffre, ou de tous, après confirmation.
      */
     func emptyTrash(vault: Id?) throws  -> Count
+
+    /**
+     * Les dossiers, chacun suivi de ses sous-dossiers, et leurs nombres d'entrées, sous-dossiers compris.
+     * Tous les coffres, archives et corbeille comprises.
+     */
+    func folderSummaries() throws  -> [LabelSummary]
 
     /**
      * Les dossiers des entrées qui passent le filtre, triés, sans doublon.
@@ -1729,6 +1748,20 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func removeTag(ids: [Id], tag: String) throws  -> Count
 
     /**
+     * Renomme un dossier dans tous les coffres : entrées et sous-dossiers suivent, archives et corbeille
+     * comprises. `new_name` est un chemin entier ; vide, tout remonte à la racine ; s'il existe déjà, les
+     * deux dossiers sont réunis. Ne crée pas de version. Rend le nombre d'entrées changées, 0 si le
+     * dossier n'existe pas.
+     */
+    func renameFolder(folder: String, newName: String) throws  -> Count
+
+    /**
+     * Renomme une étiquette dans tous les coffres, archives et corbeille comprises ; si `new_name` existe
+     * déjà, les deux sont réunies ; vide, `invalid`. Ne crée pas de version.
+     */
+    func renameTag(tag: String, newName: String) throws  -> Count
+
+    /**
      * Renomme un coffre.
      */
     func renameVault(id: Id, name: String) throws
@@ -1755,12 +1788,16 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
 
     /**
      * Renouvelle les clés de données et rescelle chaque enregistrement. Les clés de la session ne
-     * changent pas.
+     * changent pas. Finir par `compact`.
      */
     func rotateDataKeys() throws
 
     /**
-     * Remplace les trois clés. `keys` doit être **déjà** rangé ; les anciennes ne se jettent
+     * Remplace les trois clés, sans changer les clés de données : une ancienne clé et une ancienne copie de
+     * la base les livrent encore. Si l'une a pu fuiter, `rotateDataKeys` ensuite. Dans les deux cas finir
+     * par `compact` : la base garde un temps, dans sa place libre, ce qui vient d'y être remplacé.
+     *
+     * `keys` doit être **déjà** rangé ; les anciennes ne se jettent
      * qu'après un succès. En erreur, garder les deux séries et essayer les anciennes puis les
      * nouvelles à la prochaine ouverture.
      *
@@ -1795,6 +1832,12 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Range des entrées dans un dossier (vide : à la racine).
      */
     func setFolder(ids: [Id], folder: String) throws  -> Count
+
+    /**
+     * Les étiquettes, par ordre alphabétique, et leurs nombres d'entrées. Tous les coffres, archives et
+     * corbeille comprises.
+     */
+    func tagSummaries() throws  -> [LabelSummary]
 
     /**
      * Les étiquettes des entrées qui passent le filtre, triées, sans doublon.
@@ -3152,6 +3195,34 @@ open func createVault(details: VaultDetails)throws  -> Id  {
 }
 
     /**
+     * Supprime un dossier, pas ce qu'il contient : entrées et sous-dossiers remontent dans celui
+     * d'au-dessus. Ne crée pas de version.
+     */
+open func deleteFolder(folder: String)throws  -> Count  {
+    return try  FfiConverterTypeCount_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_delete_folder(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(folder),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Retire une étiquette de toutes les entrées, dans tous les coffres, archives et corbeille comprises.
+     * Chacune garde sa version d'avant.
+     */
+open func deleteTag(tag: String)throws  -> Count  {
+    return try  FfiConverterTypeCount_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_delete_tag(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(tag),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Supprime un coffre et **tout** son contenu, après confirmation ; rend le nombre d'entrées
      * effacées. Le dernier coffre est refusé.
      */
@@ -3166,7 +3237,8 @@ open func deleteVault(id: Id)throws  -> UInt64  {
 }
 
     /**
-     * Copie une entrée, sans son historique ; rend l'identifiant de la copie.
+     * Copie une entrée, sans son historique ; rend l'identifiant de la copie. Celle d'un secret de
+     * développement est hors du projet : à rattacher avec `assignSecret`, sous un autre nom.
      */
 open func duplicate(id: Id)throws  -> Id  {
     return try  FfiConverterTypeId_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -3187,6 +3259,19 @@ open func emptyTrash(vault: Id?)throws  -> Count  {
     uniffi_keyforge_ffi_fn_method_keyforgesession_empty_trash(
             self.uniffiCloneHandle(),
         FfiConverterOptionTypeId.lower(vault),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Les dossiers, chacun suivi de ses sous-dossiers, et leurs nombres d'entrées, sous-dossiers compris.
+     * Tous les coffres, archives et corbeille comprises.
+     */
+open func folderSummaries()throws  -> [LabelSummary]  {
+    return try  FfiConverterSequenceTypeLabelSummary.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_folder_summaries(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -3395,6 +3480,38 @@ open func removeTag(ids: [Id], tag: String)throws  -> Count  {
 }
 
     /**
+     * Renomme un dossier dans tous les coffres : entrées et sous-dossiers suivent, archives et corbeille
+     * comprises. `new_name` est un chemin entier ; vide, tout remonte à la racine ; s'il existe déjà, les
+     * deux dossiers sont réunis. Ne crée pas de version. Rend le nombre d'entrées changées, 0 si le
+     * dossier n'existe pas.
+     */
+open func renameFolder(folder: String, newName: String)throws  -> Count  {
+    return try  FfiConverterTypeCount_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_rename_folder(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(folder),
+        FfiConverterString.lower(newName),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Renomme une étiquette dans tous les coffres, archives et corbeille comprises ; si `new_name` existe
+     * déjà, les deux sont réunies ; vide, `invalid`. Ne crée pas de version.
+     */
+open func renameTag(tag: String, newName: String)throws  -> Count  {
+    return try  FfiConverterTypeCount_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_rename_tag(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(tag),
+        FfiConverterString.lower(newName),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Renomme un coffre.
      */
 open func renameVault(id: Id, name: String)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -3461,7 +3578,7 @@ open func revisions(id: Id)throws  -> [RevisionSummary]  {
 
     /**
      * Renouvelle les clés de données et rescelle chaque enregistrement. Les clés de la session ne
-     * changent pas.
+     * changent pas. Finir par `compact`.
      */
 open func rotateDataKeys()throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
@@ -3472,7 +3589,11 @@ open func rotateDataKeys()throws   {try rustCallWithError(FfiConverterTypeKeyFor
 }
 
     /**
-     * Remplace les trois clés. `keys` doit être **déjà** rangé ; les anciennes ne se jettent
+     * Remplace les trois clés, sans changer les clés de données : une ancienne clé et une ancienne copie de
+     * la base les livrent encore. Si l'une a pu fuiter, `rotateDataKeys` ensuite. Dans les deux cas finir
+     * par `compact` : la base garde un temps, dans sa place libre, ce qui vient d'y être remplacé.
+     *
+     * `keys` doit être **déjà** rangé ; les anciennes ne se jettent
      * qu'après un succès. En erreur, garder les deux séries et essayer les anciennes puis les
      * nouvelles à la prochaine ouverture.
      *
@@ -3554,6 +3675,19 @@ open func setFolder(ids: [Id], folder: String)throws  -> Count  {
             self.uniffiCloneHandle(),
         FfiConverterSequenceTypeId.lower(ids),
         FfiConverterString.lower(folder),uniffiCallStatus
+    )
+})
+}
+
+    /**
+     * Les étiquettes, par ordre alphabétique, et leurs nombres d'entrées. Tous les coffres, archives et
+     * corbeille comprises.
+     */
+open func tagSummaries()throws  -> [LabelSummary]  {
+    return try  FfiConverterSequenceTypeLabelSummary.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_tag_summaries(
+            self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
 }
@@ -5818,7 +5952,7 @@ public struct BackupSelection: Equatable, Hashable {
      */
     public var contacts: Set<Id>
     /**
-     * Des projets.
+     * Des projets, avec leurs secrets, corbeille et archives comprises.
      */
     public var projects: Set<Id>
     /**
@@ -5842,7 +5976,7 @@ public struct BackupSelection: Equatable, Hashable {
          * Des contacts.
          */contacts: Set<Id> = Set(),
         /**
-         * Des projets.
+         * Des projets, avec leurs secrets, corbeille et archives comprises.
          */projects: Set<Id> = Set(),
         /**
          * Les réglages.
@@ -9419,8 +9553,8 @@ public struct ItemQuery: Equatable, Hashable {
      */
     public var sort: ItemSort
     /**
-     * Un texte cherché dans les titres, sites, identifiants, étiquettes et dossiers, jamais dans
-     * les secrets. Vide : tout.
+     * Un texte cherché dans ce que montrent les listes (titres, sites, identifiants, comptes,
+     * titulaires), les étiquettes et les dossiers, jamais dans les secrets. Vide : tout.
      */
     public var text: String
     /**
@@ -9438,8 +9572,8 @@ public struct ItemQuery: Equatable, Hashable {
          * L'ordre.
          */sort: ItemSort,
         /**
-         * Un texte cherché dans les titres, sites, identifiants, étiquettes et dossiers, jamais dans
-         * les secrets. Vide : tout.
+         * Un texte cherché dans ce que montrent les listes (titres, sites, identifiants, comptes,
+         * titulaires), les étiquettes et les dossiers, jamais dans les secrets. Vide : tout.
          */text: String = "",
         /**
          * Seulement celles qui portent un code de validation.
@@ -10549,6 +10683,95 @@ public func FfiConverterTypeKindCount_lift(_ buf: RustBuffer) throws -> KindCoun
 
 
 /**
+ * Un dossier ou une étiquette, et les entrées qui y sont, tous coffres confondus.
+ */
+public struct LabelSummary: Equatable, Hashable {
+    /**
+     * L'étiquette, ou le chemin du dossier (`Travail/Clients`), dans sa forme la plus courante.
+     */
+    public var name: String
+    /**
+     * Les entrées en usage.
+     */
+    public var active: Count
+    /**
+     * Les entrées archivées.
+     */
+    public var archived: Count
+    /**
+     * Les entrées à la corbeille.
+     */
+    public var trashed: Count
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * L'étiquette, ou le chemin du dossier (`Travail/Clients`), dans sa forme la plus courante.
+         */name: String,
+        /**
+         * Les entrées en usage.
+         */active: Count,
+        /**
+         * Les entrées archivées.
+         */archived: Count,
+        /**
+         * Les entrées à la corbeille.
+         */trashed: Count) {
+        self.name = name
+        self.active = active
+        self.archived = archived
+        self.trashed = trashed
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LabelSummary: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLabelSummary: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LabelSummary {
+        return
+            try LabelSummary(
+                name: FfiConverterString.read(from: &buf),
+                active: FfiConverterTypeCount.read(from: &buf),
+                archived: FfiConverterTypeCount.read(from: &buf),
+                trashed: FfiConverterTypeCount.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LabelSummary, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterTypeCount.write(value.active, into: &buf)
+        FfiConverterTypeCount.write(value.archived, into: &buf)
+        FfiConverterTypeCount.write(value.trashed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabelSummary_lift(_ buf: RustBuffer) throws -> LabelSummary {
+    return try FfiConverterTypeLabelSummary.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLabelSummary_lower(_ value: LabelSummary) -> RustBuffer {
+    return FfiConverterTypeLabelSummary.lower(value)
+}
+
+
+/**
  * La comparaison à une liste de fuites.
  */
 public struct LeakReport: Equatable, Hashable {
@@ -11249,6 +11472,14 @@ public struct NewSecret: Equatable, Hashable {
      * Le service qui l'a émis.
      */
     public var service: String
+    /**
+     * L'échéance que le service a donnée à cette valeur ; `invalid` si elle est passée.
+     */
+    public var expiresAt: Millis?
+    /**
+     * Tous les combien de jours le renouveler (de 1 à 3 650 ; `nil` : jamais).
+     */
+    public var rotateEveryDays: UInt32?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -11267,12 +11498,20 @@ public struct NewSecret: Equatable, Hashable {
          */value: SecretString,
         /**
          * Le service qui l'a émis.
-         */service: String = "") {
+         */service: String = "",
+        /**
+         * L'échéance que le service a donnée à cette valeur ; `invalid` si elle est passée.
+         */expiresAt: Millis? = nil,
+        /**
+         * Tous les combien de jours le renouveler (de 1 à 3 650 ; `nil` : jamais).
+         */rotateEveryDays: UInt32? = nil) {
         self.vault = vault
         self.environment = environment
         self.name = name
         self.value = value
         self.service = service
+        self.expiresAt = expiresAt
+        self.rotateEveryDays = rotateEveryDays
     }
 
 
@@ -11295,7 +11534,9 @@ public struct FfiConverterTypeNewSecret: FfiConverterRustBuffer {
                 environment: FfiConverterString.read(from: &buf),
                 name: FfiConverterString.read(from: &buf),
                 value: FfiConverterTypeSecretString.read(from: &buf),
-                service: FfiConverterString.read(from: &buf)
+                service: FfiConverterString.read(from: &buf),
+                expiresAt: FfiConverterOptionTypeMillis.read(from: &buf),
+                rotateEveryDays: FfiConverterOptionUInt32.read(from: &buf)
         )
     }
 
@@ -11305,6 +11546,8 @@ public struct FfiConverterTypeNewSecret: FfiConverterRustBuffer {
         FfiConverterString.write(value.name, into: &buf)
         FfiConverterTypeSecretString.write(value.value, into: &buf)
         FfiConverterString.write(value.service, into: &buf)
+        FfiConverterOptionTypeMillis.write(value.expiresAt, into: &buf)
+        FfiConverterOptionUInt32.write(value.rotateEveryDays, into: &buf)
     }
 }
 
@@ -21027,6 +21270,178 @@ public func FfiConverterTypeOperationStep_lift(_ buf: RustBuffer) throws -> Oper
 
 
 /**
+ * L'algorithme d'un code de validation. SHA-1 si le site ne dit rien.
+ */
+
+public enum OtpAlgorithm: Equatable, Hashable, CaseIterable {
+
+    /**
+     * SHA-1, le défaut.
+     */
+    case sha1
+    /**
+     * SHA-256.
+     */
+    case sha256
+    /**
+     * SHA-512.
+     */
+    case sha512
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OtpAlgorithm: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOtpAlgorithm: FfiConverterRustBuffer {
+    typealias SwiftType = OtpAlgorithm
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OtpAlgorithm {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .sha1
+
+        case 2: return .sha256
+
+        case 3: return .sha512
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OtpAlgorithm, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .sha1:
+            writeInt(&buf, Int32(1))
+
+
+        case .sha256:
+            writeInt(&buf, Int32(2))
+
+
+        case .sha512:
+            writeInt(&buf, Int32(3))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtpAlgorithm_lift(_ buf: RustBuffer) throws -> OtpAlgorithm {
+    return try FfiConverterTypeOtpAlgorithm.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOtpAlgorithm_lower(_ value: OtpAlgorithm) -> RustBuffer {
+    return FfiConverterTypeOtpAlgorithm.lower(value)
+}
+
+
+
+/**
+ * Ce qui fait changer un code de validation.
+ */
+
+public enum OtpKind: Equatable, Hashable {
+
+    /**
+     * L'heure (TOTP).
+     */
+    case totp(
+        /**
+         * La durée d'un code, en secondes (5 à 300 ; 30 si le site ne dit rien).
+         */period: UInt32
+    )
+    /**
+     * Un compteur (HOTP).
+     */
+    case hotp(
+        /**
+         * Le compteur du prochain code (0 si le site ne dit rien).
+         */counter: UInt64
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension OtpKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeOtpKind: FfiConverterRustBuffer {
+    typealias SwiftType = OtpKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> OtpKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .totp(period: try FfiConverterUInt32.read(from: &buf)
+        )
+
+        case 2: return .hotp(counter: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: OtpKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case let .totp(period):
+            writeInt(&buf, Int32(1))
+            FfiConverterUInt32.write(period, into: &buf)
+
+
+        case let .hotp(counter):
+            writeInt(&buf, Int32(2))
+            FfiConverterUInt64.write(counter, into: &buf)
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeOtpKind_lift(_ buf: RustBuffer) throws -> OtpKind {
+    return try FfiConverterTypeOtpKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeOtpKind_lower(_ value: OtpKind) -> RustBuffer {
+    return FfiConverterTypeOtpKind.lower(value)
+}
+
+
+
+/**
  * Ce que coûte la phrase, donc à qui voudrait la deviner.
  */
 
@@ -25869,6 +26284,31 @@ fileprivate struct FfiConverterSequenceTypeKindCount: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeLabelSummary: FfiConverterRustBuffer {
+    typealias SwiftType = [LabelSummary]
+
+    public static func write(_ value: [LabelSummary], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLabelSummary.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LabelSummary] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LabelSummary]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLabelSummary.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeLeakedPassword: FfiConverterRustBuffer {
     typealias SwiftType = [LeakedPassword]
 
@@ -27078,6 +27518,24 @@ public func otpCode(text: SecretString)throws  -> ValidationCode  {
 })
 }
 /**
+ * Le lien `otpauth://` complet d'une clé en base32 dont le site donne les autres paramètres à côté :
+ * à ranger dans l'entrée à la place de la clé. `digits` : 6 à 8. `invalid` si la clé n'en est pas une
+ * (un lien déjà complet compris) ou si un paramètre est hors bornes.
+ */
+public func otpLink(secret: SecretString, algorithm: OtpAlgorithm, kind: OtpKind, digits: UInt8 = UInt8(6), issuer: String = "", account: String = "")throws  -> SecretString  {
+    return try  FfiConverterTypeSecretString_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_func_otp_link(
+        FfiConverterTypeSecretString_lower(secret),
+        FfiConverterTypeOtpAlgorithm_lower(algorithm),
+        FfiConverterTypeOtpKind_lower(kind),
+        FfiConverterUInt8.lower(digits),
+        FfiConverterString.lower(issuer),
+        FfiConverterString.lower(account),uniffiCallStatus
+    )
+})
+}
+/**
  * Lit un lien `otpauth://` ou `steam://`, ou un secret en base32 saisi à la main.
  */
 public func readOtp(text: SecretString)throws  -> OtpDetails  {
@@ -27491,6 +27949,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_func_otp_code() != 1804) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_func_otp_link() != 10810) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_func_read_otp() != 40963) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27857,13 +28318,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_create_vault() != 37056) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_folder() != 6866) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_tag() != 25415) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_delete_vault() != 24986) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_duplicate() != 53403) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_duplicate() != 4643) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_empty_trash() != 62689) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_folder_summaries() != 7360) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_folders() != 52927) {
@@ -27911,6 +28381,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_remove_tag() != 38241) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rename_folder() != 21379) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rename_tag() != 10681) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rename_vault() != 43095) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -27926,10 +28402,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_revisions() != 5239) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rotate_data_keys() != 33464) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rotate_data_keys() != 64447) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rotate_keys() != 44928) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rotate_keys() != 62986) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_save_item() != 52848) {
@@ -27945,6 +28421,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_set_folder() != 6676) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_tag_summaries() != 18433) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_tags() != 17016) {

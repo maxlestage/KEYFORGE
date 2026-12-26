@@ -19,7 +19,7 @@ fn shop() -> (TestSession, Id, Id) {
 }
 
 fn add(t: &mut TestSession, project: Id, environment: &str, name: &str, value: &str) -> crate::Result<Id> {
-    let new = NewSecret { vault: t.home(), environment, name, service: "Stripe", value: value.into() };
+    let new = NewSecret { service: "Stripe", ..NewSecret::new(t.home(), environment, name, value.into()) };
     t.session.add_secret(project, new, NOW)
 }
 
@@ -249,4 +249,41 @@ fn affecter_un_secret() {
     t.session.assign_secret(secret, to(project, PRODUCTION), later(5)).unwrap();
     assert_eq!(names(&t, project, PRODUCTION), ["STRIPE_KEY"]);
     assert_eq!(value(&t, secret).value.expose(), "sk_1");
+}
+
+/// Une copie porte le même nom de variable : dans le même environnement, l'une cacherait l'autre.
+#[test]
+fn dupliquer_un_secret_le_sort_du_projet() {
+    let (mut t, project, secret) = shop();
+    let copy = t.session.duplicate(secret, later(1)).unwrap();
+    assert_eq!(names(&t, project, PRODUCTION), ["STRIPE_KEY"]);
+    let (original, copied) = (value(&t, secret), value(&t, copy));
+    assert_eq!((original.project, copied.project), (Some(project), None));
+    assert_eq!(copied, ApiSecret { project: None, ..original });
+    assert!(t.session.revisions(copy).unwrap().is_empty());
+
+    // Modifier la copie ne change pas ce que le projet exporte.
+    t.session.renew_secret(copy, "sk_copie".into(), None, later(2)).unwrap();
+    let export = t.session.export_dotenv(Environment { project, name: PRODUCTION }, later(3)).unwrap();
+    assert!(export.count == 1 && export.skipped.is_empty());
+    let back = Dotenv::parse(&fs::read_to_string(&export.path).unwrap()).unwrap();
+    assert_eq!(back.get("STRIPE_KEY").unwrap().expose(), "sk_1");
+}
+
+#[test]
+fn echeance_et_rythme_des_l_ajout() {
+    let (mut t, project, _) = shop();
+    let vault = t.home();
+    let mut add = |name, expires_at, rotate_every_days| {
+        let new = NewSecret::new(vault, PRODUCTION, name, "x".into());
+        t.session.add_secret(project, NewSecret { expires_at, rotate_every_days, ..new }, NOW)
+    };
+    let ends = NOW.plus_days(10);
+    let token = add("JETON", Some(ends), Some(90)).unwrap();
+    assert_eq!(code(add("PASSE", Some(NOW), None)), ErrorCode::Invalid);
+    assert_eq!(code(add("PASSE", None, Some(0))), ErrorCode::Invalid);
+    let due = t.session.due_secrets(14, NOW).unwrap();
+    assert_eq!(due.iter().map(|due| (due.item, due.due)).collect::<Vec<_>>(), [(token, ends)]);
+    let item = t.session.item(token).unwrap();
+    assert_eq!((item.expires_at, value(&t, token).rotate_every_days), (Some(ends), Some(90)));
 }

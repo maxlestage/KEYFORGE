@@ -142,7 +142,7 @@ fn panne_pendant_un_petit_changement() {
     let mut session = open(&tempfile::tempdir().unwrap(), &disk, &keys, None).unwrap();
     let home = session.vaults().unwrap()[0].id;
     let project = session.create_project("App", "", NOW).unwrap();
-    let new = NewSecret { vault: home, environment: "test", name: "CLE", service: "", value: "v".into() };
+    let new = NewSecret::new(home, "test", "CLE", "v".into());
     let secret = session.add_secret(project, new, NOW).unwrap();
     let codes = vec![RecoveryCode { code: "aaaa".into(), used_at: Some(NOW) }];
     let codes = Payload::Recovery(RecoveryCodes { service: String::new(), codes });

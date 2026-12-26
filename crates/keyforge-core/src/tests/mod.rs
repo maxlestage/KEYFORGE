@@ -5,6 +5,7 @@ mod documents;
 mod faults;
 mod identities;
 mod items;
+mod labels;
 mod privacy;
 mod projects;
 mod restore_model;
