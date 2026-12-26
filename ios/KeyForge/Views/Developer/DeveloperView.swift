@@ -226,7 +226,7 @@ struct FormSheet<Content: View>: View {
                     Button("Annuler") { dismiss() }.disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(action) { run() }.bold().disabled(isSaving || !canSave)
+                    Button(action) { run() }.bold().keyboardShortcut("s").disabled(isSaving || !canSave)
                 }
             }
         }

@@ -22,8 +22,8 @@ enum ControlRoute: Hashable, Sendable {
     case trash
     case codes
     case generator
-    /// Une entrée neuve de ce type.
-    case newItem(ItemKind)
+    /// Une entrée neuve de ce type, et le modèle d'une note.
+    case newItem(ItemKind, ItemTemplate? = nil)
     case share
     case backUp
     case verifyBackup

@@ -12,6 +12,8 @@ struct VaultDetailView: View {
     @State private var item: Item?
     /// L'identité à laquelle l'entrée renvoie.
     @State private var identity: IdentitySummary?
+    /// Le nom du projet d'une clé d'API.
+    @State private var project: String?
     @State private var isMissing = false
     @State private var problem: String?
     @State private var sheet: DetailSheet?
@@ -30,6 +32,8 @@ struct VaultDetailView: View {
         case sendingAll(ItemSummary)
         /// Un secret de développeur : une nouvelle valeur.
         case renewing(name: String)
+        /// Son code de validation, à donner à une autre app.
+        case code(SecretString)
 
         var id: String {
             switch self {
@@ -38,6 +42,7 @@ struct VaultDetailView: View {
             case .sending: "sending"
             case .sendingAll: "sendingAll"
             case .renewing: "renewing"
+            case .code: "code"
             }
         }
     }
@@ -81,6 +86,8 @@ struct VaultDetailView: View {
                 SendEncryptedView(item: summary)
             case .renewing(let name):
                 RenewSecretView(id: id, name: name)
+            case .code(let link):
+                CodeQRView(link: link)
             }
         }
         .confirmsPurge(of: $purging, title: item?.title) { ids in actions.purge(ids) { leave() } }
@@ -94,12 +101,17 @@ struct VaultDetailView: View {
         guard vault.isOpen else { return }
         do {
             let found = try await vault.item(id)
-            var identity: IdentitySummary?
-            if case .identity(let reference) = found.payload {
+            var identity: IdentitySummary?, project: String?
+            switch found.payload {
+            case .identity(let reference):
                 identity = try? await vault.read { try $0.identity(id: reference.identity) }
+            case .apiSecret(let secret):
+                if let id = secret.project { project = try? await vault.read { try $0.project(id).name } }
+            default:
+                break
             }
             guard !Task.isCancelled else { return }
-            (item, self.identity, isMissing, problem) = (found, identity, false, nil)
+            (item, self.identity, self.project, isMissing, problem) = (found, identity, project, false, nil)
         } catch let error as KeyForgeError where error.code == .notFound {
             (item, isMissing) = (nil, true)
         } catch {
@@ -197,7 +209,7 @@ struct VaultDetailView: View {
         case .document: DocumentCard(item: item)
         default: EmptyView()
         }
-        let fields = item.displayFields(identity: identity, withContent: !item.hasOwnCard)
+        let fields = item.displayFields(identity: identity, project: project, withContent: !item.hasOwnCard)
         if !fields.isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(fields) { field in
@@ -253,6 +265,9 @@ struct VaultDetailView: View {
                 Label(item.favorite ? "Retirer des favoris" : "Ajouter aux favoris", systemImage: item.favorite ? "star.slash" : "star")
             }
             Button { sheet = .history } label: { Label("Historique", systemImage: "clock.arrow.circlepath") }
+            if item.codeLink != nil {
+                Button { showCode() } label: { Label("Afficher le QR code", systemImage: "qrcode") }
+            }
             Button { actions.duplicate(id) } label: { Label("Dupliquer", systemImage: "plus.square.on.square") }
             MoveMenu(ids: [id], home: item.vault)
             Button { actions.setArchived([id], !item.archived) } label: {
@@ -268,6 +283,20 @@ struct VaultDetailView: View {
         Haptics.tap()
         Task {
             do { sheet = .sendingAll(try await vault.read { [id] in try $0.itemSummary(id: id) }) } catch { toasts.show(error) }
+        }
+    }
+
+    /// Relu une fois autorisé : le QR code porte la clé de tous les codes à venir.
+    private func showCode() {
+        Task {
+            guard await vault.authorize(.reveal, reason: "Affichez le QR code de ces codes") else { return }
+            do {
+                guard let link = try await vault.item(id).codeLink else { return }
+                sheet = .code(link)
+                await vault.noteSecretAccess(id)
+            } catch {
+                toasts.show(error)
+            }
         }
     }
 

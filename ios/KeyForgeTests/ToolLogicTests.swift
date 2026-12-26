@@ -192,6 +192,76 @@ final class ToolLogicTests: XCTestCase {
         XCTAssertTrue(password.isForLogin)
     }
 
+    /// Un profil par mode se garde, se retrouve au lancement suivant et se rejoue ; rien n'en part de l'appareil.
+    @MainActor
+    func testOwnProfiles() throws {
+        let defaults = try FakeDevice(self).defaults
+        let settings = AppSettings(defaults: defaults), model = GeneratorModel(settings: settings)
+        XCTAssertEqual(model.profiles, [])
+        var recipes: [SecretRecipe] = []
+        for info in secretModes() {
+            model.apply(info.recipe)
+            if info.mode == .password { model.password.length = 41 }
+            if info.mode == .template { model.template = TemplateOptions(written: "AAA-9{4}", isWritten: true) }
+            model.saveProfile(named: info.mode == .pin ? "  " : " Mon \(info.mode) ")
+            let recipe = try XCTUnwrap(model.profiles.last?.recipe, info.title)
+            XCTAssertTrue(model.matches(recipe), info.title)
+            XCTAssertEqual(recipe.mode, info.mode)
+            XCTAssertTrue(recipe.summary.hasSuffix("."), recipe.summary)
+            XCTAssertFalse(model.profiles.contains { $0.options.contains(model.secret.value.value) }, "aucun secret tiré n'est gardé")
+            recipes.append(recipe)
+        }
+        XCTAssertEqual(model.profiles.first { $0.secretMode == .pin }?.name, "Code PIN", "sans nom, celui du mode")
+        XCTAssertEqual(model.profiles.first?.name, "Mon password")
+
+        let again = GeneratorModel(settings: AppSettings(defaults: defaults))
+        XCTAssertEqual(again.profiles, model.profiles)
+        XCTAssertEqual(again.profiles.compactMap(\.recipe), recipes)
+        for recipe in recipes {
+            again.apply(recipe)
+            XCTAssertNil(again.problem)
+            XCTAssertTrue(again.matches(recipe))
+        }
+
+        let id = try XCTUnwrap(again.profiles.first?.id)
+        again.renameProfile(id, to: " Banque ")
+        again.renameProfile(id, to: " ")
+        again.apply(.pin(PinRecipe(length: 9)))
+        again.updateProfile(id)
+        XCTAssertEqual(again.profiles.first?.name, "Banque")
+        XCTAssertEqual(again.profiles.first?.id, id)
+        XCTAssertEqual(again.profiles.first?.recipe, .pin(PinRecipe(length: 9)))
+        again.deleteProfile(id)
+        XCTAssertEqual(GeneratorModel(settings: AppSettings(defaults: defaults)).profiles.count, recipes.count - 1)
+        XCTAssertFalse(settings.unsaved.values.contains { $0.contains("Banque") || $0.contains("Mon ") })
+    }
+
+    /// Une option apparue depuis prend sa valeur d'origine ; un profil illisible n'emporte pas les autres, et
+    /// reste rangé.
+    @MainActor
+    func testProfilesOfAnotherVersion() throws {
+        let settings = AppSettings(defaults: try FakeDevice(self).defaults)
+        func stored(_ mode: String, _ options: String) throws -> GeneratorProfile {
+            let json = ["id": UUID().uuidString, "name": mode, "mode": mode, "options": options]
+            return try JSONDecoder().decode(GeneratorProfile.self, from: JSONEncoder().encode(json))
+        }
+        let older = try stored("password", #"{"length":30,"symbols":false}"#)
+        XCTAssertEqual(older.recipe, PasswordOptions(length: 30, symbols: false).recipe)
+        let nested = try stored("template", #"{"groups":{"count":2,"draw":"9"},"excludeAmbiguous":false,"inconnu":[1]}"#)
+        XCTAssertEqual(
+            nested.recipe, TemplateOptions(groups: TemplateGroups(count: 2, draw: .digit), excludeAmbiguous: false).recipe
+        )
+        let unknown = try stored("futur", "{}"), broken = try stored("pin", "abîmé")
+        let strange = try stored("token", #"{"encoding":"base99"}"#)
+        for profile in [unknown, broken, strange] { XCTAssertNil(profile.recipe) }
+
+        settings.store([unknown, older, broken], key: "generator.profiles")
+        let model = GeneratorModel(settings: settings)
+        XCTAssertEqual(model.profiles.compactMap(\.recipe).count, 1)
+        model.saveProfile(named: "Neuf")
+        XCTAssertEqual(GeneratorModel(settings: settings).profiles.map(\.name), ["futur", "password", "pin", "Neuf"])
+    }
+
     // MARK: Développeur
 
     @MainActor

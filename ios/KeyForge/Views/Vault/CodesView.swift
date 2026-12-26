@@ -6,7 +6,9 @@ struct CodesView: View {
     @Environment(VaultStore.self) private var vault
     @Environment(AppSettings.self) private var settings
     @Environment(ToastCenter.self) private var toasts
+    @Environment(\.addsLow) private var addsLow
     @State private var search = ""
+    @State private var isSearching = false
     /// `nil` : pas encore lus.
     @State private var items: [ItemSummary]?
     @State private var creating: NewCode?
@@ -37,11 +39,12 @@ struct CodesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .bottom) {
+            // Sans aucun code, l'écran a déjà son bouton au milieu.
+            if addsLow, !isSearching, items?.isEmpty == false { add.lowAction() }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: create) { Image(systemName: "plus.circle.fill").font(.title3) }
-                    .accessibilityLabel("Ajouter un code de validation")
-            }
+            if !addsLow { ToolbarItem(placement: .topBarTrailing) { add } }
         }
         .task(id: Request(text: search, revision: vault.revision, isOpen: vault.isOpen)) { await load() }
         .task(id: revealedAt) {
@@ -54,6 +57,10 @@ struct CodesView: View {
                 toasts.show(ids.count > 1 ? "\(ids.count) codes enregistrés" : "Code enregistré", symbol: "clock.badge.checkmark.fill")
             }
         }
+    }
+
+    private var add: some View {
+        Button(action: create) { AddLabel() }.accessibilityLabel("Ajouter un code de validation")
     }
 
     private func create() {
@@ -109,7 +116,7 @@ struct CodesView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .searchable(text: $search, prompt: "Titre, site, compte…")
+        .searchable(text: $search, isPresented: $isSearching, prompt: "Titre, site, compte…")
     }
 
     private func row(_ item: ItemSummary) -> some View {

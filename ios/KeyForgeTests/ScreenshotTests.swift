@@ -137,6 +137,24 @@ final class ScreenshotTests: XCTestCase {
             shot("codes", VaultView(), isLarge: true) { $0.vaultPath = [.codes] },
         ])
         try await shoot(stage, ContentDraft.kinds.map { shot("nouveau-\($0)", NewItemView(kind: $0), styles: [.light]) })
+        func blocked(_ access: CameraAccess) -> some View {
+            NoCameraView(access: access, unsupported: "Cet appareil ne peut pas scanner de QR code.", paste: {}) {
+                Button {} label: { Label("Choisir une image", systemImage: "photo").wideLabel() }.buttonStyle(.bordered).tint(.ember)
+            }
+            .background(Color.ink)
+        }
+        let identity = NewItemView(kind: .secureNote, template: .identityDocument)
+        try await shoot(stage, [
+            shot("nouveau-piece-identite", identity, size: Self.tall),
+            shot("nouveau-coordonnees", NewItemView(kind: .secureNote, template: .contactDetails)),
+            shot("nouveau-compte-bancaire", NewItemView(kind: .secureNote, template: .bankAccount)),
+            shot("qr-code-d-un-code", CodeQRView(link: SampleVault.link)),
+            shot("scanner", QRScannerSheet { _ in }), shot("scanner-refuse", blocked(.refused)),
+            shot("sauvegarder-la-selection", ItemBackupView(ids: [bank]), size: Self.tall),
+            shot("nouveau-piece-identite", identity, size: Self.tall, isLarge: true),
+            shot("qr-code-d-un-code", CodeQRView(link: SampleVault.link), isLarge: true),
+            shot("scanner-refuse", blocked(.refused), isLarge: true),
+        ])
     }
 
     func testGenerator() async throws {
@@ -144,6 +162,13 @@ final class ScreenshotTests: XCTestCase {
         try await shoot(stage, [
             shot("analyse", NavigationStack { AnalyzerView() }),
             shot("profils", ProfileListView()),
+        ])
+        stage.generator.saveProfile(named: "Comptes de la banque")
+        stage.generator.password.length = 32
+        stage.generator.saveProfile(named: "Serveurs")
+        try await shoot(stage, [
+            shot("profils-les-miens", ProfileListView(), size: Self.tall),
+            shot("profils-les-miens", ProfileListView(), size: Self.tall, isLarge: true),
         ])
         stage.generator.mode = .recoveryCodes
         try await shoot(stage, [shot("generer-secours", GeneratorView())])

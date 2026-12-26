@@ -29,9 +29,11 @@ struct ItemField: Equatable, Identifiable {
 }
 
 extension Item {
-    /// `identity` : celle à laquelle l'entrée renvoie, si elle est sur cet appareil. `withContent` : faux
-    /// quand une carte à part montre ce qui est propre au type.
-    func displayFields(identity: IdentitySummary? = nil, withContent: Bool = true) -> [ItemField] {
+    /// `identity` : celle à laquelle l'entrée renvoie, si elle est sur cet appareil. `project` : le nom du
+    /// projet d'une clé d'API. `withContent` : faux quand une carte à part montre ce qui est propre au type.
+    func displayFields(
+        identity: IdentitySummary? = nil, project: String? = nil, withContent: Bool = true
+    ) -> [ItemField] {
         var fields: [ItemField] = []
         func add(_ label: String, _ symbol: String, _ value: SecretString, _ kind: ItemField.Kind = .text) {
             guard !value.isEmpty || kind == .code else { return }
@@ -56,6 +58,7 @@ extension Item {
             add("Nom", "curlybraces", secret.name)
             add("Valeur", "key.fill", secret.value, .secret)
             add("Service", "server.rack", secret.service)
+            add("Projet", "folder.fill", project ?? "")
             add("Environnement", "square.stack.3d.up.fill", secret.environment)
             add("Renouvelé le", secret.rotatedAt)
             if let days = secret.rotateEveryDays {
@@ -118,6 +121,20 @@ extension Item {
         add("Dossier", "folder.fill", folder)
         add("Échéance", expiresAt)
         return fields
+    }
+}
+
+extension Item {
+    /// Son code de validation, en un lien complet que n'importe quelle app sait lire. `nil` : elle n'en a pas,
+    /// ou il est à compteur : deux copies ne donneraient bientôt plus les mêmes codes.
+    var codeLink: SecretString? {
+        let (text, account): (SecretString, String) = switch payload {
+        case .login(let login): (login.otp ?? "", login.username)
+        case .otp(let otp): (otp.uri, "")
+        default: ("", "")
+        }
+        guard !text.isBlank, let code = try? readOtp(text: text), code.period != nil else { return nil }
+        return otpNamed(code.uri, issuer: title, account: account)
     }
 }
 

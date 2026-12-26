@@ -247,7 +247,7 @@ struct BundleScanner: View {
 
     var body: some View {
         QRScannerSheet(
-            hint: "Sur l'autre appareil\u{A0}: KeyForge, Partage, Mon paquet de clés, puis un appui sur le QR code pour l'agrandir. Si l'image reste noire, autorisez l'appareil photo dans Réglages → Apps → KeyForge.",
+            hint: "Sur l'autre appareil\u{A0}: KeyForge, Partage, Mon paquet de clés, puis un appui sur le QR code pour l'agrandir.",
             unavailable: "Cet appareil ne peut pas scanner de QR code\u{A0}: collez le paquet de clés.", onCode: onCode
         )
     }

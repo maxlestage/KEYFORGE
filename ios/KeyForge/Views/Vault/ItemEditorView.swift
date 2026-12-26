@@ -45,9 +45,11 @@ struct ItemEditorView: View {
                 } header: {
                     Text("Titre").formNote()
                 }
+                // Les champs d'un modèle sont l'essentiel ; le texte de la note ne fait que les compléter.
+                if draft.template != nil { CustomFieldsSection(title: "Informations", fields: $draft.fields) }
                 ContentSection(draft: $draft, isNew: edited == nil)
                 organization
-                CustomFieldsSection(fields: $draft.fields)
+                if draft.template == nil { CustomFieldsSection(fields: $draft.fields) }
                 if !hidesNotes {
                     Section {
                         TextField("Notes", text: $draft.notes.value, prompt: .hint("Notes"), axis: .vertical).lineLimit(3...8)
@@ -60,7 +62,7 @@ struct ItemEditorView: View {
             .background(Color.ink)
             .scrollDismissesKeyboard(.interactively)
             .disabled(isSaving)
-            .navigationTitle(edited == nil ? draft.kind.shortLabel : "Modifier")
+            .navigationTitle(edited == nil ? draft.template?.shortLabel ?? draft.kind.shortLabel : "Modifier")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -170,6 +172,8 @@ struct ItemEditorView: View {
         } footer: {
             if draft.expiresAt != nil {
                 Text("KeyForge la signale dans la liste trente jours avant.").formNote()
+            } else if let hint = draft.template?.expiryHint {
+                Text(hint).formNote()
             }
         }
     }
@@ -260,6 +264,7 @@ struct LoginEditView: View {
 // MARK: - Champs libres
 
 private struct CustomFieldsSection: View {
+    var title = "Champs libres"
     @Binding var fields: [FieldDraft]
 
     var body: some View {
@@ -298,7 +303,7 @@ private struct CustomFieldsSection: View {
             }
             Button { fields.append(FieldDraft()) } label: { Label("Ajouter un champ", systemImage: "plus") }
         } header: {
-            Text("Champs libres").formNote()
+            Text(title).formNote()
         } footer: {
             if fields.contains(where: \.isHidden) {
                 Text("Un champ au cadenas fermé reste masqué sur la fiche jusqu'à ce que vous le demandiez.").formNote()

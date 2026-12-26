@@ -17,6 +17,8 @@ struct ItemDraft: Equatable, Sendable {
     /// L'échéance choisie. Celle d'une carte ou d'un certificat se lit dans son contenu.
     var expiresAt: Date?
     var isFavorite = false
+    /// Le modèle d'une note neuve : ses champs laissés vides ne se rangent pas.
+    private(set) var template: ItemTemplate?
 
     init(_ item: Item) {
         title = item.title
@@ -41,6 +43,12 @@ struct ItemDraft: Equatable, Sendable {
     init?(new kind: ItemKind) {
         guard let content = ContentDraft(new: kind) else { return nil }
         self.content = content
+    }
+
+    /// Une note neuve, avec les champs de ce modèle.
+    init(new template: ItemTemplate) {
+        (title, content, fields) = (template.label, .note(""), template.drafts)
+        self.template = template
     }
 
     var kind: ItemKind { content.kind }
@@ -73,6 +81,11 @@ struct ItemDraft: Equatable, Sendable {
         }
         // Un contenu incomplet qui était déjà là n'empêche pas de changer le reste.
         if content == original?.content { return nil }
+        // Les champs d'une note suffisent.
+        if case .note(let text) = content, text.isBlank {
+            if fields.contains(where: { !$0.value.isBlank }) { return nil }
+            if template != nil { return "Remplissez au moins un champ." }
+        }
         guard case .login(let new) = content else {
             if case .otp(let otp) = content, content.missing == nil { return otp.problem(isNew: original == nil) }
             // Ce qui manquait déjà, dans une entrée importée, n'empêche pas de compléter le reste.
@@ -111,7 +124,7 @@ struct ItemDraft: Equatable, Sendable {
     }
 
     private var fullFields: [CustomField] {
-        fields.filter { !$0.label.trimmed.isEmpty }
+        fields.filter { !$0.label.trimmed.isEmpty && (template == nil || !$0.value.isBlank) }
             .map { CustomField(label: $0.label.trimmed, value: $0.value, hidden: $0.isHidden) }
     }
 
@@ -344,14 +357,14 @@ struct ApiSecretDraft: Equatable, Sendable {
     var environment = ""
     var rotateEveryDays: UInt32?
     /// Rangé dans un projet : son environnement se change dans le projet.
-    var isInProject = false
+    private(set) var project: UUID?
 
     init() {}
 
     init(_ secret: ApiSecret) {
         (name, value, service) = (secret.name, secret.value, secret.service)
         (environment, rotateEveryDays) = (secret.environment, secret.rotateEveryDays)
-        isInProject = secret.project != nil
+        project = secret.project
     }
 
     func apply(to secret: inout ApiSecret, since original: ApiSecretDraft) {

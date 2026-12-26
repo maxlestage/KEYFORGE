@@ -50,7 +50,7 @@ struct PickedFile: Sendable {
 enum PickedFileError: LocalizedError {
     case tooLarge
 
-    var errorDescription: String? { "Ce fichier est trop grand pour être une clé ou un certificat." }
+    var errorDescription: String? { "Ce fichier est trop grand pour ce qu'il devrait contenir." }
 }
 
 /// Une photo ou une vidéo : Photos n'en prête le fichier que le temps de le copier.

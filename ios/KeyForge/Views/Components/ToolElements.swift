@@ -423,8 +423,14 @@ struct NameList: View {
 
 // MARK: - Saisir un secret
 
-/// Un champ secret, masqué ou montré.
+/// Un champ secret, masqué ou montré. Montré d'un appui sur l'œil, il se masque de nouveau après le délai
+/// choisi, sans frappe ; ce que l'écran montre lui-même, un mot de passe neuf par exemple, reste lisible.
 struct SecretInput: View {
+    private struct Peek: Equatable {
+        var isOn: Bool
+        var text: SecretString
+    }
+
     let title: String
     /// Ce que montre le champ vide, quand le titre n'y tiendrait pas.
     let hint: String
@@ -433,9 +439,12 @@ struct SecretInput: View {
     /// Accepte plusieurs lignes. Sinon la touche Retour en ajouterait une au mot de passe, sans se voir.
     let allowsLines: Bool
     @State private var ownChoice: Bool
+    /// L'utilisateur l'a montré avec l'œil.
+    @State private var isPeeking = false
     /// Le choix de l'écran, quand il le fait lui-même. Sa valeur est lue par l'écran : elle le redessine.
     private let choice: Binding<Bool>?
     private let chosen: Bool?
+    @Environment(AppSettings.self) private var settings
 
     init(
         title: String, hint: String? = nil, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
@@ -450,6 +459,7 @@ struct SecretInput: View {
     private var isShown: Bool { chosen ?? ownChoice }
 
     private func toggle() {
+        isPeeking = !isShown
         if let choice { choice.wrappedValue = !isShown } else { ownChoice.toggle() }
     }
 
@@ -480,6 +490,13 @@ struct SecretInput: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(isShown ? "Masquer\u{A0}: \(title)" : "Afficher\u{A0}: \(title)")
         }
+        .task(id: Peek(isOn: isPeeking && isShown, text: SecretString(text))) {
+            guard isPeeking, isShown, !settings.policy.showsSecretsAtOnce else { return }
+            try? await Task.sleep(for: .seconds(settings.policy.revealTimeout))
+            if !Task.isCancelled, isPeeking { toggle() }
+        }
+        // Masqué par l'écran, puis montré par lui : ce n'est plus le choix de l'œil.
+        .onChange(of: isShown) { _, isShown in if !isShown { isPeeking = false } }
     }
 }
 

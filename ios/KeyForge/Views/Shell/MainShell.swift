@@ -15,7 +15,7 @@ struct MainShell: View {
         .background { ShellShortcuts(destinations: isPad ? AppDestination.sidebar : AppDestination.tabs) }
         .sheet(item: $navigation.sheet) { sheet in
             switch sheet {
-            case .newItem(let kind): NewItemView(kind: kind)
+            case .newItem(let kind, let template): NewItemView(kind: kind, template: template)
             case .send: SendEncryptedView()
             case .backUp: BackupView(mode: .exporting)
             case .verifyBackup: VerifyBackupView()

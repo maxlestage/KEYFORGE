@@ -52,6 +52,8 @@ struct DocumentCard: View {
     @State private var preview: URL?
     @State private var export: ExportedCopy?
     @State private var isReplacing = false
+    @State private var isConfirmingExport = false
+    @State private var isBackingUp = false
     @State private var presence = ScreenPresence()
 
     private var isTrashed: Bool { item.trashedAt != nil }
@@ -104,6 +106,13 @@ struct DocumentCard: View {
         .previewsWorkingCopy($preview)
         .exportsWorkingCopy($export)
         .tracksPresence(presence)
+        .confirmationDialog("Exporter ce document\u{202F}?", isPresented: $isConfirmingExport, titleVisibility: .visible) {
+            Button("Copie chiffrée…") { isBackingUp = true }
+            Button("Exporter une copie en clair", role: .destructive) { send() }
+        } message: {
+            Text("Une copie en clair n'est plus chiffrée\u{A0}: quiconque ouvre le fichier peut le lire. La copie chiffrée est une sauvegarde de ce seul document, protégée par une phrase.")
+        }
+        .sheet(isPresented: $isBackingUp) { ItemBackupView(ids: [item.id]) }
         .fileImporter(isPresented: $isReplacing, allowedContentTypes: [.data]) { result in replace(result) }
     }
 
@@ -113,7 +122,7 @@ struct DocumentCard: View {
                 Button { look() } label: { Label("Aperçu", systemImage: "eye.fill").frame(maxWidth: .infinity) }
                     .buttonStyle(EmberButtonStyle())
                 AdaptiveRow(spacing: 10) {
-                    Button { send() } label: { Label("Exporter", systemImage: "square.and.arrow.up").wideLabel() }
+                    Button { isConfirmingExport = true } label: { Label("Exporter", systemImage: "square.and.arrow.up").wideLabel() }
                     Button { verify() } label: { Label("Vérifier", systemImage: "checkmark.shield").wideLabel() }
                 }
             }

@@ -45,6 +45,7 @@ extension View {
 /// Une entrée neuve, dans l'éditeur de son type. Un document se choisit parmi les fichiers.
 struct NewItemView: View {
     let kind: ItemKind
+    var template: ItemTemplate?
     /// Le coffre d'arrivée. `nil` : le premier.
     var home: UUID?
     @Environment(ToastCenter.self) private var toasts
@@ -52,7 +53,7 @@ struct NewItemView: View {
     @Environment(AppNavigation.self) private var navigation
 
     var body: some View {
-        if let draft = ItemDraft(new: kind) {
+        if let draft = template.map({ ItemDraft(new: $0) }) ?? ItemDraft(new: kind) {
             ItemEditorView(new: draft, in: home) { ids in
                 toasts.show(
                     ids.count > 1 ? "\(ids.count) entrées enregistrées" : "Entrée enregistrée", symbol: "lock.shield.fill"
@@ -69,47 +70,59 @@ struct NewItemView: View {
     }
 }
 
-/// Les types d'entrées à ajouter, dans un menu.
+/// Les types d'entrées à ajouter, puis les modèles de note, dans un menu.
 struct NewItemButtons: View {
-    let create: (ItemKind) -> Void
+    let create: (ItemKind, ItemTemplate?) -> Void
 
     var body: some View {
-        ForEach(ContentDraft.kinds + [.document], id: \.self) { kind in
-            Button {
-                Haptics.tap()
-                create(kind)
-            } label: {
-                Label(kind.label, systemImage: kind.symbol)
-            }
+        ForEach(ContentDraft.kinds + [.document], id: \.self) { button($0.label, $0.symbol, $0, nil) }
+        Divider()
+        ForEach(ItemTemplate.allCases, id: \.self) { button($0.label, $0.symbol, .secureNote, $0) }
+    }
+
+    private func button(_ title: String, _ symbol: String, _ kind: ItemKind, _ template: ItemTemplate?) -> some View {
+        Button {
+            Haptics.tap()
+            create(kind, template)
+        } label: {
+            Label(title, systemImage: symbol)
         }
     }
 }
 
 private struct VaultHome: View {
     private struct NewItem: Identifiable {
+        let id = UUID()
         let kind: ItemKind
-        var id: ItemKind { kind }
+        var template: ItemTemplate?
     }
 
     @Binding var arriving: UUID?
     let open: (VaultRoute) -> Void
     @Environment(VaultStore.self) private var vault
+    @Environment(\.addsLow) private var addsLow
     @State private var new: NewItem?
     @State private var home: UUID?
 
+    private var add: some View {
+        Menu {
+            NewItemButtons { new = NewItem(kind: $0, template: $1) }
+        } label: {
+            AddLabel()
+        }
+        .accessibilityLabel("Ajouter une entrée")
+    }
+
     var body: some View {
-        ItemBrowser(state: .active, home: $home, arriving: $arriving, open: { open(.item($0)) }) {
+        ItemBrowser(
+            state: .active, home: $home, arriving: $arriving, open: { open(.item($0)) }, low: { if addsLow { add } }
+        ) {
             Button { open(.codes) } label: { Label("Codes", systemImage: "clock.badge.checkmark") }
             Button { open(.list(.archived)) } label: { Label("Archives", systemImage: "archivebox") }
             Button { open(.list(.trashed)) } label: { Label("Corbeille", systemImage: "trash") }
             Button { open(.vaults) } label: { Label("Gérer les coffres", systemImage: "lock.shield") }
         } trailing: {
-            Menu {
-                NewItemButtons { new = NewItem(kind: $0) }
-            } label: {
-                Image(systemName: "plus.circle.fill").font(.title3)
-            }
-            .accessibilityLabel("Ajouter une entrée")
+            if !addsLow { add }
         } empty: {
             EmptyVaultView {
                 Haptics.tap()
@@ -119,7 +132,7 @@ private struct VaultHome: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { LockButton() }
         }
-        .sheet(item: $new) { NewItemView(kind: $0.kind, home: home) }
+        .sheet(item: $new) { NewItemView(kind: $0.kind, template: $0.template, home: home) }
     }
 }
 
@@ -139,7 +152,7 @@ struct ShelfView: View {
     }
 
     var body: some View {
-        ItemBrowser(state: state, home: $home) {} trailing: {
+        ItemBrowser(state: state, home: $home, low: {}) {} trailing: {
             if isTrash, count > 0 {
                 Button("Vider", role: .destructive) { isConfirming = true }
             }
