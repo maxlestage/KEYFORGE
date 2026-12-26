@@ -131,6 +131,40 @@ fn selection_autonome() {
     assert_eq!(world.backup.select(&Selection::default()), Backup::default());
 }
 
+/// Un projet vient avec ses secrets, où qu'ils soient rangés ; un secret choisi seul n'amène pas les autres.
+#[test]
+fn un_projet_vient_avec_ses_secrets() {
+    let mut world = world(10);
+    let (home, api) = (world.backup.vaults[0].id, world.backup.items[2].clone());
+    let copy = |change: &dyn Fn(&mut Item)| {
+        let mut item = Item { id: Id::random(), ..api.clone() };
+        change(&mut item);
+        item
+    };
+    let elsewhere = copy(&|item| item.vault = home);
+    let archived = copy(&|item| item.archived = true);
+    let trashed = copy(&|item| item.trashed_at = Some(NOW));
+    let detached = copy(&|item| match &mut item.payload {
+        Payload::ApiSecret(secret) => secret.project = None,
+        _ => panic!("pas une clé d'API"),
+    });
+    let old = Revision { id: Id::random(), item: api.clone(), replaced_at: NOW };
+    world.backup.revisions.push(old.clone());
+    world.backup.items.extend([elsewhere.clone(), archived.clone(), trashed.clone(), detached]);
+
+    let project = world.backup.projects[0].id;
+    let chosen = world.backup.select(&Selection { projects: [project].into(), ..Selection::default() });
+    assert_eq!(chosen.items, [api.clone(), elsewhere, archived, trashed]);
+    assert_eq!((chosen.projects.len(), chosen.vaults.len()), (1, 2), "et leurs coffres");
+    assert_eq!(chosen.revisions, [old]);
+    assert!(chosen.files.is_empty() && chosen.identities.is_empty() && chosen.contacts.is_empty());
+    assert!(chosen.dangling().is_empty());
+    chosen.validate().unwrap();
+
+    let chosen = world.backup.select(&Selection { items: [api.id].into(), ..Selection::default() });
+    assert_eq!((chosen.items, chosen.projects.len()), (vec![api], 1));
+}
+
 #[test]
 fn ecriture_refusee() {
     let mut world = world(100);

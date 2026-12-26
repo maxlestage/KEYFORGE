@@ -58,14 +58,21 @@ pub(crate) fn document_file(item: &Item) -> Option<Id> {
     }
 }
 
+/// Le projet d'un secret de développement.
+pub(crate) fn project(item: &Item) -> Option<Id> {
+    match &item.payload {
+        Payload::ApiSecret(secret) => secret.project,
+        _ => None,
+    }
+}
+
 impl Linked for Item {
     fn references(&self) -> Vec<(RecordKind, Id)> {
         let mut out = vec![(RecordKind::Vault, self.vault)];
         out.extend(match &self.payload {
             Payload::Document(document) => Some((RecordKind::File, document.file)),
             Payload::Identity(reference) => Some((RecordKind::Identity, reference.identity)),
-            Payload::ApiSecret(secret) => secret.project.map(|project| (RecordKind::Project, project)),
-            _ => None,
+            _ => project(self).map(|project| (RecordKind::Project, project)),
         });
         out
     }

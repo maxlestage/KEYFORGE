@@ -67,7 +67,7 @@ pub fn plan_import(
         }
         match existing.get(name) {
             None => {
-                let new = NewSecret { vault, environment, name, service: "", value: value.clone() };
+                let new = NewSecret::new(vault, environment, name, value.clone());
                 plan.created.push(build_secret(project.id, new, now)?);
             }
             Some((item, current)) if *current == value => plan.unchanged.push(item.id),

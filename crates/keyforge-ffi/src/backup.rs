@@ -73,7 +73,7 @@ pub struct BackupSelection {
     /// Des contacts.
     #[uniffi(default)]
     pub contacts: HashSet<Id>,
-    /// Des projets.
+    /// Des projets, avec leurs secrets, corbeille et archives comprises.
     #[uniffi(default)]
     pub projects: HashSet<Id>,
     /// Les réglages.

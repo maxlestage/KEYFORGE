@@ -1,5 +1,5 @@
 use crate::format;
-use crate::references::{Linked, document_file, find_dangling};
+use crate::references::{Linked, document_file, find_dangling, project};
 use crate::{Dangling, RecoveryError, Result};
 use keyforge_domain::{
     Contact, FileRecord, Id, Identity, Item, KeyMaterial, Millis, Project, Record, RecordKind, Revision,
@@ -50,7 +50,7 @@ pub struct Selection {
     pub identities: HashSet<Id>,
     /// Des contacts.
     pub contacts: HashSet<Id>,
-    /// Des projets.
+    /// Des projets, avec leurs secrets, corbeille et archives comprises.
     pub projects: HashSet<Id>,
     /// Les réglages.
     pub settings: bool,
@@ -63,7 +63,11 @@ impl Backup {
         let items: Vec<Item> = self
             .items
             .iter()
-            .filter(|item| selection.items.contains(&item.id) || selection.vaults.contains(&item.vault))
+            .filter(|item| {
+                selection.items.contains(&item.id)
+                    || selection.vaults.contains(&item.vault)
+                    || project(item).is_some_and(|project| selection.projects.contains(&project))
+            })
             .cloned()
             .collect();
         let mut wanted = [&selection.vaults, &selection.identities, &selection.contacts, &selection.projects]

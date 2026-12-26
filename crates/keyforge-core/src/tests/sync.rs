@@ -1157,7 +1157,7 @@ fn projets_changes_des_deux_cotes() {
     let (mut account, mut phone, mut pad) = pair();
     let project = phone.session.create_project("App", "", NOW).unwrap();
     let secret = |t: &mut TestSession, name: &str, environment: &str, now| {
-        let new = NewSecret { vault: t.home(), environment, name, service: "", value: "v".into() };
+        let new = NewSecret::new(t.home(), environment, name, "v".into());
         t.session.add_secret(project, new, now).unwrap()
     };
     let key = secret(&mut phone, "CLE", "test", NOW);

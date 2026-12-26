@@ -96,7 +96,7 @@ pub fn fill_with_test_secrets(
         .filter(|name| is_valid_key(name))
         .map(|name| {
             let value = test_secret(fill.kind, rng)?.value;
-            let new = NewSecret { vault: fill.vault, environment: fill.target, name, service: "", value };
+            let new = NewSecret::new(fill.vault, fill.target, name, value);
             build_secret(project.id, new, now)
         })
         .collect()

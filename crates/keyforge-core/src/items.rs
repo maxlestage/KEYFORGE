@@ -7,7 +7,7 @@ use keyforge_auth::Otp;
 use keyforge_domain::{
     ApiSecret, EventKind, FileRecord, Id, Item, Login, Millis, Payload, Revision, SecretString,
 };
-use keyforge_vault::{ItemFilter, ItemState, Saved, VaultTx, fold};
+use keyforge_vault::{ItemFilter, ItemState, Saved, VaultTx, fold, folder_names};
 use std::collections::{BTreeSet, HashSet};
 
 /// L'ordre d'une liste. À égalité, par titre.
@@ -31,8 +31,8 @@ pub enum ItemSort {
 pub struct ItemQuery {
     /// Le coffre, les types, l'étiquette, le dossier, l'état.
     pub filter: ItemFilter,
-    /// Un texte cherché dans les titres, sites, identifiants, étiquettes et dossiers, jamais
-    /// dans les secrets. Vide : tout.
+    /// Un texte cherché dans ce que montrent les listes (titres, sites, identifiants, comptes,
+    /// titulaires), les étiquettes et les dossiers, jamais dans les secrets. Vide : tout.
     pub text: String,
     /// Seulement celles qui portent un code de validation.
     pub with_otp: bool,
@@ -200,10 +200,18 @@ impl Session {
         self.edit(ids, now, |item| item.tags.retain(|known| fold(known) != tag))
     }
 
-    /// Copie une entrée, sans son historique ; rend l'identifiant de la copie.
+    /// Copie une entrée, sans son historique ; rend l'identifiant de la copie. Celle d'un secret de
+    /// développement est hors du projet : deux fois le même nom dans un environnement, et l'export
+    /// `.env` ne garderait que l'une des deux valeurs.
     pub fn duplicate(&mut self, id: Id, now: Millis) -> Result<Id> {
         self.change(now, |change| {
             let copy = change.tx.duplicate(id, now)?;
+            if let Some(mut item) = change.tx.item(copy).cloned()
+                && let Payload::ApiSecret(secret) = &mut item.payload
+                && secret.project.take().is_some()
+            {
+                change.tx.put(&item)?;
+            }
             change.log(EventKind::ItemCreated, Some(copy), None)?;
             Ok(copy)
         })
@@ -263,7 +271,7 @@ impl Session {
 
     /// Fait la même chose à chaque entrée, en une transaction et une ligne de journal. Rend le
     /// nombre d'entrées changées.
-    fn each(
+    pub(crate) fn each(
         &mut self,
         ids: &[Id],
         kind: EventKind,
@@ -392,7 +400,7 @@ fn check_otp(old: Option<&Payload>, new: &mut Payload) -> Result<()> {
 }
 
 /// Sans espaces autour, sans vide ni doublon (casse et accents indifférents).
-fn tidy_tags(tags: &mut Vec<String>) {
+pub(crate) fn tidy_tags(tags: &mut Vec<String>) {
     let mut known = HashSet::new();
     tags.retain_mut(|tag| {
         *tag = tag.trim().to_owned();
@@ -401,5 +409,5 @@ fn tidy_tags(tags: &mut Vec<String>) {
 }
 
 fn tidy_folder(folder: &str) -> String {
-    folder.split('/').map(str::trim).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("/")
+    folder_names(folder).collect::<Vec<_>>().join("/")
 }
