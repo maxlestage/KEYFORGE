@@ -329,6 +329,31 @@ final class VaultModuleTests: XCTestCase {
         XCTAssertEqual(items, [])
     }
 
+    /// Une saisie gardée pendant un verrouillage ne s'enregistre pas coffre fermé ; rouvert, elle ne reporte
+    /// que ce qui a changé.
+    @MainActor
+    func testEditingAcrossALock() async throws {
+        let store = try await openStore()
+        let id = try await store.add(title: "Banque", payload: .login(Login(username: "ada", password: "x")))
+        let original = ItemDraft(try await store.item(id))
+        var draft = original
+        draft.notes = "IBAN"
+        store.lock()
+        do {
+            try await store.update(id, with: draft, since: original)
+            XCTFail("enregistrée coffre fermé")
+        } catch let error as KeyForgeError {
+            XCTAssertEqual(error.code, .locked)
+        }
+        let isOpen = await store.unlock()
+        XCTAssertTrue(isOpen)
+        try await store.change { _ = try $0.setFolder(ids: [id], folder: "Argent") }
+        try await store.update(id, with: draft, since: original)
+        let saved = try await store.item(id)
+        XCTAssertEqual(saved.notes, "IBAN")
+        XCTAssertEqual(saved.folder, "Argent", "changé entre-temps, il reste")
+    }
+
     /// Un export de Google Authenticator donne une entrée par code.
     @MainActor
     func testExportGivesOneEntryPerCode() async throws {

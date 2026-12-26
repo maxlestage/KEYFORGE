@@ -57,9 +57,13 @@ struct NewItemView: View {
     var body: some View {
         if let draft = template.map({ ItemDraft(new: $0) }) ?? ItemDraft(new: kind) {
             ItemEditorView(new: draft, in: home) { ids in
-                toasts.show(
-                    ids.count > 1 ? "\(ids.count) entrées enregistrées" : "Entrée enregistrée", symbol: "lock.shield.fill"
-                )
+                if kind == .otp {
+                    toasts.show(
+                        ids.count > 1 ? "\(ids.count) codes enregistrés" : "Code enregistré", symbol: "clock.badge.checkmark.fill"
+                    )
+                } else {
+                    toasts.show("Entrée enregistrée", symbol: "lock.shield.fill")
+                }
                 show(ids)
             }
         } else {
@@ -68,7 +72,7 @@ struct NewItemView: View {
     }
 
     private func show(_ ids: [UUID]) {
-        if vault.isOpen { navigation.showAdded(ids) }
+        if vault.isOpen { navigation.showAdded(ids, as: kind) }
     }
 }
 
@@ -93,22 +97,15 @@ struct NewItemButtons: View {
 }
 
 private struct VaultHome: View {
-    private struct NewItem: Identifiable {
-        let id = UUID()
-        let kind: ItemKind
-        var template: ItemTemplate?
-    }
-
     @Binding var arriving: UUID?
     let open: (VaultRoute) -> Void
-    @Environment(VaultStore.self) private var vault
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.addsLow) private var addsLow
-    @State private var new: NewItem?
     @State private var home: UUID?
 
     private var add: some View {
         Menu {
-            NewItemButtons { new = NewItem(kind: $0, template: $1) }
+            NewItemButtons { navigation.sheet = .newItem($0, $1, in: home) }
         } label: {
             AddLabel()
         }
@@ -129,13 +126,12 @@ private struct VaultHome: View {
         } empty: {
             EmptyVaultView {
                 Haptics.tap()
-                new = NewItem(kind: .login)
+                navigation.sheet = .newItem(.login, in: home)
             }
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { LockButton() }
         }
-        .sheet(item: $new) { NewItemView(kind: $0.kind, template: $0.template, home: home) }
     }
 }
 

@@ -424,7 +424,9 @@ struct NameList: View {
 // MARK: - Saisir un secret
 
 /// Un champ secret, masqué ou montré. Montré d'un appui sur l'œil, il se masque de nouveau après le délai
-/// choisi, sans frappe ; ce que l'écran montre lui-même, un mot de passe neuf par exemple, reste lisible.
+/// choisi, une fois quitté ; ce que l'écran montre lui-même, un mot de passe neuf par exemple, reste lisible.
+///
+/// Jamais pendant la saisie : iOS vide un champ masqué à la première frappe qui suit.
 struct SecretInput: View {
     private struct Peek: Equatable {
         var isOn: Bool
@@ -441,6 +443,9 @@ struct SecretInput: View {
     @State private var ownChoice: Bool
     /// L'utilisateur l'a montré avec l'œil.
     @State private var isPeeking = false
+    @FocusState private var isFocused: Bool
+    /// Prévient l'écran, juste avant que le délai ne masque ce qui se lisait.
+    private let onTimeout: () -> Void
     /// Le choix de l'écran, quand il le fait lui-même. Sa valeur est lue par l'écran : elle le redessine.
     private let choice: Binding<Bool>?
     private let chosen: Bool?
@@ -448,8 +453,9 @@ struct SecretInput: View {
 
     init(
         title: String, hint: String? = nil, text: Binding<String>, keyboard: UIKeyboardType = .default, allowsLines: Bool = false,
-        isShown: Bool = false, reveals: Binding<Bool>? = nil
+        isShown: Bool = false, reveals: Binding<Bool>? = nil, onTimeout: @escaping () -> Void = {}
     ) {
+        self.onTimeout = onTimeout
         (self.title, self.hint, self.keyboard, self.allowsLines) = (title, hint ?? title, keyboard, allowsLines)
         _text = text
         _ownChoice = State(initialValue: isShown)
@@ -478,6 +484,7 @@ struct SecretInput: View {
                     SecureField(title, text: $text, prompt: .hint(hint))
                 }
             }
+            .focused($isFocused)
             .font(.system(.body, design: .monospaced))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -490,10 +497,12 @@ struct SecretInput: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(isShown ? "Masquer\u{A0}: \(title)" : "Afficher\u{A0}: \(title)")
         }
-        .task(id: Peek(isOn: isPeeking && isShown, text: SecretString(text))) {
-            guard isPeeking, isShown, !settings.policy.showsSecretsAtOnce else { return }
+        .task(id: Peek(isOn: isPeeking && isShown && !isFocused, text: SecretString(text))) {
+            guard isPeeking, isShown, !isFocused, !settings.policy.showsSecretsAtOnce else { return }
             try? await Task.sleep(for: .seconds(settings.policy.revealTimeout))
-            if !Task.isCancelled, isPeeking { toggle() }
+            guard !Task.isCancelled, isPeeking else { return }
+            onTimeout()
+            toggle()
         }
         // Masqué par l'écran, puis montré par lui : ce n'est plus le choix de l'œil.
         .onChange(of: isShown) { _, isShown in if !isShown { isPeeking = false } }
@@ -504,13 +513,16 @@ struct SecretInput: View {
 struct PhraseField: View {
     @Binding var phrase: SecretString
     @Binding var reveals: Bool
+    var onTimeout: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "key.fill")
                 .foregroundStyle(Color.ember)
                 .accessibilityHidden(true)
-            SecretInput(title: "Phrase de la sauvegarde", hint: "Phrase", text: $phrase.value, reveals: $reveals)
+            SecretInput(
+                title: "Phrase de la sauvegarde", hint: "Phrase", text: $phrase.value, reveals: $reveals, onTimeout: onTimeout
+            )
         }
         .padding(14)
         .background(Color.well, in: RoundedRectangle(cornerRadius: 14))

@@ -7,6 +7,8 @@ struct QRCodeImage: View {
     let text: String
     /// Ce qu'il contient, pour VoiceOver.
     var label = "QR code du paquet de clés"
+    /// Une fois le dessin à l'écran.
+    var onDrawn: () -> Void = {}
     @State private var image: UIImage?
     @State private var isTooLong = false
 
@@ -34,6 +36,7 @@ struct QRCodeImage: View {
             let drawn = await Task.detached { Self.render(text) }.value
             guard !Task.isCancelled else { return }
             (image, isTooLong) = (drawn, drawn == nil)
+            onDrawn()
         }
     }
 

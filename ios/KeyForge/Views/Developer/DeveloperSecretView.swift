@@ -14,8 +14,8 @@ private struct DeveloperSecretSheet: View {
     let secret: DeveloperSecret
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
-    @State private var isRenewing = false
     @State private var isAttaching = false
     @State private var isDating = false
 
@@ -55,7 +55,7 @@ private struct DeveloperSecretSheet: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    Button { isRenewing = true } label: { Label("Renouveler", systemImage: "arrow.triangle.2.circlepath") }
+                    Button(action: renew) { Label("Renouveler", systemImage: "arrow.triangle.2.circlepath") }
                     Button { isAttaching = true } label: {
                         Label(secret.secret.project == nil ? "Rattacher à un projet" : "Changer de projet", systemImage: "folder")
                     }
@@ -66,7 +66,6 @@ private struct DeveloperSecretSheet: View {
                 .accessibilityLabel("Actions du secret")
             }
         }
-        .sheet(isPresented: $isRenewing) { RenewSecretView(id: secret.id, name: secret.secret.name) }
         .sheet(isPresented: $isAttaching) { SecretPlaceView(secret: secret) }
         .sheet(isPresented: $isDating) { SecretExpiryView(secret: secret) }
     }
@@ -105,7 +104,7 @@ private struct DeveloperSecretSheet: View {
                     Text(RotationPeriod.label($0)).tag($0)
                 }
             }
-            Button { isRenewing = true } label: {
+            Button(action: renew) {
                 Label("Renouveler", systemImage: "arrow.triangle.2.circlepath")
             }
             .buttonStyle(EmberButtonStyle())
@@ -113,6 +112,8 @@ private struct DeveloperSecretSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .forgeCard()
     }
+
+    private func renew() { navigation.sheet = .renewSecret(secret.id, name: secret.secret.name) }
 
     private func setRotation(_ days: UInt32?) {
         let id = secret.id
@@ -348,7 +349,7 @@ struct RenewSecretView: View {
     var body: some View {
         FormSheet(
             title: "Renouveler", action: "Valider", canSave: source == .forged ? forge.isReady : !value.isEmpty,
-            hasChanged: source == .forged || !value.isEmpty, save: save
+            hasChanged: source == .forged || !value.isEmpty, needsVault: true, save: save
         ) {
             Section {
                 CodeName(name: name)

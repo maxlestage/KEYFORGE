@@ -86,7 +86,7 @@ private struct ProjectSheet: View {
         }
         .sheet(isPresented: $isEditing) { ProjectEditView(project: project) }
         .sheet(isPresented: $isReordering) { EnvironmentOrderView(project: project) }
-        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project.id])) }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project.id]), isExport: true) }
         .alert("Nouvel environnement", isPresented: $isAdding) {
             TextField("Nom", text: $newName).textInputAutocapitalization(.never)
             Button("Annuler", role: .cancel) {}

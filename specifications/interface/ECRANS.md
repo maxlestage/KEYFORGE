@@ -59,7 +59,8 @@ l'analyse d'un mot de passe, dans Générer.
 - **Coffres mis de côté** : regarder dedans, y revenir (l'actuel est gardé), effacer pour de bon.
 - **Remplacer** : nommer les entrées qui seraient effacées et compter le reste, puis proposer une sauvegarde
   complète du coffre actuel.
-- **Phrase de sauvegarde** : tapée sans se voir, elle se tape deux fois ; montrée ou tirée au sort, une seule.
+- **Phrase de sauvegarde** : tapée sans se voir, elle se tape deux fois ; montrée ou tirée au sort, une seule,
+  même si le délai l'a masquée depuis.
 - **Opération longue** : étape, avancement et « Annuler ». Une relecture arrêtée après une restauration se dit
   « faite, mais pas confirmée ».
 - **iCloud** : l'activation dit ce qui part et ce qui reste. Couper efface la copie
@@ -72,4 +73,7 @@ l'analyse d'un mot de passe, dans Générer.
   en cours.
 - **Fermeture en arrière-plan** : une saisie en cours est gardée le temps de la réouverture, en
   mémoire, et masquée.
+- **Verrouillage pendant une saisie** : une entrée neuve reste à l'écran et se range coffre fermé. La modification
+  d'une entrée, un secret de développeur neuf ou renouvelé sont gardés en mémoire et cachés ; ils reviennent coffre
+  rouvert, une entrée après une nouvelle autorisation de la montrer. Sans changement, l'éditeur se ferme.
 - **Suppression** : corbeille pendant 30 jours ; seule la suppression définitive demande confirmation.

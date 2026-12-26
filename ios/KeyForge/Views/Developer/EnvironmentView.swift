@@ -24,7 +24,7 @@ struct EnvironmentView: View {
 
 private struct EnvironmentSheet: View {
     private enum Errand: String, Identifiable {
-        case adding, attaching, importing, exporting
+        case attaching, importing, exporting
         var id: Self { self }
     }
 
@@ -33,6 +33,7 @@ private struct EnvironmentSheet: View {
     let secrets: [SecretSummary]
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
+    @Environment(AppNavigation.self) private var navigation
     @Environment(\.dismiss) private var dismiss
     @State private var errand: Errand?
     @State private var isRenaming = false
@@ -49,7 +50,7 @@ private struct EnvironmentSheet: View {
                 } actions: {
                     Button { errand = .importing } label: { Label("Importer un .env", systemImage: "square.and.arrow.down") }
                         .buttonStyle(EmberButtonStyle(compact: true))
-                    Button { errand = .adding } label: { Label("Ajouter un secret", systemImage: "plus") }
+                    Button(action: add) { Label("Ajouter un secret", systemImage: "plus") }
                         .buttonStyle(.bordered)
                         .tint(.ember)
                 }
@@ -88,13 +89,12 @@ private struct EnvironmentSheet: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel("Actions de l'environnement")
-                Button { errand = .adding } label: { Image(systemName: "plus.circle.fill").font(.title3) }
+                Button(action: add) { Image(systemName: "plus.circle.fill").font(.title3) }
                     .accessibilityLabel("Ajouter un secret")
             }
         }
         .sheet(item: $errand) { errand in
             switch errand {
-            case .adding: AddSecretView(project: project, environment: name)
             case .attaching: AttachSecretView(place: SecretPlace(project: project, environment: name))
             case .importing: ImportDotenvView(project: project, environment: name)
             case .exporting: ExportDotenvView(project: project, environment: name, count: secrets.count)
@@ -113,6 +113,8 @@ private struct EnvironmentSheet: View {
             Text("Cet environnement est vide.")
         }
     }
+
+    private func add() { navigation.sheet = .newSecret(project: project, environment: name) }
 
     private func rename() {
         let (project, old, new) = (project, name, newName.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -157,7 +159,7 @@ struct AddSecretView: View {
     var body: some View {
         FormSheet(
             title: "Nouveau secret", action: "Ajouter", canSave: !name.isEmpty && forge.isReady && home != nil,
-            hasChanged: !name.isEmpty || !forge.value.isEmpty || !service.isEmpty, save: save
+            hasChanged: !name.isEmpty || !forge.value.isEmpty || !service.isEmpty, needsVault: true, save: save
         ) {
             Section {
                 TextField("NOM_DE_VARIABLE", text: $name, prompt: .hint("NOM_DE_VARIABLE"))
@@ -561,7 +563,7 @@ struct ExportDotenvView: View {
                 .forgeCard()
             }
         }
-        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project])) }
+        .sheet(isPresented: $isBackingUp) { ChosenBackupView(selection: BackupSelection(projects: [project]), isExport: true) }
         .tracksPresence(presence)
         .toolSheet("Exporter en .env")
     }

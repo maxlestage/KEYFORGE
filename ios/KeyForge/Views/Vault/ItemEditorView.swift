@@ -2,6 +2,10 @@ import SwiftUI
 
 /// L'éditeur d'une entrée, neuve ou relue, quel que soit son type. Coffre fermé, une entrée neuve s'y
 /// range quand même.
+///
+/// Une entrée relue vient du coffre : verrouillé, il la cache. Une saisie commencée attend dessous, et ne se
+/// remontre qu'une fois le coffre rouvert et la lecture autorisée de nouveau ; sans saisie, l'éditeur se
+/// ferme.
 struct ItemEditorView: View {
     /// `nil` : une entrée neuve.
     private let edited: UUID?
@@ -16,6 +20,8 @@ struct ItemEditorView: View {
     @State private var isSaving = false
     @State private var problem: String?
     @State private var isAbandoning = false
+    /// Le coffre s'est verrouillé pendant la saisie d'une entrée relue.
+    @State private var isCovered = false
     @Environment(VaultStore.self) private var vault
     @Environment(\.dismiss) private var dismiss
 
@@ -38,30 +44,16 @@ struct ItemEditorView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField(titleHint, text: $draft.title, prompt: .hint(titleHint))
-                        .textInputAutocapitalization(.sentences)
-                } header: {
-                    Text("Titre").formNote()
-                }
-                // Les champs d'un modèle sont l'essentiel ; le texte de la note ne fait que les compléter.
-                if draft.template != nil { CustomFieldsSection(title: "Informations", fields: $draft.fields) }
-                ContentSection(draft: $draft, isNew: edited == nil)
-                organization
-                if draft.template == nil { CustomFieldsSection(fields: $draft.fields) }
-                if !hidesNotes {
-                    Section {
-                        TextField("Notes", text: $draft.notes.value, prompt: .hint("Notes"), axis: .vertical).lineLimit(3...8)
-                    } header: {
-                        Text("Notes").formNote()
+            Group {
+                if edited == nil {
+                    form
+                } else {
+                    VaultGate {
+                        if isCovered { CoveredDraftView { isCovered = false } } else { form }
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
             .background(Color.ink)
-            .scrollDismissesKeyboard(.interactively)
-            .disabled(isSaving)
             .navigationTitle(edited == nil ? draft.template?.shortLabel ?? draft.kind.shortLabel : "Modifier")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -74,7 +66,7 @@ struct ItemEditorView: View {
                     if isSaving {
                         ProgressView()
                     } else {
-                        Button("Enregistrer") { save() }.bold().keyboardShortcut("s")
+                        Button("Enregistrer") { save() }.bold().keyboardShortcut("s").disabled(isCovered)
                     }
                 }
             }
@@ -83,6 +75,10 @@ struct ItemEditorView: View {
         .showsToasts()
         .interactiveDismissDisabled(draft != initial || isSaving)
         .onAppear { home = home ?? vault.vaults.first?.id }
+        .onChange(of: vault.showsContent, initial: true) { _, isShown in
+            guard edited != nil, !isShown else { return }
+            if draft == initial, !isSaving { dismiss() } else { isCovered = true }
+        }
         .task(id: vault.isOpen) {
             // Fermé, le coffre ne montre plus ses dossiers ni ses étiquettes.
             guard vault.isOpen else { return facets = ItemFacets() }
@@ -101,6 +97,32 @@ struct ItemEditorView: View {
         } message: {
             Text(edited == nil ? "Rien ne sera enregistré." : "L'entrée restera telle qu'elle était.")
         }
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                TextField(titleHint, text: $draft.title, prompt: .hint(titleHint))
+                    .textInputAutocapitalization(.sentences)
+            } header: {
+                Text("Titre").formNote()
+            }
+            // Les champs d'un modèle sont l'essentiel ; le texte de la note ne fait que les compléter.
+            if draft.template != nil { CustomFieldsSection(title: "Informations", fields: $draft.fields) }
+            ContentSection(draft: $draft, isNew: edited == nil)
+            organization
+            if draft.template == nil { CustomFieldsSection(fields: $draft.fields) }
+            if !hidesNotes {
+                Section {
+                    TextField("Notes", text: $draft.notes.value, prompt: .hint("Notes"), axis: .vertical).lineLimit(3...8)
+                } header: {
+                    Text("Notes").formNote()
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .disabled(isSaving)
     }
 
     private var titleHint: String {
@@ -240,6 +262,29 @@ struct ItemEditorView: View {
     }
 }
 
+/// Une saisie commencée avant le verrouillage, coffre rouvert : la montrer, c'est montrer les secrets de
+/// l'entrée.
+private struct CoveredDraftView: View {
+    let uncover: () -> Void
+    @Environment(VaultStore.self) private var vault
+
+    var body: some View {
+        StartupScreen(
+            symbol: "square.and.pencil", title: "Votre saisie vous attend",
+            paragraphs: ["Le coffre s'est verrouillé avant que vous l'enregistriez."]
+        ) {
+            UnlockButton(title: "Reprendre la saisie") { Task { await resume() } }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await resume() }
+    }
+
+    private func resume() async {
+        // Verrouillé de nouveau pendant la question : la réponse ne vaut plus.
+        if await vault.authorize(.reveal, reason: "Reprenez votre saisie"), vault.isOpen { uncover() }
+    }
+}
+
 /// Un identifiant neuf à saisir, déjà en partie rempli.
 struct NewLogin: Identifiable {
     let id = UUID()
@@ -270,6 +315,9 @@ private struct CustomFieldsSection: View {
     var body: some View {
         Section {
             ForEach($fields) { $field in
+                // Ce que VoiceOver en dit : son nom, ou à défaut « Valeur ».
+                let name = field.label.trimmed
+                let title = name.isEmpty ? "Valeur" : name
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"))
@@ -289,14 +337,14 @@ private struct CustomFieldsSection: View {
                         } label: {
                             Image(systemName: "minus.circle.fill").foregroundStyle(Color.danger).tapTarget()
                         }
-                        .accessibilityLabel("Retirer ce champ")
+                        .accessibilityLabel(name.isEmpty ? "Retirer ce champ" : "Retirer le champ \(name)")
                         .padding(.leading, 18)
                     }
                     .buttonStyle(.borderless)
                     if field.isHidden {
-                        SecretInput(title: "Valeur", text: $field.value.value, allowsLines: true)
+                        SecretInput(title: title, hint: "Valeur", text: $field.value.value, allowsLines: true)
                     } else {
-                        TextField("Valeur", text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
+                        TextField(title, text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
                     }
                 }
                 .padding(.vertical, 4)

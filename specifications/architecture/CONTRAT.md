@@ -714,7 +714,9 @@ vide, la politique de confidentialité restaurée ne s'applique qu'après authen
   `AppNavigation.open`. Un écran quitté garde son état ; le verrouillage emporte ce qui vient du coffre.
 - Les mentions de licence viennent de Cargo (`scripts/generer-licences.sh`) ; la CI refuse qu'elles soient périmées.
 - `VaultGate` ouvre le coffre, le crée ou explique la panne pour chaque écran qui en a besoin, et retire
-  l'écran et son état au verrouillage. `SceneGuard` masque la fenêtre entière, feuilles comprises.
+  l'écran et son état au verrouillage. Une saisie à garder s'ouvre donc par `AppNavigation.sheet`, au-dessus de
+  lui ; si elle montre ce qui vient du coffre, la feuille a son propre `VaultGate`. `SceneGuard` masque la
+  fenêtre entière, feuilles comprises.
 - La fiche montre tous les types d'entrées ; un éditeur n'ouvre que ceux qu'il connaît, et ne reporte que
   les champs changés sur l'entrée **relue à l'instant**.
 - Dynamic Type jusqu'aux tailles d'accessibilité, VoiceOver, « Réduire les animations ».

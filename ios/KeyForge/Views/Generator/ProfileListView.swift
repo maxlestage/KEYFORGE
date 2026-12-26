@@ -105,7 +105,13 @@ struct ProfileListView: View {
     }
 
     private func keep() {
-        if let renamed { model.renameProfile(renamed.id, to: name) } else { model.saveProfile(named: name) }
+        if let renamed {
+            // Un nom vide laisse l'ancien : il n'y a rien à annoncer.
+            guard !name.trimmed.isEmpty else { return }
+            model.renameProfile(renamed.id, to: name)
+        } else {
+            model.saveProfile(named: name)
+        }
         Haptics.success()
         toasts.show(renamed == nil ? "Profil enregistré" : "Profil renommé", symbol: "bookmark.fill")
     }

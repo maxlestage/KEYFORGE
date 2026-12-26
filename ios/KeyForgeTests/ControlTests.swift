@@ -243,6 +243,21 @@ final class ControlTests: XCTestCase {
         XCTAssertEqual(navigation.vaultPath, [])
         XCTAssertEqual(navigation.arriving, id)
 
+        // Un code ajouté depuis la liste des codes s'y voit déjà ; venu d'ailleurs, il se montre.
+        navigation.open(.codes)
+        navigation.arriving = nil
+        navigation.showAdded([id], as: .otp)
+        XCTAssertEqual(navigation.vaultPath, [.codes])
+        XCTAssertNil(navigation.arriving)
+        navigation.showAdded([id], as: .login)
+        XCTAssertEqual(navigation.vaultPath, [])
+        XCTAssertEqual(navigation.arriving, id)
+        (navigation.vaultPath, navigation.destination, navigation.arriving) = ([.codes], .home, nil)
+        navigation.showAdded([id], as: .otp)
+        XCTAssertEqual(navigation.destination, .vault)
+        XCTAssertEqual(navigation.arriving, id)
+        XCTAssertNotEqual(AppSheet.newItem(.login, in: id), .newItem(.login), "le coffre d'arrivée compte")
+
         let sheets: [(ControlRoute, AppSheet)] = [
             (.newItem(.document), .newItem(.document)), (.share, .send), (.backUp, .backUp),
             (.verifyBackup, .verifyBackup), (.restore, .restore),
@@ -430,6 +445,12 @@ final class ControlTests: XCTestCase {
             .lines(sync: SyncStatus(mode: .on))
         XCTAssertEqual(refused.map(\.link), [.systemSettings, .systemSettings, .page(.autofill), .page(.sync), .systemSettings])
         XCTAssertTrue(refused[4].isRefused)
+        // Deux « Réglages » se confondraient : ceux d'iOS donnent un accès, ceux de KeyForge activent un rappel.
+        for line in refused where line.link == .systemSettings {
+            XCTAssertTrue(line.detail.contains("les réglages d'iOS"), line.title)
+        }
+        let granted = SystemAccess(notifications: .granted).lines(sync: SyncStatus())[4].detail
+        XCTAssertTrue(granted.contains("les réglages de KeyForge"))
         for permission in [ReminderPermission.unasked, .granted] {
             XCTAssertFalse(SystemAccess(notifications: permission).lines(sync: SyncStatus())[4].isRefused)
         }

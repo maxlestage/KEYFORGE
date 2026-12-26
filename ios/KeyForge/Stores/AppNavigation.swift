@@ -90,9 +90,16 @@ enum VaultRoute: Hashable, Sendable {
     case labels
 }
 
-/// Une feuille ouverte au-dessus de l'app, d'où qu'on soit.
+/// Une feuille ouverte au-dessus de l'app, d'où qu'on soit. Le verrouillage referme les écrans du coffre et
+/// leurs feuilles ; celle-ci reste, avec sa saisie. Ce qu'elle montre du coffre, elle le cache elle-même.
 enum AppSheet: Identifiable, Hashable, Sendable {
-    case newItem(ItemKind, ItemTemplate? = nil)
+    /// `in` : le coffre à proposer ; nul, le premier.
+    case newItem(ItemKind, ItemTemplate? = nil, in: UUID? = nil)
+    /// Une entrée à modifier, secrets compris : `authorize(.reveal)` d'abord.
+    case editItem(Item)
+    /// Un secret de développeur à ajouter, ou dont la valeur change.
+    case newSecret(project: UUID, environment: String)
+    case renewSecret(UUID, name: String)
     case send
     case backUp
     case verifyBackup
@@ -146,9 +153,11 @@ final class AppNavigation {
     }
 
     /// Montre la fiche de ce qui vient d'être ajouté. Plusieurs entrées à la fois : rien ne bouge, le message
-    /// dit leur nombre. À n'appeler que coffre ouvert : ajouter ne demande pas de le déverrouiller.
-    func showAdded(_ ids: [UUID]) {
+    /// dit leur nombre. Un code ajouté depuis la liste des codes s'y voit déjà. À n'appeler que coffre ouvert :
+    /// ajouter ne demande pas de le déverrouiller.
+    func showAdded(_ ids: [UUID], as kind: ItemKind? = nil) {
         guard ids.count == 1, let id = ids.first else { return }
+        if kind == .otp, destination == .vault, vaultPath.last == .codes { return }
         showVault([])
         arriving = id
     }

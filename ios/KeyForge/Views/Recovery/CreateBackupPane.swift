@@ -5,6 +5,8 @@ import SwiftUI
 ///
 /// `onKept` : cette sauvegarde précède le remplacement du coffre, qui attend qu'elle soit hors de KeyForge.
 /// Son contenu ne se choisit pas : tout. Reçoit vrai si elle a bien tout ce que le coffre contient encore.
+///
+/// `isExport` : l'écran d'avant disait « Exporter » ; celui-ci garde le mot.
 struct CreateBackupPane: View {
     private enum Phase: Equatable {
         case form
@@ -13,6 +15,7 @@ struct CreateBackupPane: View {
     }
 
     private let onKept: ((Bool) -> Void)?
+    private let isExport: Bool
     @Environment(VaultStore.self) private var vault
     @State private var phase = Phase.form
     @State private var plan: BackupPlan
@@ -31,8 +34,8 @@ struct CreateBackupPane: View {
     /// Les fichiers joints qui font échouer la sauvegarde : l'utilisateur peut s'en passer.
     @State private var damaged: [DamagedEntry] = []
 
-    init(plan: BackupPlan = BackupPlan(), onKept: ((Bool) -> Void)? = nil) {
-        self.onKept = onKept
+    init(plan: BackupPlan = BackupPlan(), isExport: Bool = false, onKept: ((Bool) -> Void)? = nil) {
+        (self.isExport, self.onKept) = (isExport, onKept)
         _plan = State(initialValue: plan)
     }
 
@@ -47,7 +50,7 @@ struct CreateBackupPane: View {
                 .transition(.opacity)
             case .working:
                 OperationView(
-                    title: "Sauvegarde en cours",
+                    title: isExport ? "Export en cours" : "Sauvegarde en cours",
                     note: "Le fichier est écrit, puis relu en entier avant d'être rendu. Quitter KeyForge arrête la sauvegarde.",
                     operation: operation
                 )
@@ -113,7 +116,7 @@ struct CreateBackupPane: View {
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
 
-            PhraseField(phrase: $typed.phrase, reveals: $typed.isShown)
+            PhraseField(phrase: $typed.phrase, reveals: $typed.isShown) { typed.willMask() }
             // Là dès le départ : apparue pendant la frappe, elle déplacerait la suite sous le doigt.
             if typed.asksAgain {
                 VStack(alignment: .leading, spacing: 8) {
@@ -162,7 +165,7 @@ struct CreateBackupPane: View {
             Button {
                 backUp(withoutDamagedFiles: false)
             } label: {
-                Label("Chiffrer et sauvegarder", systemImage: "lock.doc.fill")
+                Label(isExport ? "Chiffrer et exporter" : "Chiffrer et sauvegarder", systemImage: "lock.doc.fill")
             }
             .buttonStyle(EmberButtonStyle())
             .disabled(!typed.isReady || !plan.hasContent)
@@ -189,11 +192,14 @@ struct CreateBackupPane: View {
     // MARK: Résultat
 
     private func result(_ report: BackupReport) -> some View {
-        VStack(spacing: 16) {
+        let count = Int(clamping: report.record.items)
+        let made = isExport
+            ? counted(count, "entrée exportée", "entrées exportées") : counted(count, "entrée sauvegardée", "entrées sauvegardées")
+        return VStack(spacing: 16) {
             AnimatedCheck(checked: true, size: 64)
                 .padding(.top, 6)
                 .accessibilityHidden(true)
-            Text("\(counted(Int(clamping: report.record.items), "entrée sauvegardée", "entrées sauvegardées")) et relue\(report.record.items > 1 ? "s" : "")")
+            Text("\(made) et relue\(count > 1 ? "s" : "")")
                 .font(.title3.weight(.bold))
                 .multilineTextAlignment(.center)
             Text("Gardez ce fichier où vous voulez (Fichiers, un autre appareil, une clé USB)\u{A0}: il ne s'ouvre qu'avec votre phrase.")
@@ -276,10 +282,12 @@ struct CreateBackupPane: View {
 /// La sauvegarde chiffrée de ces seuls éléments : des entrées, un projet. Elle peut encore se compléter.
 struct ChosenBackupView: View {
     let selection: BackupSelection
+    /// Le bouton qui y mène disait « Exporter chiffré ».
+    var isExport = false
 
     var body: some View {
-        ForgeSheet(title: "Sauvegarder", close: "Fermer") {
-            CreateBackupPane(plan: BackupPlan(extent: .chosen, selection: selection))
+        ForgeSheet(title: isExport ? "Exporter chiffré" : "Sauvegarder", close: "Fermer") {
+            CreateBackupPane(plan: BackupPlan(extent: .chosen, selection: selection), isExport: isExport)
         }
     }
 }
@@ -294,7 +302,7 @@ struct BackupSelectionView: View {
         NavigationStack {
             VaultReader { try $0.backupInventory() } content: { BackupChoiceList(inventory: $0, selection: $selection) }
                 .background(Color.ink)
-                .navigationTitle("Contenu de la sauvegarde")
+                .navigationTitle("Contenu")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

@@ -174,7 +174,7 @@ struct SystemAccess: Equatable, Sendable {
 
     enum Link: Equatable, Sendable {
         case page(ControlRoute)
-        /// La page de KeyForge dans Réglages.
+        /// La page de KeyForge dans les réglages d'iOS.
         case systemSettings
     }
 
@@ -200,12 +200,12 @@ struct SystemAccess: Equatable, Sendable {
         let camera = switch camera {
         case .unasked: Line(title: "Appareil photo", detail: "Pas encore demandé. iOS posera la question au premier QR code.", symbol: "camera.fill")
         case .allowed: Line(title: "Appareil photo", detail: "Autorisé, pour lire un QR code quand vous le demandez.", symbol: "camera.fill", link: .systemSettings)
-        case .refused: Line(title: "Appareil photo", detail: "Refusé\u{A0}: les QR codes ne se lisent pas ici. Touchez pour l'autoriser dans Réglages.", symbol: "camera.fill", isRefused: true, link: .systemSettings)
+        case .refused: Line(title: "Appareil photo", detail: "Refusé\u{A0}: les QR codes ne se lisent pas ici. Touchez pour l'autoriser dans les réglages d'iOS.", symbol: "camera.fill", isRefused: true, link: .systemSettings)
         case .restricted: Line(title: "Appareil photo", detail: "Interdit sur cet appareil, par Temps d'écran ou par une organisation.", symbol: "camera.fill", isRefused: true)
         }
         let biometry = switch biometry {
         case .allowed(let name): Line(title: name, detail: "Autorisé, pour ouvrir le coffre et confirmer un geste.", symbol: "person.badge.shield.checkmark.fill", link: .systemSettings)
-        case .refused(let name): Line(title: name, detail: "Refusé\u{A0}: le code de l'appareil le remplace. Touchez pour l'autoriser dans Réglages.", symbol: "person.badge.shield.checkmark.fill", isRefused: true, link: .systemSettings)
+        case .refused(let name): Line(title: name, detail: "Refusé\u{A0}: le code de l'appareil le remplace. Touchez pour l'autoriser dans les réglages d'iOS.", symbol: "person.badge.shield.checkmark.fill", isRefused: true, link: .systemSettings)
         case .unused: Line(title: "Biométrie", detail: "Pas configurée sur cet appareil\u{A0}: son code la remplace.", symbol: "person.badge.shield.checkmark.fill")
         case .noPasscode: Line(title: "Biométrie", detail: "Cet appareil n'a pas de code\u{A0}: rien ne peut vérifier que c'est vous.", symbol: "person.badge.shield.checkmark.fill", isRefused: true)
         }
@@ -216,8 +216,8 @@ struct SystemAccess: Equatable, Sendable {
         }
         let notifications = switch notifications {
         case .unasked?: Line(title: "Notifications", detail: "Pas encore demandées. iOS posera la question si vous activez les rappels.", symbol: "bell.fill")
-        case .granted?: Line(title: "Notifications", detail: "Autorisées, pour les rappels que vous activez dans Réglages.", symbol: "bell.fill", link: .systemSettings)
-        case .refused?: Line(title: "Notifications", detail: "Refusées\u{A0}: aucun rappel ne s'affiche. Touchez pour les autoriser dans Réglages.", symbol: "bell.fill", isRefused: true, link: .systemSettings)
+        case .granted?: Line(title: "Notifications", detail: "Autorisées, pour les rappels que vous activez dans les réglages de KeyForge.", symbol: "bell.fill", link: .systemSettings)
+        case .refused?: Line(title: "Notifications", detail: "Refusées\u{A0}: aucun rappel ne s'affiche. Touchez pour les autoriser dans les réglages d'iOS.", symbol: "bell.fill", isRefused: true, link: .systemSettings)
         case nil: Line(title: "Notifications", detail: "…", symbol: "bell.fill")
         }
         return [
