@@ -37,8 +37,15 @@ mod types;
 
 uniffi::setup_scaffolding!();
 
+// Sous l'allocateur : le système. Dans les tests, un témoin qui regarde ce qui lui est rendu.
+#[cfg(test)]
+use keyforge_memwatch::Watcher as Base;
+#[cfg(not(test))]
+use std::alloc::System as Base;
+
 /// Efface toute mémoire rendue. UniFFI passe les textes par des tampons qu'il libère sans les
 /// effacer : sans ceci, chaque mot de passe lu par Swift resterait dans la mémoire de l'app.
+///
+/// Une seule déclaration, celle de l'app : c'est elle que les tests observent.
 #[global_allocator]
-static ALLOCATOR: zeroizing_alloc::ZeroAlloc<std::alloc::System> =
-    zeroizing_alloc::ZeroAlloc(std::alloc::System);
+static ALLOCATOR: zeroizing_alloc::ZeroAlloc<Base> = zeroizing_alloc::ZeroAlloc(Base);

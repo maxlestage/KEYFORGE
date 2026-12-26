@@ -301,3 +301,43 @@ fn chaque_source_illisible_de_keyforge_1_est_nommee() {
     assert_eq!((code, &message), (unreadable[0].failure.code, &unreadable[0].failure.message));
     assert!(unreadable_keyforge_1_sources(KeyForge1Sources::default()).unwrap().is_empty());
 }
+
+/// SEC-005 : tout ce que le cœur libère est effacé d'abord, tampons du pont et des bibliothèques compris.
+/// Le témoin est sous l'allocateur de l'app : retirer ce dernier, ou n'y passer qu'en partie, se voit ici.
+#[test]
+fn toute_memoire_rendue_est_effacee() {
+    let before = keyforge_memwatch::seen();
+    let secret = "hunter2-secret-temoin";
+    let (dir, keys, session) = session();
+    let vault = session.vaults().unwrap()[0].id;
+    let item = new_item(vault, "Banque".into(), login(secret));
+    let id = item.id;
+    session.save_item(item).unwrap();
+    assert!(matches!(session.item(id).unwrap().payload, Payload::Login(l) if l.password.expose() == secret));
+    let query = ItemQuery {
+        filter: ItemFilter { state: ItemState::Active, ..ItemFilter::default() },
+        text: "banque".into(),
+        ..ItemQuery::default()
+    };
+    assert_eq!(session.items(query).unwrap().len(), 1);
+    let request = BackupRequest {
+        scope: BackupScope::Complete,
+        cost: PassphraseCost::Minimum,
+        without_damaged_files: false,
+    };
+    let file = dir.path().join("copie.keyforge");
+    session.create_backup(file.clone(), "une phrase assez longue".into(), request, None).unwrap();
+    drop(session.open_backup(file, "une phrase assez longue".into(), None, None).unwrap());
+
+    // Un tampon d'UniFFI, lâché sans précaution, puis un texte qui grandit : chaque pas laisse l'ancien.
+    drop(uniffi::RustBuffer::from_vec(secret.as_bytes().to_vec()).destroy_into_vec());
+    let mut grown = String::new();
+    (0..1_000).for_each(|_| grown.push_str(secret));
+    drop(grown);
+
+    let generation = session.lock().unwrap();
+    drop(KeyForgeSession::open(dir.path().join("KeyForge"), keys, generation).unwrap());
+    let after = keyforge_memwatch::seen();
+    assert!(after.freed > before.freed + 1_000, "le témoin ne voit rien : {before:?} {after:?}");
+    assert_eq!(after.dirty, 0, "zones rendues sans être effacées, depuis le lancement des tests");
+}

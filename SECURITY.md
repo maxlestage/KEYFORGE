@@ -49,7 +49,7 @@ l'appareil, et vérifiez-la (KeyForge sait la relire sans rien écrire).
 | SEC-002 | Chiffrement authentifié | `keyforge-crypto` | altération de chaque octet |
 | SEC-003 | Clés dans le trousseau | `ios/…/Services/KeyRing.swift` | tests XCTest, trousseau simulé et simulateur |
 | SEC-004 | Secure Enclave si possible | `ios/…/Services/VaultEnclave.swift` | tests XCTest ; sur un vrai appareil, à la main |
-| SEC-005 | Effacement mémoire | l'allocateur du pont (`keyforge-ffi`) efface toute mémoire que le cœur libère ; types `SecretString`, `SecretBytes`, `Zeroizing` | relecture ; voir la limite ci-dessous |
+| SEC-005 | Effacement mémoire | l'allocateur du pont (`keyforge-ffi`) efface toute mémoire que le cœur libère ; types `SecretString`, `SecretBytes`, `Zeroizing` | un allocateur témoin (`keyforge-memwatch`), posé sous celui de l'app dans les tests du pont : une seule zone rendue sans être à zéro les fait échouer ; voir la limite ci-dessous |
 | SEC-006 | Sauvegardes protégées | `keyforge-recovery` | corruption, mauvaise phrase, troncature, fichiers piégés à la mémoire mesurée |
 | SEC-007 | Imports vérifiés | `keyforge-formats`, `keyforge-recovery` | tests de propriétés, fuzzing |
 | SEC-008 | Anti-rejeu | `keyforge-share` | scénarios à deux appareils |

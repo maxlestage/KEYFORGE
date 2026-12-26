@@ -43,6 +43,7 @@ keyforge-sync = { path = "crates/keyforge-sync" }
 keyforge-recovery = { path = "crates/keyforge-recovery" }
 keyforge-core = { path = "crates/keyforge-core" }
 keyforge-testkit = { path = "crates/keyforge-testkit" }
+keyforge-memwatch = { path = "crates/keyforge-memwatch" }
 
 # Le protocole et les formats de Brocolis 🥦, dépendance versionnée : Cargo.lock
 # épingle la révision.
@@ -96,6 +97,10 @@ opt-level = 2
 
 [profile.dev.package.keyforge-recovery]
 opt-level = 2
+
+[profile.dev.package.keyforge-memwatch]
+# Il lit chaque zone que les tests du pont rendent.
+opt-level = 3
 
 [profile.dev.package.uniffi_bindgen]
 # L'outil qui écrit l'API Swift : l'optimiser prend des minutes, pour rien.
