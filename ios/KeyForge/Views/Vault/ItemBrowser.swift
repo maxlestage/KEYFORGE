@@ -22,6 +22,7 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var listing: ItemListing
     @State private var search = ""
+    @State private var isSearching = false
     /// `nil` : pas encore lue.
     @State private var items: [ItemSummary]?
     @State private var facets = ItemFacets()
@@ -265,7 +266,8 @@ struct ItemBrowser<Extras: View, Trailing: View, Empty: View>: View {
             if items.isEmpty { nothing }
         }
         .scrollContentBackground(.hidden)
-        .searchable(text: $search, prompt: "Titre, site, étiquette…")
+        .searchable(text: $search, isPresented: $isSearching, prompt: "Titre, site, étiquette…")
+        .background { ShortcutButton(title: "Rechercher", key: "f") { isSearching = true } }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) {
             if isSelecting {

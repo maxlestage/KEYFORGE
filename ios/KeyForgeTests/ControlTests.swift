@@ -155,6 +155,8 @@ final class ControlTests: XCTestCase {
 
     @MainActor
     func testNavigation() {
+        XCTAssertEqual(AppDestination.sidebar.count, 9, "un chiffre du clavier par destination")
+        XCTAssertEqual(Set(AppDestination.sidebar).count, 9)
         let navigation = AppNavigation()
         let first: [(StartupState?, AppDestination)] = [
             (nil, .generator), (.closed(nil), .generator), (.closed(.renewal), .generator),

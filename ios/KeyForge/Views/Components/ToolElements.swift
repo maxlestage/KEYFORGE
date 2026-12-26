@@ -273,6 +273,8 @@ struct ToolCard: View {
         }
         .forgeCard(padding: 16)
         .contentShape(Rectangle())
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: Theme.corner, style: .continuous))
+        .hoverEffect(.lift)
         .accessibilityElement(children: .combine)
     }
 }

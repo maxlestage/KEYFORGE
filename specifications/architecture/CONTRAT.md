@@ -658,6 +658,8 @@ vide, la politique de confidentialité restaurée ne s'applique qu'après authen
 - Clair, sombre, ou réglage du système (défaut). Aucune couleur fixe dans une vue : tout vient de
   `Theme`. Contraste d'au moins 4,5:1 pour le texte.
 - iPhone : onglets. iPad : barre latérale et colonnes. Mêmes écrans, aucune logique en double.
+- Au clavier, avec Commande : 1 à 9 (destinations), N (ajouter), F (chercher dans le Coffre), L (verrouiller), S
+  (enregistrer). Un raccourci ne répond que sur l'écran visible, et rien ne change sous une feuille ouverte.
 - `AppNavigation` (une par fenêtre) tient la destination, la pile du coffre et la feuille du moment. Un écran
   demande un `ControlRoute` : une page s'ouvre dans sa pile (`ControlStack`), le reste revient à
   `AppNavigation.open`. Un écran quitté garde son état ; le verrouillage emporte ce qui vient du coffre.

@@ -8,9 +8,11 @@ struct MainShell: View {
 
     var body: some View {
         @Bindable var navigation = navigation
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         Group {
-            if UIDevice.current.userInterfaceIdiom == .pad { SidebarShell() } else { TabShell() }
+            if isPad { SidebarShell() } else { TabShell() }
         }
+        .background { ShellShortcuts(destinations: isPad ? AppDestination.sidebar : AppDestination.tabs) }
         .sheet(item: $navigation.sheet) { sheet in
             switch sheet {
             case .newItem(let kind): NewItemView(kind: kind)
@@ -202,6 +204,7 @@ private struct SidebarRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .hoverEffect()
         .listRowBackground(
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isChosen ? Color.surfaceHigh : Color.clear)
         )
