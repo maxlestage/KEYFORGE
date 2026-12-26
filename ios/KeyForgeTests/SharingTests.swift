@@ -442,6 +442,17 @@ final class SharingTests: XCTestCase {
             // Le journal effacé, la création et la fin restent.
             _ = try session.clearJournal()
             XCTAssertEqual(try history(id).map(\.label), ["Remplacée", "Créée ou importée"])
+
+            // Une clé SSH ou de signature n'a pas de paquet de clés : remplacée puis révoquée, elle le dit.
+            for kind in [NewIdentityKind.signing, .ssh(.ed25519)] {
+                let old = try session.createIdentity(name: "Ancienne", kind: kind)
+                Thread.sleep(forTimeInterval: 0.005)
+                _ = try session.renewIdentity(id: old)
+                XCTAssertEqual(try history(old).map(\.label), ["Remplacée", "Créée ou importée"])
+                Thread.sleep(forTimeInterval: 0.005)
+                try session.revokeIdentity(id: old, reason: "divulguée")
+                XCTAssertEqual(try history(old).map(\.label), ["Révoquée", "Remplacée", "Créée ou importée"])
+            }
         }
     }
 

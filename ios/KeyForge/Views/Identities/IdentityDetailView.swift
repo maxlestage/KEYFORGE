@@ -64,7 +64,7 @@ struct IdentityDetailView: View {
         return ForgePage {
             header(card).entrance()
             keys(card).forgeCard().entrance(delay: 0.06)
-            if case .expired = identity.state(), identity.canRenew { renewal(identity) }
+            if identity.mustRenew { renewal }
             if let certificate = card.certificate { details(certificate).entrance(delay: 0.1) }
             uses(identity)
             if !card.contacts.isEmpty { correspondents(card.contacts) }
@@ -72,7 +72,9 @@ struct IdentityDetailView: View {
             management(card)
         }
         .sheet(item: $sheet, onDismiss: {
-            if let next { follow(next) }
+            guard let next else { return }
+            self.next = nil
+            follow(next)
         }) { sheet in
             switch sheet {
             case .sign: SignView(identity: identity)
@@ -203,13 +205,14 @@ struct IdentityDetailView: View {
     }
 
     /// Une identité expirée : lui rendre du temps, ou en changer.
-    private func renewal(_ identity: IdentitySummary) -> some View {
+    private var renewal: some View {
         ForgeSection(title: "Elle a expiré", symbol: "calendar.badge.exclamationmark") {
             ActionRow(
-                title: "Lui donner une autre échéance", symbol: "calendar.badge.clock", detail: "Ses clés et son empreinte ne changent pas."
+                title: "Changer l'échéance", symbol: "calendar.badge.clock", detail: "Ses clés et son empreinte ne changent pas."
             ) { sheet = .expiry }
             ActionRow(
-                title: "La renouveler", symbol: "arrow.triangle.2.circlepath", detail: "Une neuve prend sa place, sans échéance."
+                title: "Remplacer par une neuve", symbol: "arrow.triangle.2.circlepath",
+                detail: "Même nom, même type, clés neuves, sans échéance."
             ) { isConfirmingRenewal = true }
         }
     }
@@ -311,7 +314,8 @@ struct IdentityDetailView: View {
             ActionRow(
                 title: "Renommer", symbol: "pencil", detail: "Ses clés et son empreinte ne changent pas."
             ) { sheet = .rename }
-            if identity.canRenew {
+            // Expirée, sa carte « Elle a expiré » propose déjà les deux.
+            if identity.canRenew, !identity.mustRenew {
                 ActionRow(
                     title: "Changer l'échéance", symbol: "calendar.badge.clock",
                     detail: identity.expiresAt.map { "Le \($0.formatted(date: .long, time: .omitted))" } ?? "Elle n'en a pas."
@@ -390,6 +394,13 @@ struct IdentityDetailView: View {
                 close()
             }
         }
+    }
+}
+
+private extension IdentitySummary {
+    /// Vrai si elle a expiré et peut reprendre du service.
+    var mustRenew: Bool {
+        if case .expired = state() { canRenew } else { false }
     }
 }
 

@@ -234,6 +234,10 @@ struct IdentityEvent: Equatable, Sendable {
     var symbol: String
     /// Combien de fois, pour ce qui se répète ; `at` est la dernière.
     var count = 1
+
+    static func replaced(at date: Date) -> IdentityEvent {
+        IdentityEvent(label: "Remplacée", at: date, symbol: "arrow.triangle.2.circlepath")
+    }
 }
 
 extension IdentitySummary {
@@ -246,7 +250,7 @@ extension IdentitySummary {
         case .active: break
         case .rotated(let at, _):
             replacedAt = at
-            events.append(IdentityEvent(label: "Remplacée", at: at, symbol: "arrow.triangle.2.circlepath"))
+            events.append(.replaced(at: at))
         case .revoked(let at, _): events.append(IdentityEvent(label: "Révoquée", at: at, symbol: "nosign"))
         }
         var renewals: [JournalEntry] = []
@@ -254,8 +258,11 @@ extension IdentitySummary {
             switch entry.kind {
             case .identityCreated, .identityRevoked: break
             // Le journal nomme pareil un remplacement et le paquet de clés renouvelé chaque semaine : une seule
-            // ligne pour tous ceux-ci, qui cacheraient le reste.
-            case .identityRotated: if entry.at != replacedAt { renewals.append(entry) }
+            // ligne pour tous ceux-ci, qui cacheraient le reste. Seule une identité Brocolis a un tel paquet ;
+            // une autre, révoquée depuis, avait été remplacée.
+            case .identityRotated where entry.at == replacedAt: break
+            case .identityRotated where identityType == .brocolis: renewals.append(entry)
+            case .identityRotated: events.append(.replaced(at: entry.at))
             case .identityUpdated: events.append(IdentityEvent(label: "Nom ou échéance modifiés", at: entry.at, symbol: "pencil"))
             case .exported: events.append(IdentityEvent(label: "Clé privée exportée", at: entry.at, symbol: "square.and.arrow.up"))
             default: events.append(IdentityEvent(label: entry.label, at: entry.at, symbol: entry.category.symbol))
