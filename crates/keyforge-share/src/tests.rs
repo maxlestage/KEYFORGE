@@ -565,10 +565,23 @@ fn textes_colles() {
         ("[[BROCOLIS:v4:]]", ShareError::Malformed),
         ("[[BROCOLIS:v4:é]]", ShareError::Malformed),
         (&one[..one.len() - 40], ShareError::NoMessage),
+        ("[[BROCOLIS:v1:AA==]]", ShareError::OlderFormat),
+        ("Voici : [[BROCOLIS:v3:AA==]] à plus", ShareError::OlderFormat),
+        // Coupé ou non, un autre format ne se lira pas mieux.
+        ("[[BROCOLIS:v3:AA", ShareError::OlderFormat),
+        ("[[BROCOLIS:v5:AA==]]", ShareError::NewerFormat),
+        ("[[BROCOLIS:v40:AA==]]", ShareError::NewerFormat),
+        ("[[BROCOLIS:v4:AAAA [[BROCOLIS:v3:AA==", ShareError::OlderFormat),
+        ("[[BROCOLIS:v0:AA==]]", ShareError::NoMessage),
+        ("[[BROCOLIS:v+3:AA==]]", ShareError::NoMessage),
+        ("[[BROCOLIS:v:]] [[BROCOLIS:v999999:]] [[BROCOLIS:v3", ShareError::NoMessage),
+        ("[[BROCOLIS-CLE:v2:AA==]]", ShareError::NoMessage),
         (&format!("[[BROCOLIS:v4:{}]]", "A".repeat(2_000_000)), ShareError::TooLarge),
     ] {
         assert_eq!(bob.error(text), error);
     }
+    // Un message v4 complet s'ouvre, même à côté d'un ancien.
+    assert_eq!(bob.read(&format!("[[BROCOLIS:v3:AA==]] {two}")), "deux");
 }
 
 #[test]

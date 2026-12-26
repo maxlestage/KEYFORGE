@@ -48,6 +48,20 @@ fn cles_de_ssh_keygen() {
 }
 
 #[test]
+fn cles_trop_faibles() {
+    for (name, weak) in [
+        ("dsa.pub", true),
+        ("rsa1024.pub", true),
+        ("rsa.pub", false),
+        ("ed25519.pub", false),
+        ("p256.pub", false),
+        ("p384.pub", false),
+    ] {
+        assert_eq!(SshPublicKey::parse(&fixture(name)).unwrap().is_weak, weak, "{name}");
+    }
+}
+
+#[test]
 fn formats_et_algorithmes_refuses_clairement() {
     let refused = |name: &str| import(name, Some(PHRASE)).unwrap_err();
     for rsa in ["rsa", "rsa_ctr"] {

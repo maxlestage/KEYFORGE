@@ -50,6 +50,9 @@ pub struct ContactSummary {
     /// est illisible.
     #[uniffi(default)]
     pub exchange_fingerprint: Option<String>,
+    /// L'empreinte de sa clé de signature, si on l'a gardée (`setContactSigningKey`).
+    #[uniffi(default)]
+    pub signing_fingerprint: Option<String>,
 }
 
 /// Un paquet de clés lu, sans rien changer.
@@ -339,6 +342,26 @@ impl KeyForgeSession {
         self.call(|session, now| session.update_contact_bundle(id, &bundle, change, now))
     }
 
+    /// Garde la clé publique de signature d'un contact (`[[KEYFORGE-PUB:v1:…]]`, ou
+    /// `VerifiedSignature.publicKey`) : une signature faite par elle le nommera. Elle remplace celle d'avant.
+    /// `compared_fingerprint` est l'empreinte réellement comparée avec lui.
+    ///
+    /// `fingerprintMismatch` : une autre empreinte ; `alreadyExists` : c'est la clé d'une de vos identités, ou
+    /// d'un autre contact ; `notUsable` : contact révoqué ; `damaged` : ce n'est pas une clé.
+    pub fn set_contact_signing_key(
+        &self,
+        id: Id,
+        public_key: String,
+        compared_fingerprint: String,
+    ) -> Result<()> {
+        self.call(|session, now| session.set_contact_signing_key(id, &public_key, &compared_fingerprint, now))
+    }
+
+    /// Oublie la clé de signature d'un contact.
+    pub fn remove_contact_signing_key(&self, id: Id) -> Result<()> {
+        self.call(|session, now| session.remove_contact_signing_key(id, now))
+    }
+
     /// Supprime un contact et ses conversations. Pour ne plus rien recevoir de lui, le révoquer.
     pub fn delete_contact(&self, id: Id) -> Result<()> {
         self.call(|session, now| session.delete_contact(id, now))
@@ -395,7 +418,8 @@ impl KeyForgeSession {
 impl KeyForgeSession {
     /// Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
     /// attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
-    /// (`refused`) **sans être ouvert**, donc sans être perdu.
+    /// (`refused`) **sans être ouvert**, donc sans être perdu. Aucun message : `invalid`, ou `unsupported` et
+    /// `newerVersion` pour un message d'un format Brocolis plus ancien ou plus récent que la v4.
     pub fn receive(&self, text: String) -> Result<Vec<ReceivedResult>> {
         self.call(|session, now| {
             let results = session.receive(&text, now)?.into_iter();

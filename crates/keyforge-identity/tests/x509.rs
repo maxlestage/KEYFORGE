@@ -87,6 +87,32 @@ fn auto_signes() {
 }
 
 #[test]
+fn algorithme_de_signature_et_faiblesse() {
+    for (name, signature, weak) in [
+        ("feuille.pem", "Ed25519", false),
+        ("p256.pem", "ECDSA, SHA-256", false),
+        ("rsa.pem", "RSA, SHA-256", false),
+        ("feuille_sha1.pem", "RSA, SHA-1", true),
+        ("feuille_md5.pem", "RSA, MD5", true),
+        ("feuille_pss_sha1.pem", "RSA, SHA-1", true),
+        ("feuille_pss_sha256.pem", "RSA, SHA-256", false),
+        // Une racine n'est crue que parce qu'elle est installée : sa propre signature ne compte pas.
+        ("racine_sha1.pem", "RSA, SHA-1", false),
+        ("rsa1024.pem", "RSA, SHA-256", true),
+    ] {
+        let info = one(name);
+        assert_eq!((info.signature.to_string().as_str(), info.is_weak()), (signature, weak), "{name}");
+    }
+    assert_eq!(one("rsa1024.pem").key, KeyAlgorithm::Rsa(1024));
+    let mut der = one("racine.pem").der().to_vec();
+    *der.last_mut().unwrap() ^= 1;
+    assert!(CertificateInfo::from_der(&der).unwrap().is_weak());
+    let leaf = one("feuille.pem");
+    assert!(leaf.is_not_yet_valid(Millis(leaf.not_before.0 - 1_000)));
+    assert!(!leaf.is_not_yet_valid(leaf.not_before) && !leaf.is_not_yet_valid(Millis(u64::MAX)));
+}
+
+#[test]
 fn chaine_pem_et_der() {
     let chain = x509::read(&fixture("chaine.pem")).unwrap();
     assert_eq!(chain.len(), 2);

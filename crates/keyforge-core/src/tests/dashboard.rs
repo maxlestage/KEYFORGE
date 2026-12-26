@@ -1,8 +1,10 @@
 use crate::audit::{Category, Filter};
-use crate::guard::{FindingKind, Subject};
+use crate::guard::{FindingKind, ReminderKind, Subject, ZoneShift};
 use crate::testing::*;
-use crate::{ErrorCode, NewIdentityKind};
-use keyforge_domain::{BackupMode, BackupRecord, EventKind, Id, ItemKind, Payload};
+use crate::{ErrorCode, NewIdentityKind, read_certificate};
+use keyforge_domain::{
+    BackupMode, BackupRecord, Certificate, EventKind, Id, Item, ItemKind, Millis, Payload, SshKey,
+};
 use keyforge_testkit::{NOW, api_secret, login, note};
 use std::fs;
 use std::sync::atomic::AtomicBool;
@@ -147,4 +149,116 @@ fn journal_filtre_resume_efface() {
     let test = test.reopen(later(5));
     let kinds: Vec<_> = test.session.journal().iter().map(|e| e.kind).collect();
     assert_eq!(kinds, [EventKind::JournalCleared, EventKind::Locked, EventKind::Unlocked]);
+}
+
+#[test]
+fn echeance_d_une_identite_annoncee() {
+    let mut test = session();
+    let id = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let findings = |test: &TestSession, now| {
+        let report = test.session.security_report(now).unwrap();
+        let about: Vec<_> = report.about(Subject::Identity(id)).map(|f| f.kind).collect();
+        about
+    };
+    assert!(findings(&test, NOW).is_empty());
+    test.session.set_identity_expiry(id, Some(NOW.plus_days(20)), NOW).unwrap();
+    assert_eq!(findings(&test, NOW), [FindingKind::ExpiringSoon]);
+    assert_eq!(test.session.overview(NOW).unwrap().deadlines[0].subject, Subject::Identity(id));
+    assert_eq!(findings(&test, NOW.plus_days(20)), [FindingKind::IdentityExpired]);
+}
+
+/// La faiblesse d'une clé se lit dans la clé, pas dans ce que l'entrée en dit.
+#[test]
+fn cles_et_certificats_faibles() {
+    const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../keyforge-identity/tests/fixtures/");
+    let read = |name: &str| fs::read_to_string(format!("{FOLDER}{name}")).unwrap();
+    let mut test = session();
+    let home = test.home();
+    let ssh = |public: &str, private: &str| {
+        Payload::SshKey(SshKey {
+            public_key: public.into(),
+            private_key: private.into(),
+            ..SshKey::default()
+        })
+    };
+    let certificate = |pem: String| Payload::Certificate(Certificate { pem, ..Certificate::default() });
+    let after = |name: &str| read_certificate(read(name).as_bytes(), None).unwrap().not_before.unwrap();
+    for (payload, weak) in [
+        (ssh(&read("ssh/dsa.pub"), ""), true),
+        (ssh(&read("ssh/rsa1024.pub"), ""), true),
+        (ssh(&read("ssh/rsa.pub"), ""), false),
+        (ssh("", &read("ssh/rsa")), false),
+        (ssh("", &read("ssh/ed25519")), false),
+        // Rien de lisible, rien à reprocher.
+        (ssh("factice", "factice"), false),
+        (certificate("factice".into()), false),
+        (certificate(read("x509/rsa1024.pem")), true),
+        (certificate(read("x509/feuille_sha1.pem")), true),
+        (certificate(read("x509/feuille.pem")), false),
+        (certificate(read("x509/racine_sha1.pem")), false),
+        // L'autorité qui suit, l'utilisateur ne la choisit pas.
+        (certificate(read("x509/feuille_pss_sha256.pem") + &read("x509/rsa1024.pem")), false),
+    ] {
+        let id = test.save(Item::new(home, "Clé", payload, NOW));
+        let report = test.session.security_report(NOW).unwrap();
+        assert_eq!(report.of_kind(FindingKind::WeakKey).count(), usize::from(weak));
+        assert_eq!(report.of_kind(FindingKind::NotYetValid).count(), 0);
+        test.session.purge(&[id], NOW).unwrap();
+    }
+    let pem = read("x509/feuille_md5.pem");
+    let id = test.session.import_certificate("Site", pem.as_bytes(), None, NOW).unwrap();
+    let kinds = |now| {
+        let report = test.session.security_report(now).unwrap();
+        let about: Vec<_> = report.about(Subject::Identity(id)).map(|f| f.kind).collect();
+        about
+    };
+    assert_eq!(kinds(NOW), [FindingKind::WeakKey]);
+    let before = Millis(after("x509/feuille_md5.pem").0 - 1_000);
+    assert_eq!(kinds(before), [FindingKind::WeakKey, FindingKind::NotYetValid]);
+}
+
+#[test]
+fn rappels_sans_rien_du_coffre() {
+    let mut test = session();
+    assert!(test.session.reminders(&[], NOW).unwrap().is_empty());
+    let home = test.home();
+    let mut item = note(home, "Bail de la rue Haute", "x");
+    item.expires_at = Some(NOW.plus_days(7));
+    test.save(item);
+    let id = test.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    test.session.set_identity_expiry(id, Some(NOW.plus_days(37)), NOW).unwrap();
+    let days = test.session.reminders(&[], NOW).unwrap();
+    let shown: Vec<_> = days.iter().map(|d| (d.day.month, d.day.day, d.kinds.as_slice())).collect();
+    use ReminderKind::{BackupDue, ExpiresInMonth, ExpiresInWeek, ExpiresToday};
+    assert_eq!(
+        shown,
+        [
+            (1, 1, &[ExpiresInWeek][..]),
+            (1, 8, &[ExpiresToday, ExpiresInMonth]),
+            (1, 31, &[ExpiresInWeek]),
+            (2, 1, &[BackupDue]),
+            (2, 7, &[ExpiresToday]),
+        ]
+    );
+    save_backup(&mut test, &backup(0, BackupMode::Complete));
+    assert_eq!(test.session.reminders(&[], NOW.plus_days(10)).unwrap().len(), 3);
+    let shift = |utc_offset_minutes| ZoneShift { from: NOW, utc_offset_minutes };
+    assert!(test.session.reminders(&[shift(14 * 60), shift(-14 * 60)], NOW).is_ok());
+    assert_eq!(code(test.session.reminders(&[shift(14 * 60 + 1)], NOW)), ErrorCode::Invalid);
+    assert_eq!(code(test.session.reminders(&[shift(i32::MIN)], NOW)), ErrorCode::Invalid);
+    assert_eq!(code(test.session.reminders(&[shift(0); 2_000], NOW)), ErrorCode::Invalid);
+}
+
+#[test]
+fn messages_en_attente_comptes() {
+    let (mut ada, to_bob, mut bob, _) = super::sharing::pair();
+    assert_eq!(bob.test.session.overview(NOW).unwrap().waiting_messages, 0);
+    for text in ["un", "deux"] {
+        let token = ada.write(to_bob, text);
+        bob.read(&token).unwrap();
+    }
+    assert_eq!(bob.test.session.overview(NOW).unwrap().waiting_messages, 2);
+    let first = bob.test.session.waiting_messages().unwrap()[0].id;
+    bob.test.session.settle_message(first, NOW).unwrap();
+    assert_eq!(bob.test.session.overview(NOW).unwrap().waiting_messages, 1);
 }

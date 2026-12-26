@@ -92,7 +92,9 @@ pub use keyforge_generator as generator;
 pub use keyforge_guard as guard;
 pub use keyforge_identity::passkey::{Assertion, Flags as PasskeyFlags};
 pub use keyforge_identity::ssh::SshAlgorithm;
-pub use keyforge_identity::x509::{AlternativeName, CertificateInfo, KeyAlgorithm, SelfSigned};
+pub use keyforge_identity::x509::{
+    AlternativeName, CertificateInfo, KeyAlgorithm, SelfSigned, SignatureAlgorithm,
+};
 pub use keyforge_privacy::{Action, Level, LockReason, Policy, SessionTimes, Setting, SettingInfo};
 pub use keyforge_recovery as recovery;
 pub use keyforge_share::{Body, Delivery, IdentityChange, Sender, SharedFile, SharedItem, Trust};

@@ -88,7 +88,9 @@ ML-KEM-768) sont **enveloppées**, pas hébergées par elle.
   dans la transaction qui le marque comme lu. Ni sauvegardé, ni synchronisé (§ 9).
 - `vectors/next/` fige un enregistrement de **chaque** type et chaque valeur des énumérations du domaine :
   une valeur ajoutée ou renommée fait échouer `keyforge-recovery/tests/golden.rs` tant qu'elle n'a pas ses
-  vecteurs, dans un dossier à côté (`vectors/next-2/`…).
+  vecteurs, dans un dossier à côté (`vectors/next-2/`…). De même pour un champ ajouté, toujours facultatif à la
+  lecture : un contact d'avant n'a pas de `signing_key` (`vectors/next-signature/`), et une version d'avant
+  ignore ce champ.
 - Un titre, un site, une étiquette ne sont jamais en clair sur le disque. La recherche se fait en
   mémoire, coffre ouvert.
 
@@ -187,11 +189,12 @@ Mêmes tolérances que `TOTP.swift`. Codes de secours : consommer, compter. Lect
 
 ### `keyforge-identity`
 Clés SSH Ed25519 et P-256 (génération, import OpenSSH avec phrase, export public, empreinte),
-certificats X.509 (lecture PEM/DER : sujet, émetteur, validité, empreintes, noms ; jamais de
-validation de chaîne prétendue), identités de signature Ed25519 (signer, vérifier, contexte
-séparé), identités Brocolis (créer, paquet public, rotation des clés pré-signées), rotation et
-révocation, passkeys WebAuthn (création ES256 avec attestation `none`, assertion ; drapeau BE
-toujours à 1, car une passkey entre dans les sauvegardes et se restaure ailleurs).
+certificats X.509 (lecture PEM/DER : sujet, émetteur, validité, empreintes, noms, algorithme de
+signature annoncé, et `is_weak` ; jamais de validation de chaîne prétendue), identités de signature
+Ed25519 (signer, vérifier, contexte séparé, reprise d'une graine exportée), identités Brocolis (créer,
+paquet public, rotation des clés pré-signées), rotation et révocation, passkeys WebAuthn (création ES256
+avec attestation `none`, assertion ; drapeau BE toujours à 1, car une passkey entre dans les sauvegardes
+et se restaure ailleurs).
 
 ### `keyforge-files`
 `BlobStore::new(dossier)` : `import(lecteur, …) -> FileRecord`, `export(record, écrivain)`,
@@ -211,12 +214,22 @@ non chiffré, coffre et sauvegarde de KeyForge 1. Exports CSV et JSON KeyForge, 
 clair. Un import rend des `Item` et un rapport (importées, ignorées, raison), jamais de panique.
 
 ### `keyforge-guard`
-`audit(items, identities, contacts, backups, now, strength) -> Report` (`strength` : la mesure de
-robustesse, fournie par l'appelant) : constats typés (faible, réutilisé,
-presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en `http`, sauvegarde
-absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler), chacun
-avec sa gravité et les entrées concernées, et un score dont **chaque point perdu est expliqué**.
-Les fuites en ligne sont annoncées « non vérifiables hors ligne ».
+`audit(items, identities, contacts, backups, now, strength, flaws) -> Report` (`strength` : la mesure de
+robustesse, `flaws` : ce qu'on reproche à une clé ou à un certificat, fournis par l'appelant) : constats
+typés (faible, réutilisé, presque réutilisé, ancien, expiré, expire bientôt, sans second facteur, site en
+`http`, sauvegarde absente ou ancienne ou jamais vérifiée, identité ou certificat expiré, clé à renouveler,
+secret faible, même secret dans plusieurs environnements, clé ou certificat trop faible ou pas encore valable,
+codes de secours presque épuisés), chacun avec sa gravité et les entrées concernées, et un score dont **chaque
+point perdu est expliqué**. Les fuites en ligne sont annoncées « non vérifiables hors ligne ».
+- **Secrets de développement** : seule une valeur que son nom annonce (`PASSWORD`, `SECRET`, `TOKEN`, `KEY`…) est
+  examinée, et jamais un nombre, un oui ou un non, un renvoi à une variable, un chemin, une clé publique ou une
+  adresse sans mot de passe. Les champs libres et les notes ne le sont pas : l'app doit le dire. « Plusieurs
+  environnements » s'entend dans un même projet.
+- **Trop faible** : RSA de moins de 2048 bits, `ssh-dss`, signature MD5 ou SHA-1 (celle d'une racine par
+  elle-même ne prouve rien et ne compte pas), signature par sa propre clé qui est fausse. D'une chaîne, seul le
+  premier certificat est jugé.
+- **Codes de secours** : deux au plus encore valables, et au moins un utilisé. Un conseil, sans point perdu.
+- `reminders(…, zone) -> Vec<ReminderDay>` : ce qu'il faut rappeler coffre fermé (§ 9).
 
 ### `keyforge-audit`, `keyforge-privacy`
 Journal : ajouter, borner (2 000 événements, 1 an), filtrer, résumer. Confidentialité :
@@ -389,6 +402,21 @@ l'instantané est à refaire. `leave_sync(now)` quand la clé a disparu du trous
   remplissage automatique (au pont : `acceptItem(…, archived:)`). `ContactSummary.exchange_fingerprint` est
   celle que portent les messages d'un contact.
 - `rename_identity` ne change que le nom : ni clé, ni empreinte (`IdentityUpdated`).
+- `set_identity_expiry(id, date ou rien)` pose, déplace ou retire l'échéance d'une identité en service
+  (`IdentityUpdated`). Refusée pour un certificat, dont la date est la sienne, pour une identité remplacée ou
+  révoquée, et pour une date passée. Échue, une clé de signature ne signe plus et une identité Brocolis n'envoie
+  plus, mais lit encore. Celle qui la remplace n'a pas d'échéance.
+- `import_signing_identity` relit la graine que rend `export_identity_private_key` : même clé, même empreinte.
+- `set_contact_signing_key(id, clé, empreinte comparée)` garde la clé de signature d'un contact (`ContactUpdated`) ;
+  `VerifiedSignature.contact` le nomme ensuite, à défaut d'une identité d'ici. Une clé n'a qu'un titulaire. Elle
+  est indépendante du paquet de clés : vérifier l'un ne vérifie pas l'autre, et changer de paquet la garde.
+- `reminders(zone, now)` rend des jours du calendrier et des natures (échéance à 30 jours, 7 jours, le jour même ;
+  renouvellement ; sauvegarde de plus de 30 jours, puis tous les 30 jours), **sans titre, site, identifiant ni
+  nombre** : c'est tout ce qui peut sortir du coffre vers les notifications d'iOS. Groupés par jour, du plus proche
+  au plus lointain, 64 au plus. L'app choisit l'heure, écrit un texte aussi neutre, et reprogramme tout après
+  chaque ouverture et chaque changement. `zone` donne les décalages de l'heure locale à venir : avec un seul, une
+  date choisie en hiver pour l'été tomberait la veille.
+- `Overview.waiting_messages` compte les messages à ranger sans les ouvrir.
 - Une identité ne s'efface pas tant qu'une entrée y renvoie, corbeille comprise ; le message dit laquelle des
   deux effacer. La clé privée d'une identité Brocolis ne s'exporte pas : elle ne voyage que dans
   une sauvegarde.

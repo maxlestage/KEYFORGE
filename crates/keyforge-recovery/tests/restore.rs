@@ -218,6 +218,7 @@ fn une_identite_se_reconnait_malgre_un_paquet_renouvele() {
         fingerprint: "CCCC-DDDD".into(),
         status: ContactStatus::Verified,
         verified_at: Some(NOW),
+        signing_key: Some(vec![7; 32]),
         created_at: NOW,
         updated_at: NOW,
     };

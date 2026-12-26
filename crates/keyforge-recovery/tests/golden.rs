@@ -17,6 +17,7 @@ use keyforge_crypto::system_random;
 use keyforge_domain::*;
 use keyforge_files::BlobStore;
 use keyforge_identity::NewIdentity;
+use keyforge_identity::signing::Signer;
 use keyforge_recovery::{BackupOptions, read_backup, write_backup};
 use keyforge_share::{Body, Delivery};
 use keyforge_storage::Store;
@@ -33,7 +34,10 @@ use std::path::{Path, PathBuf};
 const DOCUMENT: &[u8] = b"Un fichier confidentiel, factice.";
 
 /// Ce qui a été ajouté au domaine depuis `next` : une petite base par dossier, avec le nouveau seulement.
-const ADDED: [&str; 1] = ["next-2"];
+const ADDED: [&str; 2] = ["next-2", "next-signature"];
+
+/// L'empreinte de la clé de signature de `next-signature`.
+const SIGNER: &str = "FE81-2C12-F3AB-4CE6";
 
 /// Une entrée que seul l'état de la synchronisation connaît.
 const ELSEWHERE: Id = Id::from_bytes([8; 16]);
@@ -279,21 +283,49 @@ fn la_sauvegarde_se_relit() {
     assert_eq!(staged.read(&contents.files[0]).unwrap().expose(), DOCUMENT);
 }
 
+/// La clé de signature d'un contact, ajoutée après `next` : ses octets, et ce que l'app en montre.
+#[test]
+fn la_cle_de_signature_d_un_contact_se_relit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("keyforge.redb");
+    fs::copy(added("next-signature").join("keyforge.redb"), &path).unwrap();
+    let vault = VaultEngine::open(Store::open(&path).unwrap(), &masters(), None).unwrap();
+    let contacts = vault.all::<Contact>().unwrap();
+    let signer = Signer::from_bytes(contacts[0].signing_key.as_ref().unwrap()).unwrap();
+    assert_eq!((contacts.len(), signer.fingerprint.as_str()), (1, SIGNER));
+    // Un contact d'avant n'en a pas.
+    let older = expected()["records"]["contacts"].clone();
+    let older: Vec<Contact> = serde_json::from_value(older).unwrap();
+    assert!(older.iter().all(|contact| contact.signing_key.is_none()));
+}
+
 /// Écrit le dernier dossier de [`ADDED`], une seule fois. Le suivant aura le sien.
 #[test]
-#[ignore = "écrit vectors/next-2, une fois pour toutes"]
+#[ignore = "écrit vectors/next-signature, une fois pour toutes"]
 fn ecrire_les_ajouts() {
-    let folder = added("next-2");
+    let folder = added("next-signature");
     assert!(!folder.exists(), "les vecteurs existent déjà et ne se refont pas");
     let work = tempfile::tempdir().unwrap();
     let path = work.path().join("keyforge.redb");
     let mut device = Device::on(Store::create(&path).unwrap(), &masters());
-    let (id, subject) = (Id::from_bytes([1; 16]), Some(Id::from_bytes([2; 16])));
-    let event = Event { id, at: NOW, kind: EventKind::IdentityUpdated, subject, count: None };
-    device.vault.transaction(|tx| tx.put(&event)).unwrap();
+    // La graine publique et factice 07…07.
+    let signer = keyforge_identity::signing::import("Grace signe", &"07".repeat(32).into(), NOW).unwrap();
+    let contact = Contact {
+        id: Id::from_bytes([3; 16]),
+        name: "Grace".into(),
+        bundle: vec![1; 40],
+        fingerprint: "ABCD-EFGH-JKLM-NPQR".into(),
+        bundle_at: Some(NOW),
+        status: ContactStatus::Verified,
+        verified_at: Some(NOW),
+        signing_key: Some(signer.identity.public_keys[0].bytes.clone()),
+        created_at: NOW,
+        updated_at: later(1),
+    };
+    device.vault.transaction(|tx| tx.put(&contact)).unwrap();
     let expected = json!({
         "generation": device.vault.generation(),
-        "records": { "events": all::<Event>(&device.vault) },
+        "records": { "contacts": all::<Contact>(&device.vault) },
     });
     device.vault.compact().unwrap();
     device.vault.close().unwrap();

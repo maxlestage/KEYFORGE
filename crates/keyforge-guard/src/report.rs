@@ -55,6 +55,16 @@ pub enum FindingKind {
     BackupUnverified,
     /// Des éléments ont changé depuis la dernière sauvegarde complète.
     BackupOutdated,
+    /// Un secret de développement facile à deviner.
+    WeakSecret,
+    /// Le même secret dans plusieurs environnements d'un projet.
+    SharedSecret,
+    /// Une clé ou un certificat dont l'algorithme, la taille ou la signature ne protège plus.
+    WeakKey,
+    /// Un certificat dont la validité n'a pas commencé.
+    NotYetValid,
+    /// Des codes de secours presque tous utilisés, ou tous.
+    RecoveryCodesLow,
 }
 
 impl FindingKind {
@@ -77,6 +87,11 @@ impl FindingKind {
             FindingKind::BackupStale => "Sauvegarde ancienne",
             FindingKind::BackupUnverified => "Sauvegarde à vérifier",
             FindingKind::BackupOutdated => "Changements non sauvegardés",
+            FindingKind::WeakSecret => "Secret facile à deviner",
+            FindingKind::SharedSecret => "Même secret dans plusieurs environnements",
+            FindingKind::WeakKey => "Clé ou certificat trop faible",
+            FindingKind::NotYetValid => "Certificat pas encore valable",
+            FindingKind::RecoveryCodesLow => "Codes de secours presque épuisés",
         }
     }
 
@@ -117,6 +132,21 @@ impl FindingKind {
                 "Elle était bonne à l'écriture. Vérifiez que le fichier que vous avez gardé l'est encore."
             }
             FindingKind::BackupOutdated => "Ces éléments ne sont pas dans la dernière sauvegarde.",
+            FindingKind::WeakSecret => {
+                "Un programme le trouverait vite. Remplacez-le par une valeur générée, ici et dans le service qui s'en sert."
+            }
+            FindingKind::SharedSecret => {
+                "Qui lit celui de test ouvre aussi la production. Donnez une valeur différente à chaque environnement."
+            }
+            FindingKind::WeakKey => {
+                "Clé RSA de moins de 2048 bits, clé SSH DSA, ou signature MD5, SHA-1 ou fausse : elle peut se contrefaire. Remplacez-la."
+            }
+            FindingKind::NotYetValid => {
+                "Les logiciels le refuseront jusqu'à sa date de début. S'il devrait déjà servir, vérifiez cette date auprès de qui l'a émis."
+            }
+            FindingKind::RecoveryCodesLow => {
+                "Il en reste deux au plus, ou plus aucun. Demandez-en de nouveaux au site pendant que vous pouvez encore y entrer, puis rangez-les ici."
+            }
         }
     }
 }

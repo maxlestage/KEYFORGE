@@ -53,6 +53,7 @@ pub(crate) fn contact(name: &str, seed: u8) -> Contact {
         fingerprint: format!("BBBB-{seed}"),
         status: ContactStatus::Verified,
         verified_at: Some(NOW),
+        signing_key: Some(vec![seed; 32]),
         created_at: NOW,
         updated_at: NOW,
     }

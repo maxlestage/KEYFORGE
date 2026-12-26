@@ -72,6 +72,26 @@ import Foundation
     try bob.exportReceivedFile(file: description, blob: outgoing.path, destination: clear)
     try equal(try Data(contentsOf: clear), try Data(contentsOf: file))
 
+    // Sa clé de signature, gardée après comparaison : ses signatures la nomment.
+    let signer = try ada.createIdentity(name: "Ada", kind: .signing)
+    let signature = try ada.signText(id: signer, text: "contrat")
+    let unknown = try bob.verifyText(text: "contrat", signature: signature)
+    try check(unknown.contact == nil && unknown.identity == nil)
+    try equal(unknown.publicKey, try ada.identityPublicKey(id: signer))
+    try fails(.fingerprintMismatch) {
+        try bob.setContactSigningKey(id: adaAtBob, publicKey: unknown.publicKey, comparedFingerprint: "0000")
+    }
+    try bob.setContactSigningKey(
+        id: adaAtBob, publicKey: unknown.publicKey, comparedFingerprint: unknown.fingerprint)
+    try equal(try bob.verifyText(text: "contrat", signature: signature).contact?.name, "Ada")
+    try equal(try bob.contact(id: adaAtBob).signingFingerprint, unknown.fingerprint)
+    try bob.removeContactSigningKey(id: adaAtBob)
+    try check(try bob.contact(id: adaAtBob).signingFingerprint == nil)
+
+    // Un autre format de message le dit, au lieu de faire croire à un texte vide.
+    try fails(.unsupported) { try bob.receive(text: "[[BROCOLIS:v3:AAAA]]") }
+    try fails(.newerVersion) { try bob.receive(text: "[[BROCOLIS:v5:AAAA]]") }
+
     // Révoquée, Ada n'est plus lue.
     try bob.revokeContact(id: adaAtBob)
     let late = try ada.sendText(from: adaId, to: bobAtAda, text: "encore", delivery: .conversation)
@@ -104,7 +124,31 @@ import Foundation
     try equal(verified.identity?.id, signer)
     try equal(verified.fingerprint, try signingKeyFingerprint(publicKey: try session.identityPublicKey(id: signer)))
     try fails(.damaged) { try session.verifyText(text: "Contrat", signature: signature) }
+    let seed = try session.exportIdentityPrivateKey(id: signer, passphrase: nil)
+    let back = try other.importSigningIdentity(name: "Moi", privateKey: seed)
+    try equal(try other.identity(id: back).fingerprint, verified.fingerprint)
+    try fails(.alreadyExists) { try other.importSigningIdentity(name: "Moi", privateKey: seed) }
+    try fails(.damaged) { try other.importSigningIdentity(name: "Moi", privateKey: "abcd") }
+
+    // Une échéance posée, refusée, retirée.
+    let soon = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 20 * 86_400).rounded())
+    try session.setIdentityExpiry(id: signer, expiresAt: soon)
+    try equal(try session.identity(id: signer).expiresAt, soon)
+    try check(try session.securityReport().findings.contains { $0.kind == .expiringSoon && $0.subjects == [.identity(signer)] })
+    try fails(.invalid) { try session.setIdentityExpiry(id: signer, expiresAt: Date(timeIntervalSince1970: 0)) }
+
+    // Les rappels n'ont que des jours : celui de l'échéance est le jour local.
+    let calendar = Calendar(identifier: .gregorian)
+    let zone = ZoneShift(from: Date(), utcOffsetMinutes: Int32(calendar.timeZone.secondsFromGMT(for: soon) / 60))
+    let due = try some(try session.reminders(zone: [zone]).first { $0.kinds.contains(.expiresToday) })
+    let expected = calendar.dateComponents([.year, .month, .day], from: soon)
+    try equal(DateComponents(year: due.year, month: due.month, day: due.day), expected)
+    try fails(.invalid) { try session.reminders(zone: [ZoneShift(from: Date(), utcOffsetMinutes: 100_000)]) }
+    try session.setIdentityExpiry(id: signer, expiresAt: nil)
+    try check(try session.identity(id: signer).expiresAt == nil)
+
     let next = try session.renewIdentity(id: signer)
+    try fails(.notUsable) { try session.setIdentityExpiry(id: signer, expiresAt: soon) }
     guard case .rotated(_, let by) = try session.identity(id: signer).status else {
         throw CheckFailed(message: "identité remplacée")
     }

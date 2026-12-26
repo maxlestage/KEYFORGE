@@ -11,13 +11,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Category {
-    /// Mots de passe faciles à deviner.
+    /// Mots de passe et secrets faciles à deviner.
     Strength,
-    /// Mots de passe réutilisés ou presque.
+    /// Mots de passe réutilisés ou presque, secrets partagés entre environnements.
     Reuse,
     /// Sauvegardes.
     Backup,
-    /// Échéances passées.
+    /// Échéances passées, clés et certificats trop faibles.
     Expiry,
     /// Mots de passe anciens.
     Age,
@@ -122,15 +122,36 @@ fn price(kind: FindingKind, severity: Severity) -> Option<(Category, u8, &'stati
         (FindingKind::UnverifiedContact, _) => {
             (Category::Contacts, 1, "contact jamais vérifié", "contacts jamais vérifiés")
         }
-        (FindingKind::ExpiringSoon | FindingKind::MissingSecondFactor, _) => return None,
+        (FindingKind::WeakSecret, Severity::Critical) => {
+            (Category::Strength, 10, "secret très facile à deviner", "secrets très faciles à deviner")
+        }
+        (FindingKind::WeakSecret, _) => {
+            (Category::Strength, 6, "secret facile à deviner", "secrets faciles à deviner")
+        }
+        (FindingKind::SharedSecret, _) => (
+            Category::Reuse,
+            3,
+            "secret repris d'un autre environnement",
+            "secrets repris d'un autre environnement",
+        ),
+        (FindingKind::WeakKey, _) => {
+            (Category::Expiry, 3, "clé ou certificat trop faible", "clés ou certificats trop faibles")
+        }
+        (
+            FindingKind::ExpiringSoon
+            | FindingKind::MissingSecondFactor
+            | FindingKind::NotYetValid
+            | FindingKind::RecoveryCodesLow,
+            _,
+        ) => return None,
     })
 }
 
 /// Le nombre d'éléments qu'un constat fait payer.
 fn count(finding: &Finding) -> usize {
     match finding.kind {
-        // Un mot de passe a le droit de servir une fois : seules les reprises comptent.
-        FindingKind::ReusedPassword | FindingKind::SimilarPassword => {
+        // Un mot de passe, un secret a le droit de servir une fois : seules les reprises comptent.
+        FindingKind::ReusedPassword | FindingKind::SimilarPassword | FindingKind::SharedSecret => {
             finding.subjects.len().saturating_sub(1)
         }
         _ => 1,
@@ -251,7 +272,7 @@ mod tests {
         );
     }
 
-    const KINDS: [(FindingKind, Severity); 17] = [
+    const KINDS: [(FindingKind, Severity); 23] = [
         (FindingKind::WeakPassword, Severity::Critical),
         (FindingKind::WeakPassword, Severity::High),
         (FindingKind::ReusedPassword, Severity::High),
@@ -269,6 +290,12 @@ mod tests {
         (FindingKind::BackupStale, Severity::Medium),
         (FindingKind::BackupUnverified, Severity::Medium),
         (FindingKind::BackupOutdated, Severity::Low),
+        (FindingKind::WeakSecret, Severity::Critical),
+        (FindingKind::WeakSecret, Severity::High),
+        (FindingKind::SharedSecret, Severity::Medium),
+        (FindingKind::WeakKey, Severity::High),
+        (FindingKind::NotYetValid, Severity::Advice),
+        (FindingKind::RecoveryCodesLow, Severity::Advice),
     ];
 
     #[test]

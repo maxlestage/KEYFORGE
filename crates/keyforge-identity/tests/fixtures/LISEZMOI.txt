@@ -2,7 +2,10 @@ Clés et certificats de test, fabriqués pour ce dossier : ils ne protègent rie
 
 ssh/       OpenSSH 9.6 (`ssh-keygen -t … -Z …`). Phrase des clés chiffrées : « phrase de test ».
            empreintes.txt : `ssh-keygen -l` de chaque clé publique.
+           dsa.pub, rsa1024.pub : trop faibles, tirées d'openssl et réécrites au format OpenSSH.
 x509/      openssl 3.0 (`openssl ca -startdate … -enddate …`). racine : Ed25519, 1950 à 2099 ;
            feuille : P-256, signée par racine ; p256, rsa, p384 : auto-signés.
+           rsa1024 : clé RSA de 1024 bits, auto-signée ; racine_sha1 : RSA 2048, auto-signée en
+           SHA-1 ; feuille_* : signées par elle, en MD5, SHA-1 et RSA-PSS (`openssl x509 -req`).
 brocolis/  L'appareil « bob » des vecteurs v4 de brocolis-proto (vectors.json), écrit comme le
            faisait JSONEncoder dans KeyForge 1, et le premier message que « alice » lui envoie.

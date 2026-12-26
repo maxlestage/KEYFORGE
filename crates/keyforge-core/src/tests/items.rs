@@ -102,7 +102,7 @@ fn aucun_secret_dans_les_resumes() {
             "ssh-ed25519",
             "CN=exemple.fr",
             "ada",
-            "GitHub",
+            "GitHub · 1 encore valable",
             "",
             "contrat.pdf",
             "Ada Lovelace",

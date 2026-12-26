@@ -24,7 +24,7 @@ use crate::{IdentityError, Result};
 use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
 use keyforge_crypto::{Random, Sha256Hasher, random_bytes};
 use keyforge_domain::{
-    Identity, IdentityType, KeyMaterial, Millis, PublicKey, PublicKeyAlgorithm, SecretBytes,
+    Identity, IdentityType, KeyMaterial, Millis, PublicKey, PublicKeyAlgorithm, SecretBytes, SecretString,
 };
 use std::io::Read;
 use zeroize::Zeroizing;
@@ -73,6 +73,19 @@ pub struct Signer {
 impl Signer {
     fn new(public_key: [u8; 32]) -> Self {
         Signer { public_key, fingerprint: fingerprint(&public_key) }
+    }
+
+    /// La clé publique d'un enregistrement, relue.
+    pub fn from_bytes(public_key: &[u8]) -> Result<Self> {
+        let public_key =
+            public_key.try_into().map_err(|_| IdentityError::Malformed("clé publique de signature"))?;
+        verifying_key(&public_key)?;
+        Ok(Signer::new(public_key))
+    }
+
+    /// Sa clé publique à partager (`[[KEYFORGE-PUB:v1:…]]`), que [`parse_public_key`] relit.
+    pub fn encode(&self) -> String {
+        token(KEY_TOKEN, &self.public_key)
     }
 }
 
@@ -155,8 +168,36 @@ impl DetachedSignature {
 
 /// Une identité de signature neuve.
 pub fn create(name: &str, now: Millis, rng: &mut (impl Random + ?Sized)) -> Result<NewIdentity> {
-    let seed = Zeroizing::new(random_bytes::<32>(rng));
-    let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    from_seed(name, &Zeroizing::new(random_bytes::<32>(rng)), now)
+}
+
+/// L'identité d'une clé exportée par KeyForge : la graine Ed25519, 64 chiffres hexadécimaux. Seuls les
+/// blancs autour sont tolérés. C'est la même clé : même empreinte, mêmes signatures.
+pub fn import(name: &str, seed: &SecretString, now: Millis) -> Result<NewIdentity> {
+    let text = seed.expose().trim();
+    if text.contains(KEY_TOKEN) {
+        return Err(IdentityError::UnsupportedFormat(
+            "ceci est une clé publique de signature, pas une clé privée",
+        ));
+    }
+    from_seed(name, &*decode_seed(text).ok_or(IdentityError::Malformed("clé privée de signature"))?, now)
+}
+
+fn decode_seed(text: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let digits = text.as_bytes();
+    if digits.len() != 64 {
+        return None;
+    }
+    let digit = |byte: u8| char::from(byte).to_digit(16).and_then(|digit| u8::try_from(digit).ok());
+    let mut seed = Zeroizing::new([0u8; 32]);
+    for (byte, &[high, low]) in seed.iter_mut().zip(digits.as_chunks::<2>().0) {
+        *byte = digit(high)? << 4 | digit(low)?;
+    }
+    Some(seed)
+}
+
+fn from_seed(name: &str, seed: &[u8; 32], now: Millis) -> Result<NewIdentity> {
+    let public = SigningKey::from_bytes(seed).verifying_key().to_bytes();
     NewIdentity::assemble(
         Parts {
             name: name.to_owned(),
@@ -390,6 +431,41 @@ mod tests {
         let revoked = revoke(&a.identity, "téléphone perdu", NOW).unwrap();
         assert_eq!(sign_text(&revoked, &a.material, "x", NOW), Err(IdentityError::NotUsable));
         assert_eq!(sign_file(&revoked, &a.material, &mut &b"x"[..], NOW), Err(IdentityError::NotUsable));
+    }
+
+    #[test]
+    fn graine_exportee_puis_importee() {
+        let me = identity("a");
+        let seed = keyforge_crypto::hex(me.material.secret.expose());
+        for text in [seed.clone(), format!(" {}\r\n", seed.to_uppercase())] {
+            let back = import("Moi", &text.into(), NOW).unwrap();
+            assert_eq!(back.identity.fingerprint, me.identity.fingerprint);
+            assert_eq!(back.identity.public_keys, me.identity.public_keys);
+            assert_eq!(back.material.secret, me.material.secret);
+            assert_ne!(back.identity.id, me.identity.id);
+        }
+        for bad in ["", &seed[1..], &format!("{seed}0"), &format!("0x{}", &seed[2..]), &"+1".repeat(32)] {
+            let error = import("Moi", &bad.into(), NOW).unwrap_err();
+            assert_eq!(error, IdentityError::Malformed("clé privée de signature"), "{bad}");
+        }
+        // 64 octets, mais pas 64 chiffres ; et une graine coupée en deux lignes n'est pas la nôtre.
+        assert!(import("Moi", &"é".repeat(32).into(), NOW).is_err());
+        assert!(import("Moi", &format!("{}\n{}", &seed[..31], &seed[32..]).into(), NOW).is_err());
+        let public = encode_public_key(&me.identity).unwrap();
+        assert!(matches!(import("Moi", &public.into(), NOW), Err(IdentityError::UnsupportedFormat(_))));
+    }
+
+    #[test]
+    fn cle_publique_relue() {
+        let me = identity("a");
+        let signer = Signer::from_bytes(&me.identity.public_keys[0].bytes).unwrap();
+        assert_eq!(signer.fingerprint, me.identity.fingerprint);
+        assert_eq!(parse_public_key(&signer.encode()).unwrap(), signer);
+        assert_eq!(signer.encode(), encode_public_key(&me.identity).unwrap());
+        assert!(Signer::from_bytes(&[1; 31]).is_err());
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        assert!(Signer::from_bytes(&weak).is_err());
     }
 
     #[test]

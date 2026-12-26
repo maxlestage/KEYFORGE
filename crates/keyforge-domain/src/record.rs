@@ -328,6 +328,10 @@ pub struct Contact {
     /// Quand l'empreinte a été vérifiée.
     #[serde(default)]
     pub verified_at: Option<Millis>,
+    /// Sa clé publique de signature (Ed25519), gardée après comparaison de son empreinte. Une version
+    /// antérieure ne l'écrivait pas.
+    #[serde(default)]
+    pub signing_key: Option<Vec<u8>>,
     /// Création.
     pub created_at: Millis,
     /// Dernière modification.
@@ -346,6 +350,9 @@ impl Contact {
         required(&self.fingerprint, Limits::NAME, "empreinte")?;
         if self.bundle.is_empty() || self.bundle.len() > 16 * 1024 {
             return Err(DomainError::Invalid("paquet de clés"));
+        }
+        if self.signing_key.as_ref().is_some_and(|key| key.len() != 32) {
+            return Err(DomainError::Invalid("clé de signature"));
         }
         Ok(())
     }
@@ -445,7 +452,7 @@ pub enum EventKind {
     IdentityCreated,
     /// Identité remplacée.
     IdentityRotated,
-    /// Identité renommée.
+    /// Identité modifiée (nom, échéance).
     IdentityUpdated,
     /// Identité révoquée.
     IdentityRevoked,
@@ -453,7 +460,7 @@ pub enum EventKind {
     IdentityDeleted,
     /// Contact ajouté.
     ContactAdded,
-    /// Contact modifié (nom, paquet de clés).
+    /// Contact modifié (nom, paquet de clés, clé de signature).
     ContactUpdated,
     /// Contact vérifié.
     ContactVerified,
@@ -708,6 +715,23 @@ mod tests {
         assert!(part(SyncPart::id_of(0)).validate().is_ok() && part(SyncPart::id_of(255)).validate().is_ok());
         assert_ne!(SyncPart::id_of(0), SyncPart::id_of(1));
         assert!(part(Settings::ID).validate().is_err());
+    }
+
+    #[test]
+    fn un_contact_d_avant_la_cle_de_signature() {
+        let id = Id::random();
+        let json = format!(
+            r#"{{"id":"{id}","name":"Zoé","bundle":[1],"fingerprint":"ABCD","created_at":1,"updated_at":1}}"#
+        );
+        let mut contact: Contact = serde_json::from_str(&json).unwrap();
+        assert_eq!((contact.validate(), &contact.signing_key), (Ok(()), &None));
+        contact.signing_key = Some(vec![1; 32]);
+        assert_eq!(
+            serde_json::from_str::<Contact>(&serde_json::to_string(&contact).unwrap()).unwrap(),
+            contact
+        );
+        contact.signing_key = Some(vec![1; 31]);
+        assert_eq!(contact.validate(), Err(DomainError::Invalid("clé de signature")));
     }
 
     #[test]

@@ -42,11 +42,11 @@ pub use body::{Body, MAX_TEXT, SharedItem};
 pub use bundle::PublicBundle;
 pub use contact::{
     AddedContact, IdentityChange, UpdatedContact, add_contact, reinstate_contact, revoke_contact,
-    update_bundle, verify_contact,
+    same_fingerprint, update_bundle, verify_contact,
 };
 pub use error::{Result, ShareError};
 pub use file::{SharedFile, open_file, seal_file};
 pub use keys::{Rotation, needs_rotation, own_bundle, purge_key, rotate};
-pub use receive::{Received, Sender, Trust, find_messages, has_message, receive, recognize};
+pub use receive::{Received, Sender, Trust, find_messages, has_message, no_message, receive, recognize};
 pub use send::{Delivery, Sent, send};
 pub use session::{SESSION_RETENTION_DAYS, SESSIONS_MAX, SessionPurge, purge_sessions};

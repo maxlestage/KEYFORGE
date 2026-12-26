@@ -3,19 +3,27 @@
 //! Rien ici ne rend de secret : le rapport ne contient que des identifiants, le journal aussi.
 
 use crate::{CoreError, ErrorCode, Result, Session};
-use keyforge_audit::{Filter, Summary};
+use keyforge_audit::{AuditError, Filter, MAX_UTC_OFFSET_MINUTES, Summary};
 use keyforge_domain::{
-    BackupMode, BackupRecord, Contact, ContactStatus, Event, EventKind, Identity, IdentityStatus, Item,
-    ItemKind, Millis,
+    BackupMode, BackupRecord, Contact, ContactStatus, Event, EventKind, Identity, IdentityStatus,
+    IdentityType, Item, ItemKind, Message, Millis, Payload, Vault,
 };
 use keyforge_files::Step;
-use keyforge_guard::{EXPIRING_WITHIN_DAYS, LeakCheck, MAX_LIST_BYTES, Report, Subject};
+use keyforge_guard::{
+    EXPIRING_WITHIN_DAYS, KeyFlaw, KeyHolder, LeakCheck, MAX_LIST_BYTES, ReminderDay, Report, Subject,
+    ZoneShift,
+};
+use keyforge_identity::ssh::SshPublicKey;
+use keyforge_identity::x509::{self, CertificateInfo};
 use keyforge_vault::ItemFilter;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Plus de changements d'heure que cela ne viennent pas d'un calendrier.
+const MAX_ZONE_SHIFTS: usize = 1_024;
 
 /// Le nombre de lignes du journal montrées sur le tableau de bord.
 const RECENT_EVENTS: usize = 5;
@@ -38,6 +46,8 @@ pub struct Overview {
     pub contacts: usize,
     /// Parmi eux, ceux dont l'empreinte n'a jamais été comparée.
     pub unverified_contacts: usize,
+    /// Les messages reçus qui attendent d'être rangés ([`Session::waiting_messages`]), sans les ouvrir.
+    pub waiting_messages: usize,
     /// La dernière sauvegarde **complète** ; une sélection ne rendrait pas le coffre.
     pub last_backup: Option<BackupRecord>,
     /// Ce qui a expiré ou expire dans les 30 jours, le plus pressé d'abord.
@@ -84,6 +94,31 @@ impl Session {
             &engine.all::<BackupRecord>()?,
             now,
             |password| keyforge_generator::analyze(password).bits,
+            |holder| key_flaws(holder, now),
+        ))
+    }
+
+    /// Ce qu'il faut rappeler, jour par jour, coffre fermé : des jours et des natures, sans titre, ni site, ni
+    /// identifiant, ni nombre ([`keyforge_guard::reminders`]). À reprogrammer en entier après chaque ouverture
+    /// et chaque changement.
+    ///
+    /// `zone` : les décalages de l'heure locale, celui d'aujourd'hui et ceux qui le suivront ; vide, UTC. Un
+    /// décalage impossible est refusé ([`ErrorCode::Invalid`]).
+    pub fn reminders(&self, zone: &[ZoneShift], now: Millis) -> Result<Vec<ReminderDay>> {
+        let possible = -MAX_UTC_OFFSET_MINUTES..=MAX_UTC_OFFSET_MINUTES;
+        if zone.len() > MAX_ZONE_SHIFTS || zone.iter().any(|s| !possible.contains(&s.utc_offset_minutes)) {
+            return Err(AuditError::InvalidOffset.into());
+        }
+        let engine = self.engine()?;
+        let vaults: Vec<Vault> = engine.vaults().into_iter().cloned().collect();
+        Ok(keyforge_guard::reminders(
+            &self.all_items()?,
+            &engine.all::<Identity>()?,
+            &engine.all::<Contact>()?,
+            &vaults,
+            &engine.all::<BackupRecord>()?,
+            now,
+            zone,
         ))
     }
 
@@ -112,6 +147,7 @@ impl Session {
             identities: identities.iter().filter(|identity| identity.is_usable(now)).count(),
             contacts: contacts.len(),
             unverified_contacts: contacts.iter().filter(|c| c.status == ContactStatus::Unverified).count(),
+            waiting_messages: engine.ids::<Message>().len(),
             last_backup: complete.max_by_key(|backup| backup.created_at),
             deadlines: deadlines(&active, &identities, now),
             recent: self.events(&Filter { limit: Some(RECENT_EVENTS), ..Filter::default() })?,
@@ -164,6 +200,33 @@ impl Session {
     fn all_items(&self) -> Result<Vec<Item>> {
         Ok(self.engine()?.items(&ItemFilter::everything()).into_iter().cloned().collect())
     }
+}
+
+/// Ce qu'on reproche à une clé SSH ou à un certificat. D'une chaîne, seul le premier est jugé : les suivants
+/// sont ceux d'une autorité, que l'utilisateur ne choisit pas. Une clé illisible n'est pas une clé faible.
+fn key_flaws(holder: KeyHolder<'_>, now: Millis) -> Vec<KeyFlaw> {
+    let certificate = match holder {
+        KeyHolder::Item(item) => match &item.payload {
+            Payload::SshKey(key) => {
+                let public = SshPublicKey::parse(&key.public_key)
+                    .or_else(|_| SshPublicKey::of_private(&key.private_key));
+                return if public.is_ok_and(|key| key.is_weak) { vec![KeyFlaw::Weak] } else { Vec::new() };
+            }
+            Payload::Certificate(certificate) => {
+                x509::read(certificate.pem.as_bytes()).ok().and_then(|chain| chain.into_iter().next())
+            }
+            _ => None,
+        },
+        // Les clés SSH des identités, créées ou importées ici, sont Ed25519 ou P-256.
+        KeyHolder::Identity(identity) if identity.identity_type == IdentityType::Certificate => {
+            identity.public_keys.first().and_then(|key| CertificateInfo::from_der(&key.bytes).ok())
+        }
+        KeyHolder::Identity(_) => None,
+    };
+    let Some(certificate) = certificate else { return Vec::new() };
+    let flaws =
+        [(certificate.is_weak(), KeyFlaw::Weak), (certificate.is_not_yet_valid(now), KeyFlaw::NotYetValid)];
+    flaws.into_iter().filter(|(found, _)| *found).map(|(_, flaw)| flaw).collect()
 }
 
 /// Les échéances des entrées en usage et des identités en service.

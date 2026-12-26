@@ -194,6 +194,7 @@ fn world() -> World {
             bundle_at: Some(NOW),
             status: ContactStatus::Verified,
             verified_at: Some(NOW),
+            signing_key: Some(vec![7; 32]),
             created_at: NOW,
             updated_at: NOW,
         },

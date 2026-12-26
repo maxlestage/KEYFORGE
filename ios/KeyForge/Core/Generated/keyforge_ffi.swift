@@ -1319,6 +1319,16 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func overview() throws  -> Overview
 
     /**
+     * Ce qu'il faut rappeler plus tard, un élément par jour, du plus proche au plus lointain, 64 au plus : les
+     * échéances à 30 jours, 7 jours et le jour même, les renouvellements, l'âge de la sauvegarde. À reprogrammer
+     * en entier après chaque ouverture et chaque changement.
+     *
+     * `zone` : les décalages de l'heure locale, dans l'ordre ou non : celui de maintenant, puis un par changement
+     * d'heure à venir (`TimeZone.nextDaylightSavingTimeTransition`). Vide : UTC. Au-delà de 14 heures : `invalid`.
+     */
+    func reminders(zone: [ZoneShift]) throws  -> [ReminderDay]
+
+    /**
      * L'audit du coffre : les constats, et un score dont chaque point perdu est expliqué.
      */
     func securityReport() throws  -> SecurityReport
@@ -1415,6 +1425,13 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     func importCertificate(name: String, certificate: Data, privateKey: SecretString?) throws  -> Id
 
     /**
+     * Remet une clé de signature exportée par `exportIdentityPrivateKey` : 64 chiffres hexadécimaux, blancs
+     * autour tolérés. Même clé, même empreinte. `damaged` : ce n'en est pas une ; `unsupported` : c'est une clé
+     * publique ; `alreadyExists` : elle est déjà là.
+     */
+    func importSigningIdentity(name: String, privateKey: SecretString) throws  -> Id
+
+    /**
      * Importe une clé privée OpenSSH. `passphrase` n'est utile que si elle est chiffrée ; elle n'est
      * pas gardée.
      */
@@ -1446,6 +1463,13 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * pas ; le paquet à partager, si.
      */
     func rotatePrekeys(id: Id) throws
+
+    /**
+     * Pose, déplace ou retire (`nil`) l'échéance d'une identité en service. Échue, une clé de signature ne signe
+     * plus et un appareil Brocolis n'envoie plus, mais lit encore ; une autre échéance la remet en service.
+     * `refused` : un certificat a la sienne ; `notUsable` : remplacée ou révoquée ; `invalid` : date passée.
+     */
+    func setIdentityExpiry(id: Id, expiresAt: Millis?) throws
 
     /**
      * Signe un fichier.
@@ -1919,7 +1943,8 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
     /**
      * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
      * attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
-     * (`refused`) **sans être ouvert**, donc sans être perdu.
+     * (`refused`) **sans être ouvert**, donc sans être perdu. Aucun message : `invalid`, ou `unsupported` et
+     * `newerVersion` pour un message d'un format Brocolis plus ancien ou plus récent que la v4.
      */
     func receive(text: String) throws  -> [ReceivedResult]
 
@@ -1927,6 +1952,11 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Lève une révocation. Le contact redevient non vérifié.
      */
     func reinstateContact(id: Id) throws
+
+    /**
+     * Oublie la clé de signature d'un contact.
+     */
+    func removeContactSigningKey(id: Id) throws
 
     /**
      * Renomme un contact.
@@ -1957,6 +1987,16 @@ public protocol KeyForgeSessionProtocol: AnyObject, Sendable {
      * Chiffre un texte.
      */
     func sendText(from: Id, to: Id, text: SecretString, delivery: MessageDelivery) throws  -> SentMessage
+
+    /**
+     * Garde la clé publique de signature d'un contact (`[[KEYFORGE-PUB:v1:…]]`, ou
+     * `VerifiedSignature.publicKey`) : une signature faite par elle le nommera. Elle remplace celle d'avant.
+     * `compared_fingerprint` est l'empreinte réellement comparée avec lui.
+     *
+     * `fingerprintMismatch` : une autre empreinte ; `alreadyExists` : c'est la clé d'une de vos identités, ou
+     * d'un autre contact ; `notUsable` : contact révoqué ; `damaged` : ce n'est pas une clé.
+     */
+    func setContactSigningKey(id: Id, publicKey: String, comparedFingerprint: String) throws
 
     /**
      * Efface un message en attente : il est rangé, ou refusé. À appeler **après** l'avoir rangé.
@@ -2399,6 +2439,24 @@ open func overview()throws  -> Overview  {
 }
 
     /**
+     * Ce qu'il faut rappeler plus tard, un élément par jour, du plus proche au plus lointain, 64 au plus : les
+     * échéances à 30 jours, 7 jours et le jour même, les renouvellements, l'âge de la sauvegarde. À reprogrammer
+     * en entier après chaque ouverture et chaque changement.
+     *
+     * `zone` : les décalages de l'heure locale, dans l'ordre ou non : celui de maintenant, puis un par changement
+     * d'heure à venir (`TimeZone.nextDaylightSavingTimeTransition`). Vide : UTC. Au-delà de 14 heures : `invalid`.
+     */
+open func reminders(zone: [ZoneShift])throws  -> [ReminderDay]  {
+    return try  FfiConverterSequenceTypeReminderDay.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_reminders(
+            self.uniffiCloneHandle(),
+        FfiConverterSequenceTypeZoneShift.lower(zone),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * L'audit du coffre : les constats, et un score dont chaque point perdu est expliqué.
      */
 open func securityReport()throws  -> SecurityReport  {
@@ -2645,6 +2703,22 @@ open func importCertificate(name: String, certificate: Data, privateKey: SecretS
 }
 
     /**
+     * Remet une clé de signature exportée par `exportIdentityPrivateKey` : 64 chiffres hexadécimaux, blancs
+     * autour tolérés. Même clé, même empreinte. `damaged` : ce n'en est pas une ; `unsupported` : c'est une clé
+     * publique ; `alreadyExists` : elle est déjà là.
+     */
+open func importSigningIdentity(name: String, privateKey: SecretString)throws  -> Id  {
+    return try  FfiConverterTypeId_lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_import_signing_identity(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(name),
+        FfiConverterTypeSecretString_lower(privateKey),uniffiCallStatus
+    )
+})
+}
+
+    /**
      * Importe une clé privée OpenSSH. `passphrase` n'est utile que si elle est chiffrée ; elle n'est
      * pas gardée.
      */
@@ -2722,6 +2796,21 @@ open func rotatePrekeys(id: Id)throws   {try rustCallWithError(FfiConverterTypeK
     uniffi_keyforge_ffi_fn_method_keyforgesession_rotate_prekeys(
             self.uniffiCloneHandle(),
         FfiConverterTypeId_lower(id),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Pose, déplace ou retire (`nil`) l'échéance d'une identité en service. Échue, une clé de signature ne signe
+     * plus et un appareil Brocolis n'envoie plus, mais lit encore ; une autre échéance la remet en service.
+     * `refused` : un certificat a la sienne ; `notUsable` : remplacée ou révoquée ; `invalid` : date passée.
+     */
+open func setIdentityExpiry(id: Id, expiresAt: Millis?)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_set_identity_expiry(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),
+        FfiConverterOptionTypeMillis.lower(expiresAt),uniffiCallStatus
     )
 }
 }
@@ -3894,7 +3983,8 @@ open func readBundle(text: String)throws  -> BundleInfo  {
     /**
      * Ouvre les messages d'un texte collé, dans l'ordre. Un message ouvert ne se rouvre pas : son contenu
      * attend dans le coffre jusqu'à `settleMessage`. Quand 200 messages attendent, le suivant est refusé
-     * (`refused`) **sans être ouvert**, donc sans être perdu.
+     * (`refused`) **sans être ouvert**, donc sans être perdu. Aucun message : `invalid`, ou `unsupported` et
+     * `newerVersion` pour un message d'un format Brocolis plus ancien ou plus récent que la v4.
      */
 open func receive(text: String)throws  -> [ReceivedResult]  {
     return try  FfiConverterSequenceTypeReceivedResult.lift(try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
@@ -3912,6 +4002,18 @@ open func receive(text: String)throws  -> [ReceivedResult]  {
 open func reinstateContact(id: Id)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
         uniffiCallStatus in
     uniffi_keyforge_ffi_fn_method_keyforgesession_reinstate_contact(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),uniffiCallStatus
+    )
+}
+}
+
+    /**
+     * Oublie la clé de signature d'un contact.
+     */
+open func removeContactSigningKey(id: Id)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_remove_contact_signing_key(
             self.uniffiCloneHandle(),
         FfiConverterTypeId_lower(id),uniffiCallStatus
     )
@@ -4008,6 +4110,25 @@ open func sendText(from: Id, to: Id, text: SecretString, delivery: MessageDelive
         FfiConverterTypeMessageDelivery_lower(delivery),uniffiCallStatus
     )
 })
+}
+
+    /**
+     * Garde la clé publique de signature d'un contact (`[[KEYFORGE-PUB:v1:…]]`, ou
+     * `VerifiedSignature.publicKey`) : une signature faite par elle le nommera. Elle remplace celle d'avant.
+     * `compared_fingerprint` est l'empreinte réellement comparée avec lui.
+     *
+     * `fingerprintMismatch` : une autre empreinte ; `alreadyExists` : c'est la clé d'une de vos identités, ou
+     * d'un autre contact ; `notUsable` : contact révoqué ; `damaged` : ce n'est pas une clé.
+     */
+open func setContactSigningKey(id: Id, publicKey: String, comparedFingerprint: String)throws   {try rustCallWithError(FfiConverterTypeKeyForgeError_lift) {
+        uniffiCallStatus in
+    uniffi_keyforge_ffi_fn_method_keyforgesession_set_contact_signing_key(
+            self.uniffiCloneHandle(),
+        FfiConverterTypeId_lower(id),
+        FfiConverterString.lower(publicKey),
+        FfiConverterString.lower(comparedFingerprint),uniffiCallStatus
+    )
+}
 }
 
     /**
@@ -6434,6 +6555,15 @@ public struct CertificateDetails: Equatable, Hashable {
      * L'empreinte SHA-1, pour comparer avec d'anciens outils, pas pour faire confiance.
      */
     public var sha1: String
+    /**
+     * L'algorithme par lequel il a été signé (`RSA, SHA-256`), tel qu'il l'annonce.
+     */
+    public var signature: String
+    /**
+     * Vrai s'il est trop faible, comme le constat `weakKey` : clé RSA de moins de 2048 bits, signature MD5 ou
+     * SHA-1 (sauf d'une racine par elle-même), ou signature par sa propre clé qui est fausse.
+     */
+    public var isWeak: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6470,7 +6600,14 @@ public struct CertificateDetails: Equatable, Hashable {
          */sha256: String,
         /**
          * L'empreinte SHA-1, pour comparer avec d'anciens outils, pas pour faire confiance.
-         */sha1: String) {
+         */sha1: String,
+        /**
+         * L'algorithme par lequel il a été signé (`RSA, SHA-256`), tel qu'il l'annonce.
+         */signature: String,
+        /**
+         * Vrai s'il est trop faible, comme le constat `weakKey` : clé RSA de moins de 2048 bits, signature MD5 ou
+         * SHA-1 (sauf d'une racine par elle-même), ou signature par sa propre clé qui est fausse.
+         */isWeak: Bool) {
         self.subject = subject
         self.issuer = issuer
         self.serial = serial
@@ -6482,6 +6619,8 @@ public struct CertificateDetails: Equatable, Hashable {
         self.selfSigned = selfSigned
         self.sha256 = sha256
         self.sha1 = sha1
+        self.signature = signature
+        self.isWeak = isWeak
     }
 
 
@@ -6510,7 +6649,9 @@ public struct FfiConverterTypeCertificateDetails: FfiConverterRustBuffer {
                 key: FfiConverterString.read(from: &buf),
                 selfSigned: FfiConverterTypeSelfSigned.read(from: &buf),
                 sha256: FfiConverterString.read(from: &buf),
-                sha1: FfiConverterString.read(from: &buf)
+                sha1: FfiConverterString.read(from: &buf),
+                signature: FfiConverterString.read(from: &buf),
+                isWeak: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -6526,6 +6667,8 @@ public struct FfiConverterTypeCertificateDetails: FfiConverterRustBuffer {
         FfiConverterTypeSelfSigned.write(value.selfSigned, into: &buf)
         FfiConverterString.write(value.sha256, into: &buf)
         FfiConverterString.write(value.sha1, into: &buf)
+        FfiConverterString.write(value.signature, into: &buf)
+        FfiConverterBool.write(value.isWeak, into: &buf)
     }
 }
 
@@ -6590,6 +6733,10 @@ public struct ContactSummary: Equatable, Hashable {
      * est illisible.
      */
     public var exchangeFingerprint: String?
+    /**
+     * L'empreinte de sa clé de signature, si on l'a gardée (`setContactSigningKey`).
+     */
+    public var signingFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -6624,7 +6771,10 @@ public struct ContactSummary: Equatable, Hashable {
         /**
          * L'empreinte de sa seule clé d'échange : celle de l'expéditeur de ses messages. `nil` si son paquet
          * est illisible.
-         */exchangeFingerprint: String? = nil) {
+         */exchangeFingerprint: String? = nil,
+        /**
+         * L'empreinte de sa clé de signature, si on l'a gardée (`setContactSigningKey`).
+         */signingFingerprint: String? = nil) {
         self.id = id
         self.name = name
         self.fingerprint = fingerprint
@@ -6635,6 +6785,7 @@ public struct ContactSummary: Equatable, Hashable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.exchangeFingerprint = exchangeFingerprint
+        self.signingFingerprint = signingFingerprint
     }
 
 
@@ -6662,7 +6813,8 @@ public struct FfiConverterTypeContactSummary: FfiConverterRustBuffer {
                 lastMessageAt: FfiConverterOptionTypeMillis.read(from: &buf),
                 createdAt: FfiConverterTypeMillis.read(from: &buf),
                 updatedAt: FfiConverterTypeMillis.read(from: &buf),
-                exchangeFingerprint: FfiConverterOptionString.read(from: &buf)
+                exchangeFingerprint: FfiConverterOptionString.read(from: &buf),
+                signingFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6677,6 +6829,7 @@ public struct FfiConverterTypeContactSummary: FfiConverterRustBuffer {
         FfiConverterTypeMillis.write(value.createdAt, into: &buf)
         FfiConverterTypeMillis.write(value.updatedAt, into: &buf)
         FfiConverterOptionString.write(value.exchangeFingerprint, into: &buf)
+        FfiConverterOptionString.write(value.signingFingerprint, into: &buf)
     }
 }
 
@@ -11956,6 +12109,10 @@ public struct Overview: Equatable, Hashable {
      */
     public var unverifiedContacts: Count
     /**
+     * Les messages reçus qui attendent d'être rangés.
+     */
+    public var waitingMessages: Count
+    /**
      * La dernière sauvegarde **complète**.
      */
     public var lastBackup: BackupRecord?
@@ -11993,6 +12150,9 @@ public struct Overview: Equatable, Hashable {
          * Parmi eux, ceux dont l'empreinte n'a jamais été comparée.
          */unverifiedContacts: Count,
         /**
+         * Les messages reçus qui attendent d'être rangés.
+         */waitingMessages: Count,
+        /**
          * La dernière sauvegarde **complète**.
          */lastBackup: BackupRecord?,
         /**
@@ -12008,6 +12168,7 @@ public struct Overview: Equatable, Hashable {
         self.identities = identities
         self.contacts = contacts
         self.unverifiedContacts = unverifiedContacts
+        self.waitingMessages = waitingMessages
         self.lastBackup = lastBackup
         self.deadlines = deadlines
         self.recent = recent
@@ -12036,6 +12197,7 @@ public struct FfiConverterTypeOverview: FfiConverterRustBuffer {
                 identities: FfiConverterTypeCount.read(from: &buf),
                 contacts: FfiConverterTypeCount.read(from: &buf),
                 unverifiedContacts: FfiConverterTypeCount.read(from: &buf),
+                waitingMessages: FfiConverterTypeCount.read(from: &buf),
                 lastBackup: FfiConverterOptionTypeBackupRecord.read(from: &buf),
                 deadlines: FfiConverterSequenceTypeDeadline.read(from: &buf),
                 recent: FfiConverterSequenceTypeJournalEntry.read(from: &buf)
@@ -12050,6 +12212,7 @@ public struct FfiConverterTypeOverview: FfiConverterRustBuffer {
         FfiConverterTypeCount.write(value.identities, into: &buf)
         FfiConverterTypeCount.write(value.contacts, into: &buf)
         FfiConverterTypeCount.write(value.unverifiedContacts, into: &buf)
+        FfiConverterTypeCount.write(value.waitingMessages, into: &buf)
         FfiConverterOptionTypeBackupRecord.write(value.lastBackup, into: &buf)
         FfiConverterSequenceTypeDeadline.write(value.deadlines, into: &buf)
         FfiConverterSequenceTypeJournalEntry.write(value.recent, into: &buf)
@@ -14197,6 +14360,95 @@ public func FfiConverterTypeRecoveryCodesRecipe_lift(_ buf: RustBuffer) throws -
 #endif
 @Sendable public func FfiConverterTypeRecoveryCodesRecipe_lower(_ value: RecoveryCodesRecipe) -> RustBuffer {
     return FfiConverterTypeRecoveryCodesRecipe.lower(value)
+}
+
+
+/**
+ * Un jour où rappeler quelque chose. Ni titre, ni identifiant, ni nombre : il peut sortir du coffre.
+ */
+public struct ReminderDay: Equatable, Hashable {
+    /**
+     * L'année, à l'heure locale (calendrier grégorien).
+     */
+    public var year: Count
+    /**
+     * Le mois, de 1 à 12.
+     */
+    public var month: Count
+    /**
+     * Le jour du mois, de 1 à 31.
+     */
+    public var day: Count
+    /**
+     * Quoi, chaque nature une seule fois.
+     */
+    public var kinds: [ReminderKind]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * L'année, à l'heure locale (calendrier grégorien).
+         */year: Count,
+        /**
+         * Le mois, de 1 à 12.
+         */month: Count,
+        /**
+         * Le jour du mois, de 1 à 31.
+         */day: Count,
+        /**
+         * Quoi, chaque nature une seule fois.
+         */kinds: [ReminderKind]) {
+        self.year = year
+        self.month = month
+        self.day = day
+        self.kinds = kinds
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ReminderDay: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReminderDay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReminderDay {
+        return
+            try ReminderDay(
+                year: FfiConverterTypeCount.read(from: &buf),
+                month: FfiConverterTypeCount.read(from: &buf),
+                day: FfiConverterTypeCount.read(from: &buf),
+                kinds: FfiConverterSequenceTypeReminderKind.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ReminderDay, into buf: inout [UInt8]) {
+        FfiConverterTypeCount.write(value.year, into: &buf)
+        FfiConverterTypeCount.write(value.month, into: &buf)
+        FfiConverterTypeCount.write(value.day, into: &buf)
+        FfiConverterSequenceTypeReminderKind.write(value.kinds, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReminderDay_lift(_ buf: RustBuffer) throws -> ReminderDay {
+    return try FfiConverterTypeReminderDay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReminderDay_lower(_ value: ReminderDay) -> RustBuffer {
+    return FfiConverterTypeReminderDay.lower(value)
 }
 
 
@@ -17381,6 +17633,15 @@ public struct VerifiedSignature: Equatable, Hashable {
      * L'identité de ce coffre qui a cette clé, si c'en est une. À lire avec son état.
      */
     public var identity: IdentitySummary?
+    /**
+     * À défaut, le contact dont c'est la clé (`setContactSigningKey`). À lire avec son état : un contact
+     * révoqué est nommé aussi.
+     */
+    public var contact: ContactSummary?
+    /**
+     * La clé publique qui a signé (`[[KEYFORGE-PUB:v1:…]]`), à passer à `setContactSigningKey`.
+     */
+    public var publicKey: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -17390,9 +17651,18 @@ public struct VerifiedSignature: Equatable, Hashable {
          */fingerprint: String,
         /**
          * L'identité de ce coffre qui a cette clé, si c'en est une. À lire avec son état.
-         */identity: IdentitySummary?) {
+         */identity: IdentitySummary?,
+        /**
+         * À défaut, le contact dont c'est la clé (`setContactSigningKey`). À lire avec son état : un contact
+         * révoqué est nommé aussi.
+         */contact: ContactSummary? = nil,
+        /**
+         * La clé publique qui a signé (`[[KEYFORGE-PUB:v1:…]]`), à passer à `setContactSigningKey`.
+         */publicKey: String = "") {
         self.fingerprint = fingerprint
         self.identity = identity
+        self.contact = contact
+        self.publicKey = publicKey
     }
 
 
@@ -17412,13 +17682,17 @@ public struct FfiConverterTypeVerifiedSignature: FfiConverterRustBuffer {
         return
             try VerifiedSignature(
                 fingerprint: FfiConverterString.read(from: &buf),
-                identity: FfiConverterOptionTypeIdentitySummary.read(from: &buf)
+                identity: FfiConverterOptionTypeIdentitySummary.read(from: &buf),
+                contact: FfiConverterOptionTypeContactSummary.read(from: &buf),
+                publicKey: FfiConverterString.read(from: &buf)
         )
     }
 
     public static func write(_ value: VerifiedSignature, into buf: inout [UInt8]) {
         FfiConverterString.write(value.fingerprint, into: &buf)
         FfiConverterOptionTypeIdentitySummary.write(value.identity, into: &buf)
+        FfiConverterOptionTypeContactSummary.write(value.contact, into: &buf)
+        FfiConverterString.write(value.publicKey, into: &buf)
     }
 }
 
@@ -17546,6 +17820,75 @@ public func FfiConverterTypeWaitingMessage_lift(_ buf: RustBuffer) throws -> Wai
 #endif
 @Sendable public func FfiConverterTypeWaitingMessage_lower(_ value: WaitingMessage) -> RustBuffer {
     return FfiConverterTypeWaitingMessage.lower(value)
+}
+
+
+/**
+ * Le décalage de l'heure locale à partir d'un instant.
+ */
+public struct ZoneShift: Equatable, Hashable {
+    /**
+     * À partir de quand.
+     */
+    public var from: Millis
+    /**
+     * Le décalage avec UTC, en minutes.
+     */
+    public var utcOffsetMinutes: Int32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * À partir de quand.
+         */from: Millis,
+        /**
+         * Le décalage avec UTC, en minutes.
+         */utcOffsetMinutes: Int32) {
+        self.from = from
+        self.utcOffsetMinutes = utcOffsetMinutes
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ZoneShift: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZoneShift: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZoneShift {
+        return
+            try ZoneShift(
+                from: FfiConverterTypeMillis.read(from: &buf),
+                utcOffsetMinutes: FfiConverterInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ZoneShift, into buf: inout [UInt8]) {
+        FfiConverterTypeMillis.write(value.from, into: &buf)
+        FfiConverterInt32.write(value.utcOffsetMinutes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZoneShift_lift(_ buf: RustBuffer) throws -> ZoneShift {
+    return try FfiConverterTypeZoneShift.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeZoneShift_lower(_ value: ZoneShift) -> RustBuffer {
+    return FfiConverterTypeZoneShift.lower(value)
 }
 
 
@@ -19076,7 +19419,7 @@ public enum EventKind: Equatable, Hashable, CaseIterable {
      */
     case identityRotated
     /**
-     * Identité renommée.
+     * Identité modifiée (nom, échéance).
      */
     case identityUpdated
     /**
@@ -19092,7 +19435,7 @@ public enum EventKind: Equatable, Hashable, CaseIterable {
      */
     case contactAdded
     /**
-     * Contact modifié (nom, paquet de clés).
+     * Contact modifié (nom, paquet de clés, clé de signature).
      */
     case contactUpdated
     /**
@@ -19605,6 +19948,26 @@ public enum FindingKind: Equatable, Hashable, CaseIterable {
      * Des éléments ont changé depuis la dernière sauvegarde complète.
      */
     case backupOutdated
+    /**
+     * Un secret de développement facile à deviner.
+     */
+    case weakSecret
+    /**
+     * Le même secret dans plusieurs environnements d'un projet. Ses entrées vont ensemble.
+     */
+    case sharedSecret
+    /**
+     * Une clé ou un certificat dont l'algorithme, la taille ou la signature ne protège plus.
+     */
+    case weakKey
+    /**
+     * Un certificat dont la validité n'a pas commencé.
+     */
+    case notYetValid
+    /**
+     * Des codes de secours presque tous utilisés, ou tous.
+     */
+    case recoveryCodesLow
 
 
 
@@ -19657,6 +20020,16 @@ public struct FfiConverterTypeFindingKind: FfiConverterRustBuffer {
         case 15: return .backupUnverified
 
         case 16: return .backupOutdated
+
+        case 17: return .weakSecret
+
+        case 18: return .sharedSecret
+
+        case 19: return .weakKey
+
+        case 20: return .notYetValid
+
+        case 21: return .recoveryCodesLow
 
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -19728,6 +20101,26 @@ public struct FfiConverterTypeFindingKind: FfiConverterRustBuffer {
 
         case .backupOutdated:
             writeInt(&buf, Int32(16))
+
+
+        case .weakSecret:
+            writeInt(&buf, Int32(17))
+
+
+        case .sharedSecret:
+            writeInt(&buf, Int32(18))
+
+
+        case .weakKey:
+            writeInt(&buf, Int32(19))
+
+
+        case .notYetValid:
+            writeInt(&buf, Int32(20))
+
+
+        case .recoveryCodesLow:
+            writeInt(&buf, Int32(21))
 
         }
     }
@@ -22815,6 +23208,111 @@ public func FfiConverterTypeRecordSkipReason_lift(_ buf: RustBuffer) throws -> R
 
 
 /**
+ * Ce qu'il y a à rappeler, sans dire de quoi il s'agit.
+ */
+
+public enum ReminderKind: Equatable, Hashable, CaseIterable {
+
+    /**
+     * Une échéance tombe ce jour-là.
+     */
+    case expiresToday
+    /**
+     * Une échéance tombe sept jours plus tard.
+     */
+    case expiresInWeek
+    /**
+     * Une échéance tombe trente jours plus tard.
+     */
+    case expiresInMonth
+    /**
+     * Une clé est à renouveler, d'après le rythme choisi.
+     */
+    case rotationDue
+    /**
+     * La dernière sauvegarde complète a plus de trente jours, ou il n'y en a toujours pas.
+     */
+    case backupDue
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ReminderKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeReminderKind: FfiConverterRustBuffer {
+    typealias SwiftType = ReminderKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ReminderKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .expiresToday
+
+        case 2: return .expiresInWeek
+
+        case 3: return .expiresInMonth
+
+        case 4: return .rotationDue
+
+        case 5: return .backupDue
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ReminderKind, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .expiresToday:
+            writeInt(&buf, Int32(1))
+
+
+        case .expiresInWeek:
+            writeInt(&buf, Int32(2))
+
+
+        case .expiresInMonth:
+            writeInt(&buf, Int32(3))
+
+
+        case .rotationDue:
+            writeInt(&buf, Int32(4))
+
+
+        case .backupDue:
+            writeInt(&buf, Int32(5))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeReminderKind_lift(_ buf: RustBuffer) throws -> ReminderKind {
+    return try FfiConverterTypeReminderKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeReminderKind_lower(_ value: ReminderKind) -> RustBuffer {
+    return FfiConverterTypeReminderKind.lower(value)
+}
+
+
+
+/**
  * Comment réunir la sauvegarde et le coffre.
  */
 
@@ -23203,11 +23701,11 @@ public func FfiConverterTypeSavePlan_lift(_ buf: RustBuffer) throws -> SavePlan 
 public enum ScoreCategory: Equatable, Hashable, CaseIterable {
 
     /**
-     * Mots de passe faciles à deviner.
+     * Mots de passe et secrets faciles à deviner.
      */
     case strength
     /**
-     * Mots de passe réutilisés ou presque.
+     * Mots de passe réutilisés ou presque, secrets partagés entre environnements.
      */
     case reuse
     /**
@@ -23215,7 +23713,7 @@ public enum ScoreCategory: Equatable, Hashable, CaseIterable {
      */
     case backup
     /**
-     * Échéances passées.
+     * Échéances passées, clés et certificats trop faibles.
      */
     case expiry
     /**
@@ -25275,6 +25773,30 @@ fileprivate struct FfiConverterOptionTypeBackupRecord: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeContactSummary: FfiConverterRustBuffer {
+    typealias SwiftType = ContactSummary?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeContactSummary.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeContactSummary.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeCsvColumnMap: FfiConverterRustBuffer {
     typealias SwiftType = CsvColumnMap?
 
@@ -26559,6 +27081,31 @@ fileprivate struct FfiConverterSequenceTypeRecoveryCode: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeReminderDay: FfiConverterRustBuffer {
+    typealias SwiftType = [ReminderDay]
+
+    public static func write(_ value: [ReminderDay], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReminderDay.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReminderDay] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReminderDay]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReminderDay.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeRestoreConflict: FfiConverterRustBuffer {
     typealias SwiftType = [RestoreConflict]
 
@@ -26984,6 +27531,31 @@ fileprivate struct FfiConverterSequenceTypeWaitingMessage: FfiConverterRustBuffe
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeZoneShift: FfiConverterRustBuffer {
+    typealias SwiftType = [ZoneShift]
+
+    public static func write(_ value: [ZoneShift], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeZoneShift.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ZoneShift] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ZoneShift]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeZoneShift.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeEventKind: FfiConverterRustBuffer {
     typealias SwiftType = [EventKind]
 
@@ -27076,6 +27648,31 @@ fileprivate struct FfiConverterSequenceTypeReceivedResult: FfiConverterRustBuffe
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeReceivedResult.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeReminderKind: FfiConverterRustBuffer {
+    typealias SwiftType = [ReminderKind]
+
+    public static func write(_ value: [ReminderKind], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeReminderKind.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ReminderKind] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ReminderKind]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeReminderKind.read(from: &buf))
         }
         return seq
     }
@@ -28147,6 +28744,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_overview() != 55261) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_reminders() != 30597) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_security_report() != 59035) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -28201,6 +28801,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_import_certificate() != 40464) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_import_signing_identity() != 16515) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_import_ssh_identity() != 24754) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -28217,6 +28820,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rotate_prekeys() != 47390) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_set_identity_expiry() != 1645) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_sign_file() != 5525) {
@@ -28471,10 +29077,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_read_bundle() != 46326) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_receive() != 39895) {
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_receive() != 3703) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_reinstate_contact() != 23377) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_remove_contact_signing_key() != 49987) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_rename_contact() != 19945) {
@@ -28493,6 +29102,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_send_text() != 55531) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_keyforge_ffi_checksum_method_keyforgesession_set_contact_signing_key() != 36908) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_keyforge_ffi_checksum_method_keyforgesession_settle_message() != 19114) {

@@ -108,6 +108,7 @@ pub fn populate(engine: &mut VaultEngine) {
                 fingerprint: "WXYZ".into(),
                 status: ContactStatus::Unverified,
                 verified_at: None,
+                signing_key: Some(vec![7; 32]),
                 created_at: NOW,
                 updated_at: NOW,
             };

@@ -333,3 +333,95 @@ fn renommer() {
     let t = t.reopen(later(3));
     assert!(t.session.identities().unwrap().iter().all(|identity| identity.name == "Vendu"));
 }
+
+#[test]
+fn poser_deplacer_et_retirer_une_echeance() {
+    let mut t = session();
+    for kind in
+        [NewIdentityKind::Ssh(SshAlgorithm::Ed25519), NewIdentityKind::Signing, NewIdentityKind::Brocolis]
+    {
+        let id = t.session.create_identity("Moi", kind, NOW).unwrap();
+        let before = t.session.identity_record(id).unwrap();
+        t.session.set_identity_expiry(id, Some(days(40)), NOW).unwrap();
+        assert_eq!(last_event(&t.session), (EventKind::IdentityUpdated, Some(id)));
+        let after = t.session.identity_record(id).unwrap();
+        assert_eq!(after, Identity { expires_at: Some(days(40)), ..before.clone() });
+
+        // Le même jour n'écrit rien ; une date passée non plus.
+        let generation = t.session.generation();
+        t.session.set_identity_expiry(id, Some(days(40)), later(1)).unwrap();
+        for past in [Millis(0), NOW] {
+            assert_eq!(code(t.session.set_identity_expiry(id, Some(past), NOW)), ErrorCode::Invalid);
+        }
+        assert_eq!(t.session.generation(), generation);
+
+        // Échue, elle ne sert plus ; retirer l'échéance la remet en service.
+        t.session.set_identity_expiry(id, Some(days(1)), NOW).unwrap();
+        assert!(!t.session.identity_record(id).unwrap().is_usable(days(1)));
+        t.session.set_identity_expiry(id, None, days(2)).unwrap();
+        assert_eq!(t.session.identity_record(id).unwrap(), before);
+    }
+    assert_eq!(code(t.session.set_identity_expiry(Id::random(), None, NOW)), ErrorCode::NotFound);
+}
+
+#[test]
+fn une_echeance_n_est_pas_pour_toutes() {
+    let mut t = session();
+    let certificate = t.session.import_certificate("Site", CERTIFICATE, None, NOW).unwrap();
+    let old = t.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let new = t.session.renew_identity(old, NOW).unwrap();
+    let revoked = t.session.create_identity("Autre", NewIdentityKind::Signing, NOW).unwrap();
+    t.session.revoke_identity(revoked, "essai", NOW).unwrap();
+    let generation = t.session.generation();
+    for (id, refusal) in
+        [(certificate, ErrorCode::Refused), (old, ErrorCode::NotUsable), (revoked, ErrorCode::NotUsable)]
+    {
+        for date in [Some(days(9)), None] {
+            assert_eq!(code(t.session.set_identity_expiry(id, date, NOW)), refusal);
+        }
+    }
+    assert_eq!(t.session.generation(), generation);
+    // Échue, une identité se renouvelle : la neuve n'a pas d'échéance.
+    t.session.set_identity_expiry(new, Some(days(1)), NOW).unwrap();
+    assert_eq!(code(t.session.sign_text(new, "x", days(1))), ErrorCode::NotUsable);
+    let next = t.session.renew_identity(new, days(2)).unwrap();
+    assert_eq!(t.session.identity(next).unwrap().expires_at, None);
+}
+
+/// Exporter, effacer, remettre : c'est la même clé.
+#[test]
+fn une_cle_de_signature_revient_de_son_export() {
+    let mut t = session();
+    let id = t.session.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let before = t.session.identity(id).unwrap();
+    let signature = t.session.sign_text(id, "bonjour", NOW).unwrap();
+    let seed = t.session.export_identity_private_key(id, None, NOW).unwrap();
+    assert_eq!(code(t.session.import_signing_identity("Moi", &seed, NOW)), ErrorCode::AlreadyExists);
+    t.session.delete_identity(id, NOW).unwrap();
+    assert_eq!(t.session.verify_text("bonjour", &signature).unwrap().identity, None);
+
+    let file = SecretString::from(format!("{}\n", seed.expose()).as_str());
+    let back = t.session.import_signing_identity(" Moi ", &file, later(1)).unwrap();
+    assert_eq!(last_event(&t.session), (EventKind::IdentityCreated, Some(back)));
+    let after = t.session.identity(back).unwrap();
+    assert_eq!((after.name.as_str(), &after.fingerprint), ("Moi", &before.fingerprint));
+    assert!(after.has_private_key);
+    assert_eq!(t.session.verify_text("bonjour", &signature).unwrap().identity.unwrap().id, back);
+    let t = t.reopen(later(2));
+    assert_eq!(t.session.sign_text(back, "bonjour", NOW).unwrap(), signature);
+
+    let mut other = session();
+    let lines = other.session.journal().len();
+    let public = t.session.identity_public_key(back).unwrap();
+    for (text, refusal) in [
+        ("", ErrorCode::Damaged),
+        (&seed.expose()[2..], ErrorCode::Damaged),
+        (public.as_str(), ErrorCode::Unsupported),
+    ] {
+        let refused = other.session.import_signing_identity("Moi", &text.into(), NOW).unwrap_err();
+        assert_eq!(refused.code, refusal);
+        assert!(text.is_empty() || !refused.message.contains(text));
+    }
+    assert_eq!(code(other.session.import_signing_identity(" ", &seed, NOW)), ErrorCode::Invalid);
+    assert_eq!((count::<Identity>(&other.session), other.session.journal().len()), (0, lines));
+}

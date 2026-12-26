@@ -5,6 +5,8 @@ use keyforge_crypto::{fingerprint, system_random};
 use keyforge_domain::{Contact, ContactStatus, Id, KeyMaterial, Millis, SecretString, ShareSession};
 
 const END: &str = "]]";
+/// Le début commun aux messages de toutes les versions ; suivent son numéro et « : ».
+const FAMILY: &str = "[[BROCOLIS:v";
 
 /// Ce que l'on sait de l'expéditeur.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,10 +74,28 @@ fn next_message(text: &str) -> Option<(&str, &str)> {
     start.split_at_checked(end)
 }
 
+/// Pourquoi un texte collé n'a aucun message v4 complet : il en contient un d'un autre format, ou rien.
+/// Un message v4 coupé reste [`ShareError::NoMessage`].
+pub fn no_message(text: &str) -> ShareError {
+    let versions = text.split(FAMILY).skip(1).filter_map(|after| {
+        let (version, _) = after.split_once(':')?;
+        // `parse` accepterait un signe.
+        version.bytes().all(|b| b.is_ascii_digit()).then(|| version.parse::<u8>().ok()).flatten()
+    });
+    versions
+        .filter_map(|version| match version {
+            1..=3 => Some(ShareError::OlderFormat),
+            5.. => Some(ShareError::NewerFormat),
+            _ => None,
+        })
+        .next()
+        .unwrap_or(ShareError::NoMessage)
+}
+
 /// Le premier message d'un texte collé. Les espaces et retours à la ligne ajoutés par une
 /// messagerie sont retirés ; le reste du décodage est strict.
 fn decode_first(text: &str) -> Result<Token4> {
-    let (token, _) = next_message(text).ok_or(ShareError::NoMessage)?;
+    let (token, _) = next_message(text).ok_or_else(|| no_message(text))?;
     if token.len() > 4 * MAX_TOKEN_BYTES {
         return Err(ShareError::TooLarge);
     }

@@ -591,3 +591,120 @@ fn message_a_soi_meme() {
     assert_eq!(code(ada.read(&token)), ErrorCode::Replay);
     assert_eq!(ada.sessions(), 0);
 }
+
+/// Le délai ne retire que l'envoi : ce qui arrive encore se lit.
+#[test]
+fn une_identite_echue_n_envoie_plus_mais_lit() {
+    let (mut ada, to_bob, mut bob, to_ada) = pair();
+    let expired = NOW.plus_days(2);
+    bob.test.session.set_identity_expiry(bob.me, Some(NOW.plus_days(1)), NOW).unwrap();
+    let mut bob = bob.reopen(expired);
+    let token = ada.write_as(to_bob, "encore", Delivery::Conversation, expired).unwrap();
+    assert_eq!(text(&bob.read_at(&token, expired).unwrap()), "encore");
+    let refused = bob.write_as(to_ada, "réponse", Delivery::Conversation, expired);
+    assert_eq!(code(refused), ErrorCode::NotUsable);
+    bob.test.session.set_identity_expiry(bob.me, None, expired).unwrap();
+    let answer = bob.write_as(to_ada, "réponse", Delivery::Conversation, expired).unwrap();
+    assert_eq!(text(&ada.read_at(&answer, expired).unwrap()), "réponse");
+}
+
+#[test]
+fn un_message_d_un_autre_format_le_dit() {
+    let mut bob = Person::new("Bob");
+    let lines = bob.test.session.journal().len();
+    for (pasted, expected, hint) in [
+        ("Tiens : [[BROCOLIS:v3:AAAA]]", ErrorCode::Unsupported, "ancien format"),
+        ("[[BROCOLIS:v5:AAAA]]", ErrorCode::NewerVersion, "mettre l'application à jour"),
+        ("[[BROCOLIS:v4:AAAA", ErrorCode::Invalid, "aucun message"),
+    ] {
+        let refused = bob.test.session.receive(pasted, NOW).unwrap_err();
+        assert_eq!(refused.code, expected, "{pasted}");
+        assert!(refused.message.contains(hint), "{refused}");
+    }
+    assert_eq!(bob.test.session.journal().len(), lines);
+}
+
+#[test]
+fn la_cle_de_signature_d_un_contact() {
+    let (mut ada, _, mut bob, to_ada) = pair();
+    let signer = ada.test.session.create_identity("Ada", NewIdentityKind::Signing, NOW).unwrap();
+    let signature = ada.test.session.sign_text(signer, "contrat", NOW).unwrap();
+    let mine = ada.test.session.verify_text("contrat", &signature).unwrap();
+    assert_eq!((mine.identity.unwrap().id, mine.contact), (signer, None));
+
+    // Avant : une clé que personne ne connaît. La vérification rend de quoi la garder.
+    let seen = bob.test.session.verify_text("contrat", &signature).unwrap();
+    assert_eq!((&seen.identity, &seen.contact), (&None, &None));
+    assert_eq!(seen.public_key, ada.test.session.identity_public_key(signer).unwrap());
+    let vault = &mut bob.test.session;
+    let wrong = vault.set_contact_signing_key(to_ada, &seen.public_key, "0000-0000-0000-0000", NOW);
+    assert_eq!(code(wrong), ErrorCode::FingerprintMismatch);
+    assert_eq!(
+        code(vault.set_contact_signing_key(to_ada, &seen.public_key, "", NOW)),
+        ErrorCode::FingerprintMismatch
+    );
+    assert_eq!(code(vault.set_contact_signing_key(to_ada, "rien", "", NOW)), ErrorCode::Damaged);
+    let unknown = vault.set_contact_signing_key(Id::random(), &seen.public_key, &seen.fingerprint, NOW);
+    assert_eq!(code(unknown), ErrorCode::NotFound);
+    let compared = seen.fingerprint.to_lowercase().replace('-', " ");
+    vault.set_contact_signing_key(to_ada, &seen.public_key, &compared, later(1)).unwrap();
+    assert_eq!(bob.last_event(), (EventKind::ContactUpdated, Some(to_ada)));
+    let generation = bob.test.session.generation();
+    bob.test.session.set_contact_signing_key(to_ada, &seen.public_key, &compared, later(2)).unwrap();
+    assert_eq!(bob.test.session.generation(), generation, "rien n'a changé");
+
+    let mut bob = bob.reopen(later(3));
+    let named = bob.test.session.verify_text("contrat", &signature).unwrap().contact.unwrap();
+    assert_eq!((named.id, named.signing_fingerprint.as_ref()), (to_ada, Some(&seen.fingerprint)));
+    assert_eq!(named, bob.test.session.contact(to_ada).unwrap());
+    // Vérifier une clé de signature ne vérifie pas le paquet de clés.
+    assert_eq!(named.status, ContactStatus::Unverified);
+    // Une signature fausse ne nomme personne.
+    assert_eq!(code(bob.test.session.verify_text("Contrat", &signature)), ErrorCode::Damaged);
+
+    // Un contact renommé, vérifié ou au paquet renouvelé la garde.
+    bob.test.session.rename_contact(to_ada, "Ada L.", NOW).unwrap();
+    bob.test.session.verify_contact(to_ada, &named.fingerprint, NOW).unwrap();
+    ada.test.session.rotate_prekeys(ada.me, NOW).unwrap();
+    bob.test.session.update_contact_bundle(to_ada, &ada.bundle(), IdentityChange::Refuse, NOW).unwrap();
+    assert!(bob.test.session.contact(to_ada).unwrap().signing_fingerprint.is_some());
+
+    // Révoqué, il est encore nommé, mais ne reçoit plus de clé ; l'oublier reste possible.
+    bob.test.session.revoke_contact(to_ada, NOW).unwrap();
+    let named = bob.test.session.verify_text("contrat", &signature).unwrap().contact.unwrap();
+    assert_eq!(named.status, ContactStatus::Revoked);
+    let refused = bob.test.session.set_contact_signing_key(to_ada, &seen.public_key, &compared, NOW);
+    assert_eq!(code(refused), ErrorCode::NotUsable);
+    bob.test.session.remove_contact_signing_key(to_ada, NOW).unwrap();
+    assert_eq!(bob.last_event(), (EventKind::ContactUpdated, Some(to_ada)));
+    assert_eq!(bob.test.session.verify_text("contrat", &signature).unwrap().contact, None);
+}
+
+#[test]
+fn une_cle_de_signature_n_a_qu_un_titulaire() {
+    let (ada, _, mut bob, to_ada) = pair();
+    let to_eve = bob.meets(&Person::new("Eve"));
+    let vault = &mut bob.test.session;
+    let mine = vault.create_identity("Moi", NewIdentityKind::Signing, NOW).unwrap();
+    let own = vault.identity_public_key(mine).unwrap();
+    let fingerprint = vault.identity(mine).unwrap().fingerprint;
+    assert_eq!(
+        code(vault.set_contact_signing_key(to_ada, &own, &fingerprint, NOW)),
+        ErrorCode::AlreadyExists
+    );
+    drop(ada);
+    let mut other = session();
+    let key = |session: &mut Session| {
+        let id = session.create_identity("Clé", NewIdentityKind::Signing, NOW).unwrap();
+        (session.identity_public_key(id).unwrap(), session.identity(id).unwrap().fingerprint)
+    };
+    let (first, second) = (key(&mut other.session), key(&mut other.session));
+    vault.set_contact_signing_key(to_ada, &first.0, &first.1, NOW).unwrap();
+    assert_eq!(
+        code(vault.set_contact_signing_key(to_eve, &first.0, &first.1, NOW)),
+        ErrorCode::AlreadyExists
+    );
+    // Une autre remplace la première, qui redevient libre.
+    vault.set_contact_signing_key(to_ada, &second.0, &second.1, NOW).unwrap();
+    vault.set_contact_signing_key(to_eve, &first.0, &first.1, NOW).unwrap();
+}

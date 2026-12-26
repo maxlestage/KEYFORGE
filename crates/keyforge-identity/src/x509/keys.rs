@@ -19,6 +19,11 @@ const P384: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 const P521: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
 const ECDSA_SHA256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2");
 
+const RSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
+
+/// En dessous, une clé RSA ne protège plus (NIST SP 800-131A, et tous les navigateurs).
+pub const MIN_RSA_BITS: usize = 2048;
+
 /// L'algorithme de la clé d'un certificat.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum KeyAlgorithm {
@@ -58,6 +63,82 @@ impl fmt::Display for KeyAlgorithm {
             KeyAlgorithm::Rsa(bits) => write!(f, "RSA {bits} bits"),
             KeyAlgorithm::Other(oid) => f.write_str(oid),
         }
+    }
+}
+
+/// L'algorithme de la signature d'un certificat, tel qu'il l'annonce.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SignatureAlgorithm {
+    /// Ed25519, dont l'empreinte est fixée.
+    Ed25519,
+    /// ECDSA, avec cette fonction d'empreinte.
+    Ecdsa(SignatureDigest),
+    /// RSA (PKCS#1 v1.5 ou PSS), avec cette fonction d'empreinte.
+    Rsa(SignatureDigest),
+    /// DSA, avec cette fonction d'empreinte.
+    Dsa(SignatureDigest),
+    /// Un autre algorithme, par son numéro ASN.1.
+    Other(String),
+}
+
+/// La fonction d'empreinte d'une signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SignatureDigest {
+    /// MD5 : contrefaite en quelques secondes.
+    Md5,
+    /// SHA-1 : contrefaite, à grands frais, depuis 2017.
+    Sha1,
+    /// SHA-224.
+    Sha224,
+    /// SHA-256.
+    Sha256,
+    /// SHA-384.
+    Sha384,
+    /// SHA-512.
+    Sha512,
+}
+
+impl SignatureAlgorithm {
+    /// La fonction d'empreinte, si elle est connue et choisie à part.
+    pub fn digest(&self) -> Option<SignatureDigest> {
+        match self {
+            SignatureAlgorithm::Ecdsa(digest)
+            | SignatureAlgorithm::Rsa(digest)
+            | SignatureAlgorithm::Dsa(digest) => Some(*digest),
+            SignatureAlgorithm::Ed25519 | SignatureAlgorithm::Other(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for SignatureAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SignatureAlgorithm::Ed25519 => f.write_str("Ed25519"),
+            SignatureAlgorithm::Ecdsa(digest) => write!(f, "ECDSA, {digest}"),
+            SignatureAlgorithm::Rsa(digest) => write!(f, "RSA, {digest}"),
+            SignatureAlgorithm::Dsa(digest) => write!(f, "DSA, {digest}"),
+            SignatureAlgorithm::Other(oid) => f.write_str(oid),
+        }
+    }
+}
+
+impl SignatureDigest {
+    /// Vrai si deux contenus de même empreinte se fabriquent : la signature ne prouve plus rien.
+    pub fn is_broken(self) -> bool {
+        matches!(self, SignatureDigest::Md5 | SignatureDigest::Sha1)
+    }
+}
+
+impl fmt::Display for SignatureDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            SignatureDigest::Md5 => "MD5",
+            SignatureDigest::Sha1 => "SHA-1",
+            SignatureDigest::Sha224 => "SHA-224",
+            SignatureDigest::Sha256 => "SHA-256",
+            SignatureDigest::Sha384 => "SHA-384",
+            SignatureDigest::Sha512 => "SHA-512",
+        })
     }
 }
 
@@ -105,6 +186,59 @@ pub(super) fn algorithm(key: &SubjectPublicKeyInfoRef<'_>) -> KeyAlgorithm {
         }
         other => other,
     }
+}
+
+/// L'algorithme annoncé d'une signature (RFC 3279, 4055, 5758, 8410).
+pub(super) fn signature_algorithm(algorithm: &AlgorithmIdentifierRef<'_>) -> SignatureAlgorithm {
+    use SignatureAlgorithm::{Dsa, Ecdsa, Rsa};
+    use SignatureDigest::{Md5, Sha1, Sha224, Sha256, Sha384, Sha512};
+    if algorithm.oid == ED25519 {
+        return SignatureAlgorithm::Ed25519;
+    }
+    let oid = algorithm.oid.to_string();
+    match oid.as_str() {
+        "1.2.840.113549.1.1.4" => Rsa(Md5),
+        "1.2.840.113549.1.1.5" | "1.3.14.3.2.29" => Rsa(Sha1),
+        "1.2.840.113549.1.1.14" => Rsa(Sha224),
+        "1.2.840.113549.1.1.11" => Rsa(Sha256),
+        "1.2.840.113549.1.1.12" => Rsa(Sha384),
+        "1.2.840.113549.1.1.13" => Rsa(Sha512),
+        "1.2.840.10040.4.3" => Dsa(Sha1),
+        "2.16.840.1.101.3.4.3.1" => Dsa(Sha224),
+        "2.16.840.1.101.3.4.3.2" => Dsa(Sha256),
+        "1.2.840.10045.4.1" => Ecdsa(Sha1),
+        "1.2.840.10045.4.3.1" => Ecdsa(Sha224),
+        "1.2.840.10045.4.3.2" => Ecdsa(Sha256),
+        "1.2.840.10045.4.3.3" => Ecdsa(Sha384),
+        "1.2.840.10045.4.3.4" => Ecdsa(Sha512),
+        _ if algorithm.oid == RSA_PSS => pss_digest(algorithm).map_or(SignatureAlgorithm::Other(oid), Rsa),
+        _ => SignatureAlgorithm::Other(oid),
+    }
+}
+
+/// La fonction d'empreinte d'une signature RSA-PSS, dans ses paramètres : absente, c'est SHA-1.
+fn pss_digest(algorithm: &AlgorithmIdentifierRef<'_>) -> Option<SignatureDigest> {
+    #[derive(Sequence)]
+    struct Parameters<'a> {
+        #[asn1(context_specific = "0", optional = "true")]
+        digest: Option<AlgorithmIdentifierRef<'a>>,
+        #[asn1(context_specific = "1", optional = "true")]
+        mask: Option<AlgorithmIdentifierRef<'a>>,
+        #[asn1(context_specific = "2", optional = "true")]
+        salt: Option<u16>,
+        #[asn1(context_specific = "3", optional = "true")]
+        trailer: Option<u8>,
+    }
+    let parameters: Parameters<'_> = algorithm.parameters?.decode_as().ok()?;
+    let Some(digest) = parameters.digest else { return Some(SignatureDigest::Sha1) };
+    Some(match digest.oid.to_string().as_str() {
+        "1.3.14.3.2.26" => SignatureDigest::Sha1,
+        "2.16.840.1.101.3.4.2.4" => SignatureDigest::Sha224,
+        "2.16.840.1.101.3.4.2.1" => SignatureDigest::Sha256,
+        "2.16.840.1.101.3.4.2.2" => SignatureDigest::Sha384,
+        "2.16.840.1.101.3.4.2.3" => SignatureDigest::Sha512,
+        _ => return None,
+    })
 }
 
 fn bit_length(value: &[u8]) -> usize {

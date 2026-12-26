@@ -8,6 +8,14 @@ pub enum ShareError {
     /// Le texte collé ne contient pas de message v4.
     #[error("aucun message Brocolis v4 dans ce texte")]
     NoMessage,
+    /// Le texte collé contient un message d'un format que KeyForge ne lit plus (v1 à v3).
+    #[error(
+        "message d'un ancien format Brocolis : demander à l'expéditeur de le renvoyer depuis une app à jour"
+    )]
+    OlderFormat,
+    /// Le texte collé contient un message d'un format que KeyForge ne connaît pas encore (v5 et suivants).
+    #[error("message d'un format Brocolis plus récent : mettre l'application à jour")]
+    NewerFormat,
     /// L'encodage du message est abîmé.
     #[error("message abîmé ou incomplet")]
     Malformed,

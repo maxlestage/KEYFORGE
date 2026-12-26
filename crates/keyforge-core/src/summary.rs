@@ -122,7 +122,17 @@ fn subtitle(item: &Item) -> String {
         Payload::Otp(_) => {
             keyforge_auth::Otp::of_item(item).map(|otp| otp.account().to_owned()).unwrap_or_default()
         }
-        Payload::Recovery(codes) => codes.service.clone(),
+        Payload::Recovery(recovery) => {
+            let left = recovery.codes.iter().filter(|code| code.used_at.is_none()).count();
+            let left = match left {
+                _ if recovery.codes.is_empty() => String::new(),
+                0 => "tous utilisés".to_owned(),
+                1 => "1 encore valable".to_owned(),
+                left => format!("{left} encore valables"),
+            };
+            let parts = [recovery.service.as_str(), left.as_str()];
+            parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+        }
         Payload::Document(document) => safe_file_name(&document.file_name),
         Payload::Payment(payment) => payment.holder.clone(),
         Payload::Passkey(passkey) => passkey.username.clone(),
