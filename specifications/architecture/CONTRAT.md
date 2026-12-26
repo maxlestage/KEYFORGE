@@ -622,7 +622,12 @@ l'utilisateur cherche lui-même, et confirme.
   réglages propres à l'extension (des options, jamais un secret). Un secret du coffre demande une
   authentification, puis l'avertissement (`ChosenByUser`) ; seuls l'identifiant, le mot de passe et le code
   peuvent s'insérer.
-- Le coffre se ferme et la liste s'efface quand l'écran part ou que l'app qui demande passe en arrière-plan.
+- Le coffre se ferme et la liste s'efface quand l'écran part ou que l'app qui demande passe en arrière-plan. Un
+  secret forgé et pas encore inséré est alors oublié : au retour, un autre est tiré.
+- **L'écran se couvre**, « Annuler » restant accessible, dès qu'il a de quoi montrer un compte, un code ou un secret
+  et qu'il est enregistré, recopié ou diffusé, ou que l'app qui demande n'est plus devant. C'est fixe : l'extension
+  ne voit pas les réglages de l'app. Remplir une entrée précise, sans rien afficher, marche quand même.
+- Un secret n'y est jamais sélectionnable : le menu Copier d'iOS échapperait à la politique du presse-papiers.
 - Lire les dépôts **avant** l'instantané : l'app n'efface un dépôt qu'après avoir écrit l'instantané qui
   le contient.
 - Une passkey n'est rendue au site, un code à compteur n'est montré, qu'une fois le dépôt rangé et relu.

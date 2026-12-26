@@ -169,6 +169,36 @@ final class AutoFillModelTests: XCTestCase {
         XCTAssertEqual(answers, [.text("forgé")])
     }
 
+    /// L'écran se couvre dès qu'il a quelque chose à cacher, et l'app quittée ferme le coffre.
+    func testCover() async throws {
+        let (device, _) = try deviceWithBank()
+        let model = model(FakeExtension(device))
+        model.start(.list(bank, nil))
+        XCTAssertFalse(model.isCovered(isCaptured: true), "verrouillé, il ne montre rien")
+        await settled(model)
+        XCTAssertFalse(model.isCovered(isCaptured: false))
+        XCTAssertTrue(model.isCovered(isCaptured: true))
+        model.hostBecame(.inactive)
+        XCTAssertTrue(model.isCovered(isCaptured: false))
+        model.hostBecame(.active)
+        XCTAssertFalse(model.isCovered(isCaptured: false))
+        XCTAssertFalse(model.list.suggested.isEmpty, "un instant de côté ne ferme rien")
+        model.hostBecame(.inactive)
+        model.hostBecame(.background)
+        XCTAssertEqual(model.phase, .locked)
+        XCTAssertEqual(model.list, AutofillList(suggested: [], others: []))
+        model.hostBecame(.active)
+
+        // Le secret forgé reste couvert jusqu'au retour.
+        model.start(.insertText)
+        model.hostBecame(.background)
+        XCTAssertEqual(model.phase, .ready)
+        XCTAssertTrue(model.isCovered(isCaptured: false))
+        model.hostBecame(.active)
+        XCTAssertFalse(model.isCovered(isCaptured: false))
+        XCTAssertEqual(answers, [])
+    }
+
     func testForgeOptionsAreKept() throws {
         let suite = "KeyForgeTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
