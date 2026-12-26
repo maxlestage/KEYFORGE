@@ -2,9 +2,45 @@ import Foundation
 
 // Ce que l'accueil décide de montrer, sans rien dessiner.
 
+/// Où en est Brocolis : son identité, ce qui attend d'être rangé, qui reste à vérifier.
+struct BrocolisStanding: Equatable, Sendable {
+    /// `nil` : aucune identité encore.
+    var identity: IdentityState?
+    var toFile: Int
+    var toVerify: Int
+
+    /// Ce que l'accueil en dit, une ligne par sujet ; l'identité d'abord. `needsCare` : quelque chose est à faire.
+    var lines: [(title: String, detail: String, symbol: String, needsCare: Bool)] {
+        var lines: [(String, String, String, Bool)] = []
+        switch identity {
+        case .inService?:
+            lines.append(("Identité prête", "Donnez votre paquet de clés à qui veut vous écrire.", "checkmark.seal.fill", false))
+        case nil:
+            lines.append(("Identité à créer", "Pour envoyer et recevoir des secrets chiffrés.", "person.badge.plus", false))
+        case .expired(let date)?:
+            lines.append((
+                "Identité expirée", "Elle a expiré \(date.relativeDay())\u{A0}: elle lit encore, mais n'envoie plus.",
+                "calendar.badge.exclamationmark", true
+            ))
+        case .replaced?, .revoked?: break
+        }
+        if toFile > 0 {
+            lines.append((counted(toFile, "message à ranger", "messages à ranger"), "Dans Partage, Recevoir.", "tray.full.fill", true))
+        }
+        if toVerify > 0 {
+            lines.append((
+                counted(toVerify, "contact à vérifier", "contacts à vérifier"), "Comparez l'empreinte de vive voix, une fois.",
+                "person.crop.circle.badge.questionmark", true
+            ))
+        }
+        return lines
+    }
+}
+
 /// L'état d'ensemble, et le nom de ce que le journal cite. Aucun secret.
 struct HomeDigest: Equatable, Sendable {
     var overview: Overview
+    var brocolis: BrocolisStanding
     var names: [UUID: NamedSubject]
 
     /// Rien n'a encore été rangé : ni score, ni sauvegarde à réclamer.
@@ -19,7 +55,12 @@ struct HomeDigest: Equatable, Sendable {
 extension KeyForgeSession {
     func homeDigest() throws -> HomeDigest {
         let overview = try overview()
-        return HomeDigest(overview: overview, names: try names(of: Set(overview.recent.compactMap(\.subject))))
+        let brocolis = BrocolisStanding(
+            identity: try currentIdentity()?.state(), toFile: try messagesToFile(), toVerify: Int(overview.unverifiedContacts)
+        )
+        return HomeDigest(
+            overview: overview, brocolis: brocolis, names: try names(of: Set(overview.recent.compactMap(\.subject)))
+        )
     }
 }
 

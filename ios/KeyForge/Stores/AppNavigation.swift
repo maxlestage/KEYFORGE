@@ -108,6 +108,10 @@ enum AppSheet: Identifiable, Hashable, Sendable {
 final class AppNavigation {
     var destination = AppDestination.generator
     var vaultPath: [VaultRoute] = []
+    /// L'outil ouvert depuis la page Outils, sur iPhone.
+    var tool: AppTool?
+    /// L'iPad montre les outils dépliés dans sa barre latérale : il n'a pas de page Outils.
+    @ObservationIgnored var hasSidebar = false
     var sheet: AppSheet?
     /// L'entrée qui vient d'être ajoutée, à montrer dans le coffre dès que sa liste est là.
     var arriving: UUID?
@@ -127,6 +131,10 @@ final class AppNavigation {
         case .codes: showVault([.codes])
         case .generator: destination = .generator
         case .newItem(let kind, let template): sheet = .newItem(kind, template)
+        case .tool(let tool):
+            if hasSidebar { return destination = .tool(tool) }
+            self.tool = tool
+            destination = .tools
         case .share: sheet = .send
         case .backUp: sheet = .backUp
         case .verifyBackup: sheet = .verifyBackup

@@ -82,6 +82,7 @@ private struct OpenHome: View {
             if !digest.overview.deadlines.isEmpty {
                 DeadlinesCard(deadlines: digest.overview.deadlines, open: open)
             }
+            BrocolisCard(standing: digest.brocolis) { open(.tool(.sharing)) }
         } side: {
             QuickAccess(routes: [.newItem(.login), .generator, .codes, .share, .privacy, .crypto], open: open)
             CloudCard(open: open)
@@ -227,6 +228,26 @@ private struct DeadlinesCard: View {
         case .contact(let id): .contact(id)
         case .backup: .verifyBackup
         }
+    }
+}
+
+/// Où en est le partage chiffré. Chaque ligne ouvre Partage.
+private struct BrocolisCard: View {
+    let standing: BrocolisStanding
+    let open: () -> Void
+
+    var body: some View {
+        ForgeSection(title: "Brocolis", symbol: "atom") {
+            ForEach(Array(standing.lines.enumerated()), id: \.offset) { index, line in
+                if index > 0 { ControlDivider() }
+                ControlRow(
+                    title: line.title, detail: line.detail, symbol: line.symbol,
+                    color: line.needsCare ? .warning : standing.identity == nil ? .ember : .success, action: open
+                )
+            }
+            ForgeNote("KeyForge ne se connecte à rien\u{A0}: vous transmettez vous-même ces messages.")
+        }
+        .entrance(delay: 0.1)
     }
 }
 
@@ -406,6 +427,7 @@ struct QuickAccess: View {
         case .newItem: ("Ajouter", "plus.circle.fill")
         case .generator: ("Générer", "wand.and.stars")
         case .codes: ("Codes", "clock.badge.checkmark.fill")
+        case .tool(let tool): (tool.title, tool.symbol)
         case .share: ("Envoyer", "paperplane.fill")
         case .privacy: ("Confidentialité", "hand.raised.fill")
         case .crypto: ("Protections", "cpu.fill")
