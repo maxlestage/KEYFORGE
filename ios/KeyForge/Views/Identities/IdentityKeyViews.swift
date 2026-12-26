@@ -242,6 +242,63 @@ struct SignView: View {
     }
 }
 
+/// Garde la clé d'une signature juste pour un contact, une fois son empreinte comparée avec lui : ses prochaines
+/// signatures porteront son nom. Son paquet de clés n'y est pour rien, vérifié ou non.
+struct KeepSigningKeyView: View {
+    let signature: VerifiedSignature
+    let onKept: () -> Void
+    @Environment(VaultStore.self) private var vault
+    @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dismiss) private var dismiss
+    /// `nil` : pas encore lus.
+    @State private var contacts: [ContactSummary]?
+    @State private var chosen: UUID?
+    @State private var read = ""
+
+    private var contact: ContactSummary? { contacts?.first { $0.id == chosen } }
+
+    var body: some View {
+        ForgeSheet(title: "Garder cette clé") {
+            ForgeSection(title: "De qui est-elle\u{202F}?", symbol: "person.fill") {
+                if let contacts, contacts.isEmpty {
+                    ForgeNote("Vous n'avez aucun contact. Ajoutez d'abord le signataire dans Partage, avec son paquet de clés.")
+                } else if let contacts {
+                    CardPicker(title: "Contact", selection: $chosen) {
+                        Text("À choisir").tag(UUID?.none)
+                        ForEach(contacts) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                }
+                if let old = contact?.signingFingerprint {
+                    RemarkLine.warning("Ce contact a déjà une clé de signature. Celle-ci la remplacera.")
+                    FactRow(title: "L'ancienne", value: old, symbol: "touchid", isCode: true)
+                }
+            }
+            if let contact {
+                ForgeNote("Appelez \(contact.name), ou retrouvez-vous\u{A0}: l'empreinte se lit sur la page de son identité de signature. N'utilisez pas le canal par lequel la signature est arrivée.")
+                FingerprintCheck(
+                    expected: signature.fingerprint, name: contact.name,
+                    mismatch: "Si vous avez bien lu, cette signature n'est pas de \(contact.name).", read: $read,
+                    confirm: { try await keep($0, for: contact) }
+                ) {}
+            }
+        }
+        .onChange(of: chosen) { read = "" }
+        .task(id: vault.version) {
+            guard vault.isOpen, let known = try? await vault.read({ try $0.contacts() }) else { return }
+            contacts = known.filter { $0.status != .revoked }
+        }
+    }
+
+    private func keep(_ compared: String, for contact: ContactSummary) async throws {
+        let (id, key) = (contact.id, signature.publicKey)
+        try await vault.change(.none) { try $0.setContactSigningKey(id: id, publicKey: key, comparedFingerprint: compared) }
+        Haptics.success()
+        toasts.show("Clé gardée pour \(contact.name)", symbol: "person.badge.key.fill")
+        dismiss()
+        onKept()
+    }
+}
+
 /// Vérifie la signature d'un texte ou d'un fichier reçu.
 struct VerifySignatureView: View {
     private struct Verdict: Equatable {
@@ -257,6 +314,7 @@ struct VerifySignatureView: View {
     @State private var signature = ""
     @State private var publicKey = ""
     @State private var verdict: Verdict?
+    @State private var isKeeping = false
 
     var body: some View {
         ForgeSheet(title: "Vérifier une signature", close: "Fermer") {
@@ -284,10 +342,16 @@ struct VerifySignatureView: View {
         .onChange(of: subject) { verdict = nil }
         .onChange(of: signature) { verdict = nil }
         .onChange(of: publicKey) { verdict = nil }
+        .sheet(isPresented: $isKeeping) {
+            if let signature = verdict?.signature {
+                // Vérifiée de nouveau, la signature porte maintenant son nom.
+                KeepSigningKeyView(signature: signature) { Task { try? await verify() } }
+            }
+        }
     }
 
     private func result(_ verdict: Verdict) -> some View {
-        let signer = verdict.signature.identity
+        let signer = verdict.signature.identity, contact = verdict.signature.contact
         return ForgeSection(
             title: verdict.isExpected == false ? "Signé par une autre clé" : "Signature juste",
             symbol: verdict.isExpected == false ? "exclamationmark.triangle.fill" : "checkmark.seal.fill"
@@ -300,13 +364,28 @@ struct VerifySignatureView: View {
                     RemarkLine.warning("Rien ne dit si cette signature date d'avant ou d'après.")
                 }
             }
+            if let contact {
+                FactRow(title: "Signé par", value: contact.name, symbol: "person.fill")
+                if contact.status == .revoked {
+                    RemarkLine.warning("Vous avez révoqué ce contact\u{A0}: ne vous fiez pas à ce qu'il signe.", symbol: "nosign")
+                }
+            }
             switch verdict.isExpected {
             case true?: RemarkLine("C'est bien la clé attendue.", symbol: "checkmark.circle.fill", color: .success)
             case false?: RemarkLine.warning("Ce n'est pas la clé attendue\u{A0}: ne vous y fiez pas.")
             case nil:
-                if signer == nil {
+                if contact != nil {
+                    RemarkLine("C'est la clé que vous avez comparée avec ce contact.", symbol: "checkmark.circle.fill", color: .success)
+                } else if signer == nil {
                     RemarkLine.warning("KeyForge ne connaît pas cette clé. Comparez l'empreinte à celle que le signataire vous a donnée par un autre moyen.")
                 }
+            }
+            if signer == nil, contact == nil, verdict.isExpected != false {
+                Button { isKeeping = true } label: {
+                    Label("Garder cette clé pour un contact", systemImage: "person.badge.key.fill").wideLabel()
+                }
+                .buttonStyle(.bordered)
+                .tint(.ember)
             }
         }
     }

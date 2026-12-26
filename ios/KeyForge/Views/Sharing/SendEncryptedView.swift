@@ -38,12 +38,13 @@ private struct SendPane: View {
     }
 
     private enum Sheet: Identifiable {
-        case pickItem, compare(ContactSummary)
+        case pickItem, compare(ContactSummary), expiry(IdentitySummary)
 
         var id: String {
             switch self {
             case .pickItem: "entrée"
             case .compare(let contact): contact.id.uuidString
+            case .expiry(let identity): identity.id.uuidString
             }
         }
     }
@@ -67,12 +68,22 @@ private struct SendPane: View {
     /// Le nom d'un nouveau contact.
     @State private var name = ""
     @State private var senders: [IdentitySummary] = []
-    @State private var sender: UUID?
+    /// L'identité Brocolis a expiré, et aucune autre n'envoie.
+    @State private var expired: IdentitySummary?
+    /// De la plus récente à la plus ancienne.
+    @State private var sessions: [ShareSessionSummary] = []
+    /// L'expéditeur que l'utilisateur a choisi.
+    @State private var picked: UUID?
     @State private var delivery = MessageDelivery.standalone
     @State private var result: SealedMessage?
     @State private var sheet: Sheet?
 
     private var contact: ContactSummary? { contacts.first { $0.id == chosen } }
+
+    /// Le choix de l'utilisateur, sinon l'identité que ce contact connaît déjà.
+    private var sender: UUID? {
+        senders.first { $0.id == picked }?.id ?? senders.sender(to: chosen ?? info?.contact, sessions: sessions)
+    }
 
     private var isReady: Bool {
         let hasContent = switch kind {
@@ -80,7 +91,7 @@ private struct SendPane: View {
         case .item: item != nil
         case .file: file != nil
         }
-        return hasContent && (contact != nil || chosen == nil && info != nil)
+        return expired == nil && hasContent && (contact != nil || chosen == nil && info != nil)
     }
 
     var body: some View {
@@ -96,6 +107,7 @@ private struct SendPane: View {
             switch sheet {
             case .pickItem: ItemPicker { item = $0 }
             case .compare(let contact): CompareFingerprintView(contact: contact)
+            case .expiry(let identity): IdentityExpiryView(identity: identity)
             }
         }
     }
@@ -115,11 +127,11 @@ private struct SendPane: View {
 
     private func load() async {
         guard vault.isOpen else { return }
-        guard let (known, own) = try? await vault.read({ (try $0.contacts(), try $0.senders()) }), !Task.isCancelled
-        else { return }
+        guard let (known, own, current, talks) = try? await vault.read({
+            (try $0.contacts(), try $0.senders(), try $0.currentIdentity(), try $0.shareSessions())
+        }), !Task.isCancelled else { return }
         contacts = known.filter { $0.status != .revoked }
-        senders = own
-        if !own.contains(where: { $0.id == sender }) { sender = own.first?.id }
+        (senders, expired, sessions) = (own, own.isEmpty ? current : nil, talks)
         // Révoqué ou supprimé entre-temps.
         if !contacts.contains(where: { $0.id == chosen }) { chosen = nil }
     }
@@ -131,8 +143,16 @@ private struct SendPane: View {
         content.entrance(delay: 0.04)
         recipient.entrance(delay: 0.08)
         ForgeSection(title: "Le message", symbol: "envelope.badge.shield.half.filled") {
+            if let expired {
+                RemarkLine.warning("Votre identité «\u{A0}\(expired.name)\u{A0}» a expiré\u{A0}: elle n'envoie plus. Changez son échéance ici, ou renouvelez-la dans Identités.")
+                Button { sheet = .expiry(expired) } label: {
+                    Label("Changer l'échéance", systemImage: "calendar.badge.clock").wideLabel()
+                }
+                .buttonStyle(.bordered)
+                .tint(.ember)
+            }
             if senders.count > 1 {
-                CardPicker(title: "Envoyer avec", selection: $sender) {
+                CardPicker(title: "Envoyer avec", selection: Binding(get: { sender }, set: { picked = $0 })) {
                     ForEach(senders) { Text($0.name).tag(Optional($0.id)) }
                 }
             }

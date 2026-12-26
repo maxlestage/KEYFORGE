@@ -167,7 +167,7 @@ private struct SharingList: View {
             let found = try await vault.read { session in
                 Content(
                     contacts: try session.contacts(), sessions: try session.shareSessions().count,
-                    waiting: try session.inbox().count + session.waitingMessages().count, fingerprint: try session.currentIdentity()?.fingerprint
+                    waiting: try session.messagesToFile(), fingerprint: try session.currentIdentity()?.fingerprint
                 )
             }
             guard !Task.isCancelled else { return }
@@ -229,6 +229,7 @@ struct SessionsView: View {
     @Environment(ToastCenter.self) private var toasts
     @State private var sessions: [ShareSessionSummary]?
     @State private var names: [UUID: String] = [:]
+    @State private var devices: [UUID: String] = [:]
 
     var body: some View {
         ForgePage {
@@ -250,7 +251,10 @@ struct SessionsView: View {
             } else if let sessions {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(sessions) { session in
-                        SessionRow(session: session, name: session.contact.flatMap { names[$0] } ?? "Expéditeur inconnu")
+                        SessionRow(
+                            session: session, name: session.contact.flatMap { names[$0] } ?? "Expéditeur inconnu",
+                            device: devices[session.identity]
+                        )
                     }
                 }
                 .forgeCard()
@@ -265,8 +269,9 @@ struct SessionsView: View {
     private func load() async {
         guard vault.isOpen else { return }
         do {
-            let (found, contacts) = try await vault.read { (try $0.shareSessions(), try $0.contacts()) }
+            let (found, contacts, devices) = try await vault.read { (try $0.shareSessions(), try $0.contacts(), try $0.deviceNames()) }
             guard !Task.isCancelled else { return }
+            self.devices = devices
             names = Dictionary(uniqueKeysWithValues: contacts.map { ($0.id, $0.name) })
             withAnimation(sessions == nil ? nil : .snappy) { sessions = found }
         } catch {
@@ -279,6 +284,8 @@ struct SessionsView: View {
 struct SessionRow: View {
     let session: ShareSessionSummary
     let name: String
+    /// L'identité de ce côté, quand il y en a plusieurs.
+    var device: String?
     @Environment(VaultStore.self) private var vault
     @Environment(ToastCenter.self) private var toasts
     @State private var isConfirming = false
@@ -287,9 +294,12 @@ struct SessionRow: View {
         AdaptiveRow {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.subheadline.weight(.semibold))
-                Text("Dernier message le \(session.lastUsedAt.formatted(date: .long, time: .shortened))")
-                    .font(.footnote)
-                    .foregroundStyle(Color.textSecondary)
+                Group {
+                    Text("Dernier message le \(session.lastUsedAt.formatted(date: .long, time: .shortened))")
+                    if let device { Text("Avec votre identité «\u{A0}\(device)\u{A0}»") }
+                }
+                .font(.footnote)
+                .foregroundStyle(Color.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)

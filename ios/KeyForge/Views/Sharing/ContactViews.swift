@@ -16,10 +16,13 @@ struct ContactDetailView: View {
     @Environment(ToastCenter.self) private var toasts
     @State private var contact: ContactSummary?
     @State private var sessions: [ShareSessionSummary] = []
+    /// Le nom de chaque identité d'ici, quand il y en a plusieurs.
+    @State private var devices: [UUID: String] = [:]
     @State private var problem: String?
     @State private var sheet: Sheet?
     @State private var isConfirmingRevocation = false
     @State private var isConfirmingDeletion = false
+    @State private var isForgettingKey = false
 
     var body: some View {
         Group {
@@ -56,7 +59,7 @@ struct ContactDetailView: View {
             facts(contact).forgeCard()
             if !sessions.isEmpty {
                 ForgeSection(title: "Conversations", symbol: "bubble.left.and.bubble.right.fill") {
-                    ForEach(sessions) { SessionRow(session: $0, name: contact.name) }
+                    ForEach(sessions) { SessionRow(session: $0, name: contact.name, device: devices[$0.identity]) }
                 }
             }
             management(contact)
@@ -75,6 +78,13 @@ struct ContactDetailView: View {
             }
         } message: {
             Text("Plus rien ne lui sera envoyé et ses messages seront refusés. Le réintégrer demandera de comparer de nouveau son empreinte.")
+        }
+        .confirmationDialog("Oublier sa clé de signature\u{202F}?", isPresented: $isForgettingKey, titleVisibility: .visible) {
+            Button("Oublier", role: .destructive) {
+                perform("Clé de signature oubliée", symbol: "signature") { try $0.removeContactSigningKey(id: contact.id) }
+            }
+        } message: {
+            Text("Une signature de \(contact.name) redeviendra celle d'un inconnu. Son paquet de clés et vos conversations ne changent pas.")
         }
         .confirmationDialog("Supprimer \(contact.name)\u{202F}?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
             Button("Supprimer le contact et ses conversations", role: .destructive) { delete(contact) }
@@ -118,6 +128,9 @@ struct ContactDetailView: View {
             if let key = contact.exchangeFingerprint {
                 FactRow(title: "Clé d'échange", value: key, symbol: "key.horizontal.fill", isCode: true)
             }
+            if let key = contact.signingFingerprint {
+                FactRow(title: "Clé de signature", value: key, symbol: "signature", isCode: true)
+            }
             if let date = contact.verifiedAt { fact("Vérifiée le", date, "checkmark.seal.fill") }
             fact("Paquet reçu le", contact.bundleAt, "shippingbox.fill")
             if let date = contact.lastMessageAt { fact("Dernier message", date, "envelope.fill") }
@@ -141,6 +154,11 @@ struct ContactDetailView: View {
                 ) { sheet = .bundle }
             }
             ActionRow(title: "Renommer", symbol: "pencil") { sheet = .rename }
+            if contact.signingFingerprint != nil {
+                ActionRow(
+                    title: "Oublier sa clé de signature", symbol: "signature", detail: "Ses signatures ne porteront plus son nom."
+                ) { isForgettingKey = true }
+            }
             if contact.status == .revoked {
                 ActionRow(
                     title: "Réintégrer", symbol: "arrow.uturn.backward", detail: "Son empreinte sera à comparer de nouveau."
@@ -160,10 +178,11 @@ struct ContactDetailView: View {
         guard vault.isOpen else { return }
         let id = id
         do {
-            let (found, own) = try await vault.read { session in
-                (try session.contact(id: id), try session.shareSessions().filter { $0.contact == id })
+            let (found, own, devices) = try await vault.read { session in
+                (try session.contact(id: id), try session.shareSessions().filter { $0.contact == id }, try session.deviceNames())
             }
             guard !Task.isCancelled else { return }
+            self.devices = devices
             withAnimation(contact == nil ? nil : .snappy) { (contact, sessions, problem) = (found, own, nil) }
         } catch let error as KeyForgeError where error.code == .notFound && contact != nil {
             // Il vient d'être supprimé : la fiche se ferme.
@@ -422,41 +441,20 @@ struct CompareFingerprintView: View {
     @State private var isScanning = false
     @State private var problem: String?
 
-    private var comparison: FingerprintComparison { FingerprintComparison(expected: contact.fingerprint, read: read) }
-
     var body: some View {
         ForgeSheet(title: "Comparer l'empreinte") {
             ForgeNote("Appelez \(contact.name), ou retrouvez-vous. N'utilisez pas le canal par lequel le paquet est arrivé\u{A0}: qui l'aurait remplacé remplacerait aussi l'empreinte.")
-            ForgeSection(title: "Côte à côte", symbol: "touchid") {
-                sideBySide(comparison)
-                WellField(title: "Ce que \(contact.name) vous lit", text: $read, capitalization: .characters)
+            FingerprintCheck(
+                expected: contact.fingerprint, name: contact.name,
+                mismatch: "Si vous avez bien lu, n'envoyez rien à ce contact\u{A0}: demandez-lui un nouveau paquet, en main propre.",
+                read: $read, confirm: verify
+            ) {
                 Button { isScanning = true } label: {
                     Label("Ou scanner son QR code", systemImage: "qrcode.viewfinder").wideLabel()
                 }
                 .buttonStyle(.bordered)
                 .tint(.ember)
                 if let problem { ErrorLine(message: problem) }
-                if comparison.isDifferent {
-                    RemarkLine.warning("Les empreintes ne correspondent pas. Si vous avez bien lu, n'envoyez rien à ce contact\u{A0}: demandez-lui un nouveau paquet, en main propre.")
-                    ForgeNote("Une faute de frappe\u{202F}? Corrigez-la\u{A0}: seule une empreinte identique se confirme.")
-                }
-                WorkButton(
-                    title: "C'est la même", symbol: "checkmark.seal.fill", isEnabled: comparison.isSame
-                ) { try await verify(comparison.read) }
-            }
-            if !comparison.isDifferent, !comparison.isSame {
-                ForgeSection(title: "Déjà comparées à l'œil\u{202F}?", symbol: "eye.fill") {
-                    ForgeNote("Si \(contact.name) a lu les quatre groupes, et qu'ils sont tous là, à l'identique, inutile de les taper.")
-                    Button {
-                        Task {
-                            do { try await verify(contact.fingerprint) } catch { toasts.show(error) }
-                        }
-                    } label: {
-                        Label("J'ai comparé les quatre groupes", systemImage: "checkmark").wideLabel()
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.ember)
-                }
             }
             if let mine {
                 ForgeSection(title: "La vôtre, à lui lire", symbol: "person.wave.2.fill") {
@@ -472,11 +470,69 @@ struct CompareFingerprintView: View {
         }
     }
 
+    /// L'empreinte du paquet que l'autre appareil affiche.
+    private func take(_ code: String) {
+        problem = nil
+        Task {
+            do {
+                read = try await vault.read { try $0.readBundle(text: code).fingerprint }
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
+    private func verify(_ compared: String) async throws {
+        let id = contact.id
+        try await vault.change(.none) { try $0.verifyContact(id: id, comparedFingerprint: compared) }
+        Haptics.success()
+        toasts.show("Empreinte vérifiée", symbol: "checkmark.seal.fill")
+        dismiss()
+    }
+}
+
+/// Une empreinte à comparer, tapée ou à l'œil. `confirm` reçoit celle qui a été comparée, et n'est appelée que si
+/// c'est la même.
+struct FingerprintCheck<Extra: View>: View {
+    let expected: String
+    /// Celui qui la lit.
+    let name: String
+    /// Que faire si elles diffèrent pour de bon.
+    let mismatch: String
+    /// Ce que l'autre lit, tapé ou scanné.
+    @Binding var read: String
+    let confirm: @MainActor (String) async throws -> Void
+    /// D'autres façons de la recevoir.
+    @ViewBuilder let extra: Extra
+
+    private var comparison: FingerprintComparison { FingerprintComparison(expected: expected, read: read) }
+
+    var body: some View {
+        ForgeSection(title: "Côte à côte", symbol: "touchid") {
+            sideBySide(comparison)
+            WellField(title: "Ce que \(name) vous lit", text: $read, capitalization: .characters)
+            extra
+            if comparison.isDifferent {
+                RemarkLine.warning("Les empreintes ne correspondent pas. \(mismatch)")
+                ForgeNote("Une faute de frappe\u{202F}? Corrigez-la\u{A0}: seule une empreinte identique se confirme.")
+            }
+            WorkButton(
+                title: "C'est la même", symbol: "checkmark.seal.fill", isEnabled: comparison.isSame
+            ) { try await confirm(comparison.read) }
+        }
+        if !comparison.isDifferent, !comparison.isSame {
+            ForgeSection(title: "Déjà comparées à l'œil\u{202F}?", symbol: "eye.fill") {
+                ForgeNote("Si \(name) a lu les quatre groupes, et qu'ils sont tous là, à l'identique, inutile de les taper.")
+                WorkButton(title: "J'ai comparé les quatre groupes", symbol: "checkmark", isQuiet: true) { try await confirm(expected) }
+            }
+        }
+    }
+
     private func sideBySide(_ comparison: FingerprintComparison) -> some View {
         VStack(spacing: 10) {
             HStack {
                 Text("KeyForge").frame(maxWidth: .infinity)
-                Text(contact.name).frame(maxWidth: .infinity)
+                Text(name).frame(maxWidth: .infinity)
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(Color.textSecondary)
@@ -505,26 +561,6 @@ struct CompareFingerprintView: View {
             .minimumScaleFactor(0.5)
             .foregroundStyle(text.isEmpty ? Color.textPlaceholder : color)
             .frame(maxWidth: .infinity)
-    }
-
-    /// L'empreinte du paquet que l'autre appareil affiche.
-    private func take(_ code: String) {
-        problem = nil
-        Task {
-            do {
-                read = try await vault.read { try $0.readBundle(text: code).fingerprint }
-            } catch {
-                problem = error.localizedDescription
-            }
-        }
-    }
-
-    private func verify(_ compared: String) async throws {
-        let id = contact.id
-        try await vault.change(.none) { try $0.verifyContact(id: id, comparedFingerprint: compared) }
-        Haptics.success()
-        toasts.show("Empreinte vérifiée", symbol: "checkmark.seal.fill")
-        dismiss()
     }
 }
 
