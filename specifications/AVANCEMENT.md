@@ -59,6 +59,5 @@ Rien d'autre que ce qui revient au propriétaire.
   passées de chacune environ. Au-delà, elle est refusée à l'écriture, et le message propose la
   sauvegarde complète, sans l'historique, qui passe.
 - Un message en attente n'entre pas dans une sauvegarde ; le rapport en donne le nombre.
-- La reprise depuis l'instantané ne rend ni notes, ni dossiers, ni champs libres, ni archives. Un coffre mis de
-  côté en bon état, puis abîmé, n'a pas encore d'écran pour reprendre ses identifiants.
+- La reprise depuis l'instantané ne rend ni notes, ni dossiers, ni champs libres, ni archives.
 - Une version passée d'une entrée peut renvoyer à une identité effacée depuis.

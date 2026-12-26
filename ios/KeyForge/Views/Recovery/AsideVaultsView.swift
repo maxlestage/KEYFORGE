@@ -31,6 +31,8 @@ private struct AsideVaults: View {
     @State private var erasing: AsideVault?
     /// Celui dont on reprend les identifiants.
     @State private var taking: LeftCopy?
+    /// Ceux qui viennent de refuser de s'ouvrir, pour de bon.
+    @State private var lost: Set<UUID> = []
 
     /// Ce qui a pu changer la liste. Le compte rendu d'une reprise, par-dessus cet écran, efface aussi une copie.
     private struct Moment: Equatable {
@@ -128,7 +130,9 @@ private struct AsideVaults: View {
                     .buttonStyle(.bordered)
                     .tint(.ember)
                 }
-                if aside.needsImport {
+                let isLost = lost.contains(aside.id)
+                if isLost { ForgeNote("Il ne s'ouvre plus, mais ses identifiants sont gardés à part\u{A0}: vous pouvez les reprendre.") }
+                if aside.needsImport || isLost {
                     Button { taking = aside.leftCopy } label: {
                         Label("Reprendre ses identifiants", systemImage: "key.fill").wideLabel()
                     }
@@ -173,6 +177,7 @@ private struct AsideVaults: View {
             } catch {
                 Haptics.warning()
                 problem = error.localizedDescription
+                if aside.isLost(after: error) { lost.insert(aside.id) }
             }
         }
     }

@@ -27,6 +27,13 @@ struct AsideVault: Identifiable, Equatable, Sendable {
     /// Vrai si reprendre ses identifiants est la seule façon de s'en servir. À un coffre qui s'ouvrait, on
     /// revient.
     var needsImport: Bool { hasCopy && !(hasDatabase && wasReadable) }
+
+    /// Vrai si cet échec veut dire qu'il ne s'ouvrira plus, alors que ses identifiants sont gardés à part. Une
+    /// panne passagère n'est pas une perte. En bon état quand il a été mis de côté, il s'est abîmé depuis.
+    func isLost(after error: any Error) -> Bool {
+        guard hasCopy, let error = error as? StartupError else { return false }
+        return [.databaseDamaged, .databaseMissing, .wrongKeys, .keysLost].contains(error.trouble)
+    }
 }
 
 /// Ce qu'un coffre mis de côté contient, sans aucun secret.
