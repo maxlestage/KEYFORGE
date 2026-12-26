@@ -27,6 +27,13 @@
 			remoteGlobalIDString = 4B0F00000000000000000022;
 			remoteInfo = KeyForgeAutoFill;
 		};
+		4B0F00000000000000000056 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4B0F00000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4B0F00000000000000000008;
+			remoteInfo = KeyForge;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -48,6 +55,7 @@
 		4B0F00000000000000000005 /* KeyForgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyForgeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B0F00000000000000000020 /* KeyForgeAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeyForgeAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B0F00000000000000000040 /* KeyForgeCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = KeyForgeCore.xcframework; path = Frameworks/KeyForgeCore.xcframework; sourceTree = "<group>"; };
+		4B0F00000000000000000050 /* KeyForgeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KeyForgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -93,6 +101,11 @@
 			path = KeyForgeAutoFill;
 			sourceTree = "<group>";
 		};
+		4B0F00000000000000000051 /* KeyForgeUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = KeyForgeUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -119,6 +132,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4B0F00000000000000000054 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -127,6 +147,7 @@
 			children = (
 				4B0F00000000000000000006 /* KeyForge */,
 				4B0F00000000000000000007 /* KeyForgeTests */,
+				4B0F00000000000000000051 /* KeyForgeUITests */,
 				4B0F00000000000000000021 /* KeyForgeAutoFill */,
 				4B0F00000000000000000043 /* Frameworks */,
 				4B0F00000000000000000003 /* Products */,
@@ -146,6 +167,7 @@
 			children = (
 				4B0F00000000000000000004 /* KeyForge.app */,
 				4B0F00000000000000000005 /* KeyForgeTests.xctest */,
+				4B0F00000000000000000050 /* KeyForgeUITests.xctest */,
 				4B0F00000000000000000020 /* KeyForgeAutoFill.appex */,
 			);
 			name = Products;
@@ -223,6 +245,29 @@
 			productReference = 4B0F00000000000000000020 /* KeyForgeAutoFill.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4B0F00000000000000000052 /* KeyForgeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B0F0000000000000000005A /* Build configuration list for PBXNativeTarget "KeyForgeUITests" */;
+			buildPhases = (
+				4B0F00000000000000000053 /* Sources */,
+				4B0F00000000000000000054 /* Frameworks */,
+				4B0F00000000000000000055 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4B0F00000000000000000057 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4B0F00000000000000000051 /* KeyForgeUITests */,
+			);
+			name = KeyForgeUITests;
+			packageProductDependencies = (
+			);
+			productName = KeyForgeUITests;
+			productReference = 4B0F00000000000000000050 /* KeyForgeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -243,6 +288,10 @@
 					4B0F00000000000000000022 = {
 						CreatedOnToolsVersion = 16.0;
 					};
+					4B0F00000000000000000052 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 4B0F00000000000000000008;
+					};
 				};
 			};
 			buildConfigurationList = 4B0F00000000000000000012 /* Build configuration list for PBXProject "KeyForge" */;
@@ -262,6 +311,7 @@
 				4B0F00000000000000000008 /* KeyForge */,
 				4B0F00000000000000000009 /* KeyForgeTests */,
 				4B0F00000000000000000022 /* KeyForgeAutoFill */,
+				4B0F00000000000000000052 /* KeyForgeUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -282,6 +332,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4B0F00000000000000000025 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B0F00000000000000000055 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -312,6 +369,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4B0F00000000000000000053 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -324,6 +388,11 @@
 			isa = PBXTargetDependency;
 			target = 4B0F00000000000000000022 /* KeyForgeAutoFill */;
 			targetProxy = 4B0F00000000000000000028 /* PBXContainerItemProxy */;
+		};
+		4B0F00000000000000000057 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4B0F00000000000000000008 /* KeyForge */;
+			targetProxy = 4B0F00000000000000000056 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -567,6 +636,40 @@
 			};
 			name = Release;
 		};
+		4B0F00000000000000000058 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maxlestage.KeyForgeUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = KeyForge;
+			};
+			name = Debug;
+		};
+		4B0F00000000000000000059 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.maxlestage.KeyForgeUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = KeyForge;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -602,6 +705,15 @@
 			buildConfigurations = (
 				4B0F00000000000000000033 /* Debug */,
 				4B0F00000000000000000034 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4B0F0000000000000000005A /* Build configuration list for PBXNativeTarget "KeyForgeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B0F00000000000000000058 /* Debug */,
+				4B0F00000000000000000059 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

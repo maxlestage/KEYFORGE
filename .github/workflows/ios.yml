@@ -6,7 +6,7 @@ name: iOS
 
 on:
   push:
-    paths:
+    paths: &chemins
       - "ios/**"
       - "!ios/**/*.md"
       - "crates/**"
@@ -14,21 +14,14 @@ on:
       - "vectors/legacy/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
       - "scripts/build-ios.sh"
+      - "scripts/valider-archive.sh"
       - ".github/actions/coeur-ios/**"
+      - ".github/actions/rust/**"
       - ".github/workflows/ios.yml"
   pull_request:
-    paths:
-      - "ios/**"
-      - "!ios/**/*.md"
-      - "crates/**"
-      - "bindings/generated/**"
-      - "vectors/legacy/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "scripts/build-ios.sh"
-      - ".github/actions/coeur-ios/**"
-      - ".github/workflows/ios.yml"
+    paths: *chemins
   workflow_dispatch:
     inputs:
       runner:
@@ -40,6 +33,9 @@ concurrency:
   group: ios-${{ github.ref }}-${{ inputs.runner || 'xcode-27' }}
   # Une machine macOS s'attend parfois des heures : la version suivante patiente, elle n'interrompt pas.
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
@@ -55,7 +51,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Select the newest Xcode
+      - &xcode
+        name: Select the newest Xcode
         run: |
           xcode=$(ls -d /Applications/Xcode_*.app | sed -E 's/.*Xcode_([0-9.]+)\.app/\1 &/' \
             | grep -viE "beta|release_candidate" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2)
@@ -63,13 +60,15 @@ jobs:
           sudo xcode-select -s "$xcode/Contents/Developer"
           xcodebuild -version
 
-      - name: Build the Rust core
+      - &coeur
+        name: Build the Rust core
         uses: ./.github/actions/coeur-ios
         with:
           cible: simulator-native
           repos-token: ${{ secrets.REPOS_TOKEN }}
 
-      - name: Build
+      - &app
+        name: Build
         run: |
           set +e
           xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
@@ -78,10 +77,14 @@ jobs:
             ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
           status=$?
           grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
-          [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
-          exit $status
+          [ "$status" -eq 0 ] || { tail -n 80 "$RUNNER_TEMP/build.log"; exit $status; }
+          # L'extension embarquée, son point d'extension, les manifestes : ce que TestFlight
+          # vérifiera sur l'archive, dès maintenant et avant d'attendre une livraison.
+          ../scripts/valider-archive.sh --sans-signature \
+            "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/KeyForge.app"
 
-      - name: Pick an iPhone simulator
+      - &iphone
+        name: Pick an iPhone simulator
         id: sim
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
@@ -108,7 +111,8 @@ jobs:
 
       # Un simulateur neuf met plusieurs minutes à s'installer ; lancés trop tôt, les tests ne se
       # connectent jamais à Xcode. Borné : macOS n'a pas `timeout`.
-      - name: Start the simulator
+      - &demarrage
+        name: Start the simulator
         run: perl -e 'alarm 600; exec @ARGV' xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" -b || true
 
       # Bornée, comme chaque test : figée, elle laisse encore le temps de montrer son journal.
@@ -196,6 +200,91 @@ jobs:
           path: ${{ runner.temp }}/KeyForge.xcresult
           if-no-files-found: ignore
 
+  # Quelques parcours, du premier lancement au secret retrouvé, touchés comme par quelqu'un, et
+  # l'audit d'accessibilité d'Apple. À part : un défaut de ces tests ne cache pas ceux de l'app.
+  # Rouge, le workflow l'est aussi ; TestFlight ne l'exige pas encore (scripts/verifier-ci.sh).
+  interface:
+    name: Interface tests (simulator)
+    needs: build-and-test
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 80
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+      - *xcode
+      - *coeur
+
+      # Pas de CODE_SIGNING_ALLOWED=NO : Xcode signe pour le simulateur sans compte ni équipe, et le
+      # trousseau refuse une app sans droits.
+      - name: Build
+        timeout-minutes: 20
+        run: |
+          set +e
+          xcodebuild -project KeyForge.xcodeproj -scheme KeyForgeUITests \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS="$(uname -m)" build-for-testing > "$RUNNER_TEMP/build.log" 2>&1
+          status=$?
+          grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
+          [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
+          exit $status
+
+      - *iphone
+      - *demarrage
+
+      # Une animation sans fin fait attendre chaque geste du test. L'app s'apaise avec ce réglage ;
+      # sans lui, les tests sont seulement plus lents.
+      - name: Reduce motion
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn "$UDID" \
+            defaults write com.apple.Accessibility ReduceMotionEnabled -bool true \
+            || echo "::warning::« Réduire les animations » n'a pas pu être activé."
+
+      # Trois bornes : chaque test, l'étape, le job. Par xcodebuild seulement : simctl fige cette image.
+      - name: Test the interface
+        timeout-minutes: 40
+        run: |
+          set +e
+          run_tests() {
+            rm -rf "$RUNNER_TEMP/Interface.xcresult"
+            xcodebuild -project KeyForge.xcodeproj -scheme KeyForgeUITests \
+              -destination "id=${{ steps.sim.outputs.udid }}" \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -resultBundlePath "$RUNNER_TEMP/Interface.xcresult" \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 360 \
+              -maximum-test-execution-time-allowance 900 \
+              ARCHS="$(uname -m)" test-without-building > "$RUNNER_TEMP/interface.log" 2>&1
+          }
+          run_tests
+          status=$?
+          # Une seule reprise, et seulement si aucun test n'a commencé, comme pour les tests de l'app.
+          if [ "$status" -ne 0 ] && ! grep -q "Test Case .* started" "$RUNNER_TEMP/interface.log"; then
+            echo "::warning::Aucun test d'interface n'avait commencé. Nouvel essai."
+            tail -n 20 "$RUNNER_TEMP/interface.log"
+            run_tests
+            status=$?
+          fi
+          grep -E "error:|Audit :|Test Case .*(passed|failed|skipped)|Executed|TEST .*(SUCCEEDED|FAILED)" "$RUNNER_TEMP/interface.log"
+          [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/interface.log"
+          exit $status
+
+      - name: Show the end of an unfinished test log
+        if: failure() || cancelled()
+        run: tail -n 60 "$RUNNER_TEMP/interface.log" || true
+
+      # Une capture et l'arbre des éléments à l'endroit de l'échec.
+      - name: Upload the interface test results
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: KeyForge-interface-xcresult
+          path: ${{ runner.temp }}/Interface.xcresult
+          if-no-files-found: ignore
+
   # Le lancement de l'app et de l'extension sur le simulateur, à part et seulement à la
   # demande (Actions → iOS → Run workflow) : sur l'image xcode-27 de GitHub, simctl fige
   # le runner jusqu'à l'annulation, sans journal. Les tests du job principal tournent
@@ -213,56 +302,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Select the newest Xcode
-        run: |
-          xcode=$(ls -d /Applications/Xcode_*.app | sed -E 's/.*Xcode_([0-9.]+)\.app/\1 &/' \
-            | grep -viE "beta|release_candidate" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -d' ' -f2)
-          echo "Using $xcode"
-          sudo xcode-select -s "$xcode/Contents/Developer"
-          xcodebuild -version
-
-      - name: Build the Rust core
-        uses: ./.github/actions/coeur-ios
-        with:
-          cible: simulator-native
-          repos-token: ${{ secrets.REPOS_TOKEN }}
-
-      - name: Build
-        run: |
-          set +e
-          xcodebuild -project KeyForge.xcodeproj -scheme KeyForge \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/build.log" 2>&1
-          status=$?
-          grep -E "error:|warning: .*\.swift|BUILD (SUCCEEDED|FAILED)" "$RUNNER_TEMP/build.log"
-          [ "$status" -eq 0 ] || tail -n 80 "$RUNNER_TEMP/build.log"
-          exit $status
-
-      - name: Pick an iPhone simulator
-        id: sim
-        run: |
-          udid=$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          data = json.load(sys.stdin)["devices"]
-          phones = []
-          for runtime, devices in data.items():
-              if "iOS" not in runtime:
-                  continue
-              version = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit())
-              for d in devices:
-                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
-                      # Un iPhone ordinaire : les captures en ont la taille, pas celle d’un modèle pliant.
-                      plain = re.fullmatch(r"iPhone (\d+)( Pro)?", d["name"])
-                      phones.append(((bool(plain), version, int(plain[1]) if plain else 0), d["name"], d["udid"]))
-          phones.sort()
-          if not phones:
-              sys.exit("no iPhone simulator available")
-          print(phones[-1][2])
-          name, version = phones[-1][1], ".".join(map(str, phones[-1][0][1]))
-          print(f"{name} (iOS {version})", file=sys.stderr)
-          ')
-          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - *xcode
+      - *coeur
+      - *app
+      - *iphone
 
       # Indicative : sur un runner lent, simctl peut dépasser ses limites alors que tout
       # va bien. Le démarrage de l'app est déjà vérifié par l'étape Test (les tests
@@ -277,15 +320,6 @@ jobs:
           # Chaque commande du simulateur est bornée (macOS n'a pas `timeout`) et annoncée.
           limit() { local s=$1; shift; echo "→ $*"; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
           app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/KeyForge.app"
-          appex="$app/PlugIns/KeyForgeAutoFill.appex"
-          echo "::group::L'extension est embarquée dans l'app"
-          test -d "$appex" || { echo "KeyForgeAutoFill.appex absent de $app/PlugIns"; ls -la "$app"; exit 1; }
-          point=$(/usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$appex/Info.plist")
-          echo "Point d'extension : $point"
-          test "$point" = "com.apple.authentication-services-credential-provider-ui"
-          /usr/libexec/PlistBuddy -c "Print :NSExtension" "$appex/Info.plist"
-          echo "::endgroup::"
-
           echo "::group::Installation et lancement"
           xcrun simctl list devices | grep "$UDID" || true
           limit 120 xcrun simctl boot "$UDID" 2>/dev/null || true

@@ -11,9 +11,16 @@ struct KeyForgeApp: App {
 
     init() {
         WorkFolder.clean()
+        #if DEBUG
+        let test = InterfaceTest()
+        let settings = AppSettings(defaults: test?.defaults ?? .standard)
+        let services = test?.services ?? VaultKeeper.Services()
+        #else
         let settings = AppSettings()
+        let services = VaultKeeper.Services()
+        #endif
         _settings = State(initialValue: settings)
-        _vault = State(initialValue: VaultStore(settings: settings))
+        _vault = State(initialValue: VaultStore(settings: settings, services: services))
         _generator = State(initialValue: GeneratorModel(settings: settings))
     }
 
@@ -52,3 +59,43 @@ private extension AppAppearance {
         }
     }
 }
+
+#if DEBUG
+/// L'app lancée par les tests d'interface (KeyForgeUITests), avec `-KeyForgeEssaiInterface <nom>` : un
+/// coffre, des réglages et un trousseau à part, vides sous un nom neuf, retrouvés sous le même. Le
+/// verrouillage biométrique y est coupé, personne n'étant là pour répondre à iOS.
+///
+/// Jamais dans l'app livrée : `scripts/valider-archive.sh` refuse une archive où ce nom se trouve.
+private struct InterfaceTest {
+    let defaults: UserDefaults
+    let services: VaultKeeper.Services
+
+    init?() {
+        guard let name = UserDefaults.standard.string(forKey: "KeyForgeEssaiInterface"),
+              let defaults = UserDefaults(suiteName: "com.maxlestage.KeyForge.essai.\(name)")
+        else { return nil }
+        defaults.set(false, forKey: AppSettings.Keys.biometricLock)
+        self.defaults = defaults
+
+        func items(_ part: String) -> KeychainItems {
+            KeychainItems(service: "com.maxlestage.KeyForge.essai.\(name).\(part)")
+        }
+        var old = KeyForge1Store()
+        old.vault = items("ancien-coffre")
+        old.keys = items("ancienne-cle")
+        old.identity = items("ancienne-identite")
+        old.cloud = LegacyCloudVault(vault: items("ancien-icloud"), key: items("ancienne-cle-icloud"))
+        old.cloudSettings = items("anciens-reglages")
+        old.defaults = defaults
+        services = VaultKeeper.Services(
+            ring: KeyRing(own: items("cles"), shared: items("cles-partagees")),
+            folder: {
+                let support = try VaultFolder.standard().url.deletingLastPathComponent()
+                return VaultFolder(url: support.appendingPathComponent("Essai-\(name)/KeyForge", isDirectory: true))
+            },
+            exchange: AutoFillExchange(items: items("remplissage")),
+            cloud: CloudSync(items: items("icloud"), keys: items("cle-icloud")), old: old
+        )
+    }
+}
+#endif
