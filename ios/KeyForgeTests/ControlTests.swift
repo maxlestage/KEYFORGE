@@ -423,6 +423,13 @@ final class ControlTests: XCTestCase {
         XCTAssertGreaterThan(after.master, before.master)
         XCTAssertGreaterThan(after.data, before.data)
 
+        await care.renew(store, resealing: false)
+        XCTAssertEqual(care.outcome, .renewed(resealed: false))
+        XCTAssertTrue(store.isOpen)
+        let last = try XCTUnwrap(care.dates)
+        XCTAssertGreaterThan(last.master, after.master)
+        XCTAssertEqual(last.data, after.data)
+
         // Un fichier disparu se nomme, et mène à son entrée.
         let blobs = device.folder.url.appendingPathComponent("blobs")
         for name in try FileManager.default.contentsOfDirectory(atPath: blobs.path) {
