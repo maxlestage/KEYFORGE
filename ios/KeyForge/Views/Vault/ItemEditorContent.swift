@@ -163,12 +163,13 @@ private struct LoginSections: View {
             Button { isScanning = true } label: {
                 Label("Scanner le QR code du site", systemImage: "qrcode.viewfinder")
             }
+            CodeSettingsGroup(settings: $draft.codeSettings, key: draft.otp)
             if let original, let problem = draft.codeProblem(since: original) {
                 Label(problem, systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(Color.warning)
             } else if draft.hasCode {
-                OneTimeCodeCard(source: .link(draft.otp))
+                OneTimeCodeCard(source: .link(draft.codeLink))
             }
         } header: {
             Text("Code de validation (2FA)").formNote()
@@ -482,6 +483,42 @@ private struct CertificateKeySection: View {
 
 // MARK: - Codes
 
+/// Les réglages d'une clé secrète seule, repliés : le plus souvent, le site n'en dit rien.
+struct CodeSettingsGroup: View {
+    @Binding var settings: CodeSettings
+    let key: SecretString
+    @State var isOpen = false
+
+    var body: some View {
+        if CodeSettings.apply(to: key) {
+            DisclosureGroup(isExpanded: $isOpen) {
+                Picker("Algorithme", selection: $settings.algorithm) {
+                    ForEach(OtpAlgorithm.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Picker("Longueur", selection: $settings.digits) {
+                    ForEach([UInt8](6...8), id: \.self) { Text("\($0) chiffres").tag($0) }
+                }
+                Picker("Nouveau code", selection: $settings.isCounter) {
+                    Text("Avec l'heure").tag(false)
+                    Text("À compteur").tag(true)
+                }
+                // L'un à la place de l'autre, à la même hauteur.
+                if settings.isCounter {
+                    TextOption(title: "Compteur du prochain code", text: $settings.counter, hint: "0", keyboard: .numberPad)
+                } else {
+                    TextOption(title: "Période, en secondes", text: $settings.period, hint: "30", keyboard: .numberPad)
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Réglages du code")
+                    Text(settings.summary).font(.footnote).foregroundStyle(Color.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
 private struct OtpSection: View {
     @Binding var otp: OtpDraft
     let isNew: Bool
@@ -491,13 +528,21 @@ private struct OtpSection: View {
         Section {
             Button { isScanning = true } label: { Label("Scanner le QR code", systemImage: "qrcode.viewfinder") }
             SecretInput(title: "Clé secrète ou lien otpauth://", text: $otp.text.value, isShown: isNew)
+            CodeSettingsGroup(settings: $otp.settings, key: otp.text)
             if let export = otp.export, export.entries.count > 1 {
                 ForEach(export.entries.indices, id: \.self) { index in
                     let code = export.entries[index]
                     Label([code.issuer, code.account].filter { !$0.isEmpty }.joined(separator: " · "), systemImage: "clock.badge.checkmark.fill")
                 }
             } else if otp.details != nil {
-                OneTimeCodeCard(source: .link(otp.text))
+                switch Result(catching: { try otp.settings.link(for: otp.text) }) {
+                case .success(let link):
+                    OneTimeCodeCard(source: .link(link))
+                case .failure(let error):
+                    Label(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Color.warning)
+                }
                 if otp.isAnonymous {
                     TextField("Compte", text: $otp.account, prompt: .hint("Compte (facultatif)"))
                         .textInputAutocapitalization(.never)
@@ -526,7 +571,7 @@ private struct OtpSection: View {
             Text("Le QR code d'un site, un lien, une clé secrète, ou l'export de Google Authenticator\u{A0}: chaque code de l'export devient alors une entrée.").formNote()
         }
         .sheet(isPresented: $isScanning) {
-            QRScannerSheet { text in otp.text = SecretString(text) }
+            QRScannerSheet { text in (otp.text, otp.settings) = (SecretString(text), CodeSettings()) }
         }
     }
 }

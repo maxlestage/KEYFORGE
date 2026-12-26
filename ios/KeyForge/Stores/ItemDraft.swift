@@ -293,7 +293,7 @@ enum ContentDraft: Equatable, Sendable {
         case (.certificate(let certificate), _, .certificate):
             payload = .certificate(try certificate.read())
         case (.otp(let otp), _, .otp):
-            payload = .otp(Otp(uri: otp.link(title: title)))
+            payload = .otp(Otp(uri: try otp.link(title: title)))
         case (.recovery(let new), .recovery(let old), .recovery(var codes)):
             try new.apply(to: &codes, since: old)
             payload = .recovery(codes)
@@ -406,6 +406,8 @@ struct OtpDraft: Equatable, Sendable {
     var text: SecretString = ""
     /// Le compte, pour une clé secrète qui n'en dit rien.
     var account = ""
+    /// Les réglages d'une clé secrète seule.
+    var settings = CodeSettings()
 
     var details: OtpDetails? { text.isBlank ? nil : try? readOtp(text: text) }
 
@@ -428,16 +430,16 @@ struct OtpDraft: Equatable, Sendable {
                 return isNew || export.entries.count == 1
                     ? nil : "Une entrée n'a qu'un code. Ajoutez ceux de cet export comme des entrées neuves."
             }
-            _ = try readOtp(text: text)
+            _ = try readOtp(text: settings.link(for: text))
             return nil
         } catch {
             return error.localizedDescription
         }
     }
 
-    fileprivate func link(title: String) -> SecretString {
+    fileprivate func link(title: String) throws -> SecretString {
         if let only = export?.entries.first { return only.uri }
-        return otpNamed(text, issuer: title, account: account.trimmed)
+        return otpNamed(try settings.link(for: text), issuer: title, account: account.trimmed)
     }
 }
 

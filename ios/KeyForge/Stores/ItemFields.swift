@@ -43,6 +43,11 @@ extension Item {
         func add(_ label: String, _ date: Date?) {
             if let date { add(label, "calendar", date.formatted(date: .long, time: .omitted)) }
         }
+        /// Le code, puis ses réglages : un code refusé par le site vient souvent d'eux.
+        func addCode(_ text: SecretString) {
+            add("Code de validation", "clock.badge.checkmark.fill", "", .code)
+            add("Réglages du code", "slider.horizontal.3", (try? readOtp(text: text))?.summary ?? "")
+        }
 
         switch payload {
         case _ where !withContent:
@@ -50,7 +55,7 @@ extension Item {
         case .login(let login):
             add("Identifiant", "person.fill", login.username)
             add("Mot de passe", "key.fill", login.password, .password)
-            if login.otp?.isEmpty == false { add("Code de validation", "clock.badge.checkmark.fill", "", .code) }
+            if let otp = login.otp, !otp.isEmpty { addCode(otp) }
             for url in login.urls { add("Site web", "globe", url) }
         case .secureNote(let note):
             add("Contenu", "note.text", note.content, .secret)
@@ -82,7 +87,7 @@ extension Item {
             let details = try? readOtp(text: otp.uri)
             add("Service", "building.2.fill", details?.issuer ?? "")
             add("Compte", "person.fill", details?.account ?? "")
-            add("Code de validation", "clock.badge.checkmark.fill", "", .code)
+            addCode(otp.uri)
         case .recovery(let recovery):
             add("Service", "building.2.fill", recovery.service)
             for (index, code) in recovery.codes.enumerated() {

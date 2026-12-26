@@ -104,6 +104,73 @@ final class ScreenLogicTests: XCTestCase {
         XCTAssertEqual(try otpCode(text: bare.uri), try otpCode(text: "JBSWY3DPEHPK3PXP"))
     }
 
+    /// Les réglages qu'un site donne à côté de sa clé entrent dans le lien rangé ; sans eux, rien ne change.
+    func testCodeSettings() throws {
+        let key: SecretString = "jbsw y3dp ehpk 3pxp"
+        XCTAssertEqual(try CodeSettings().link(for: key), key)
+        XCTAssertEqual(CodeSettings().summary, "SHA-1 · 6\u{A0}chiffres · 30\u{A0}s")
+        XCTAssertEqual(try readOtp(text: key).summary, CodeSettings().summary)
+
+        let slow = CodeSettings(algorithm: .sha256, digits: 8, period: "60")
+        let link: SecretString = "otpauth://totp/?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256&digits=8&period=60"
+        XCTAssertEqual(try otpCode(text: slow.link(for: key)), try otpCode(text: link))
+        XCTAssertEqual(try readOtp(text: slow.link(for: key)).summary, slow.summary)
+        XCTAssertEqual(slow.summary, "SHA-256 · 8\u{A0}chiffres · 60\u{A0}s")
+        // Un lien garde les siens, et ne montre pas ceux-ci.
+        XCTAssertEqual(try slow.link(for: link), link)
+        XCTAssertTrue(CodeSettings.apply(to: key))
+        XCTAssertFalse(CodeSettings.apply(to: link) || CodeSettings.apply(to: " "))
+
+        let counter = CodeSettings(isCounter: true, counter: "7")
+        let details = try readOtp(text: counter.link(for: key))
+        XCTAssertNil(details.period)
+        XCTAssertTrue(details.uri.value.contains("counter=7"))
+        XCTAssertEqual(details.summary, "SHA-1 · 6\u{A0}chiffres · à compteur")
+        XCTAssertTrue(try readOtp(text: "steam://JBSWY3DPEHPK3PXP").summary.contains("5\u{A0}caractères"))
+    }
+
+    /// Un réglage refusé se dit et empêche d'enregistrer, dans les deux éditeurs ; accepté, il se range.
+    func testCodeSettingsInTheEditors() throws {
+        let key: SecretString = "JBSWY3DPEHPK3PXP"
+        var draft = LoginDraft(title: "Banque", username: "ada", otp: key)
+        var otp = try XCTUnwrap(ItemDraft(new: .otp))
+        otp.title = "Banque"
+        for bad in ["", "4", "301", "x"] {
+            draft.codeSettings.period = bad
+            XCTAssertEqual(draft.codeProblem(since: LoginDraft()), "La période va de 5 à 300 secondes.")
+            otp.content = .otp(OtpDraft(text: key, settings: draft.codeSettings))
+            XCTAssertNotNil(otp.problem(since: nil))
+        }
+        draft.codeSettings = CodeSettings(isCounter: true, counter: "-1")
+        XCTAssertFalse(draft.canBeSaved(since: LoginDraft()))
+
+        draft.codeSettings = CodeSettings(algorithm: .sha512, digits: 7, period: "45")
+        XCTAssertTrue(draft.canBeSaved(since: LoginDraft()))
+        otp.content = .otp(OtpDraft(text: key, account: "ada", settings: draft.codeSettings))
+        XCTAssertNil(otp.problem(since: nil))
+        guard case .login(let login) = draft.payload, case .otp(let alone) = try otp.items(in: vault).first?.payload
+        else { return XCTFail("type") }
+        for text in [try XCTUnwrap(login.otp), alone.uri] {
+            let stored = try readOtp(text: text)
+            XCTAssertEqual(stored.summary, "SHA-512 · 7\u{A0}chiffres · 45\u{A0}s")
+            XCTAssertEqual([stored.issuer, stored.account], ["Banque", "ada"])
+        }
+
+        // Une clé importée seule se règle sans être retapée ; sans réglage, elle reste telle quelle.
+        var item = newItem(vault: vault, title: "Banque", payload: .login(Login(username: "ada", password: "p", otp: key)))
+        let original = try XCTUnwrap(LoginDraft(item))
+        var edited = original
+        XCTAssertTrue(edited.apply(to: &item, since: original))
+        XCTAssertEqual(LoginDraft(item)?.otp, key)
+        edited.codeSettings.digits = 8
+        XCTAssertTrue(edited.apply(to: &item, since: original))
+        XCTAssertEqual(LoginDraft(item)?.code?.digits, 8)
+        XCTAssertEqual(item.displayFields().map(\.label), ["Identifiant", "Mot de passe", "Code de validation", "Réglages du code"])
+        // Un QR code apporte les siens.
+        edited.takeCode(key)
+        XCTAssertEqual(edited.codeSettings, CodeSettings())
+    }
+
     /// Google Authenticator exporte ses codes dans un seul QR code : un seul se prend, plusieurs se disent.
     func testScannedCodes() {
         var draft = LoginDraft(title: "Banque")
@@ -180,7 +247,7 @@ final class ScreenLogicTests: XCTestCase {
 
     func testCodesAndIdentities() throws {
         let otp = newItem(vault: vault, title: "x", payload: .otp(Otp(uri: "otpauth://totp/ACME:john?secret=JBSWY3DPEHPK3PXP&issuer=ACME")))
-        XCTAssertEqual(otp.displayFields().map(\.kind), [.text, .text, .code])
+        XCTAssertEqual(otp.displayFields().map(\.kind), [.text, .text, .code, .text])
         XCTAssertEqual(otp.displayFields().prefix(2).map(\.value.value), ["ACME", "john"])
         // Le secret du code n'est montré nulle part.
         XCTAssertFalse(otp.displayFields().contains { $0.value.value.contains("JBSWY") })

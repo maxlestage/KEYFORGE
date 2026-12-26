@@ -13,6 +13,8 @@ struct LoginDraft: Equatable, Sendable {
     var urls = [""]
     /// Un lien `otpauth://`, ou la clé secrète que le site affiche.
     var otp: SecretString = ""
+    /// Les réglages d'une clé secrète seule.
+    var codeSettings = CodeSettings()
     var notes: SecretString = ""
     var isFavorite = false
     /// Les réglages du mot de passe d'une entrée neuve, s'il vient d'être forgé.
@@ -54,23 +56,31 @@ struct LoginDraft: Equatable, Sendable {
     mutating func takeCode(_ text: SecretString) {
         let export = isOtpExport(text: text) ? try? readOtpExport(text: text) : nil
         otp = export?.entries.count == 1 ? export?.entries.first?.uri ?? text : text
+        codeSettings = CodeSettings()
     }
 
     // MARK: Contrôler
 
     var hasCode: Bool { !otp.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    /// Le lien ou la clé à ranger, avec ses réglages. Refusés, ils ne comptent pas : `codeProblem` le dit.
+    var codeLink: SecretString { (try? codeSettings.link(for: otp)) ?? otp }
+
     /// Le générateur de codes saisi. `nil` : absent ou illisible.
-    var code: OtpDetails? { hasCode ? try? readOtp(text: otp) : nil }
+    var code: OtpDetails? { hasCode ? try? readOtp(text: codeLink) : nil }
+
+    private func hasSameCode(as other: LoginDraft) -> Bool {
+        otp == other.otp && codeSettings == other.codeSettings
+    }
 
     /// Pourquoi le code saisi est refusé. Celui qui était déjà là est gardé, même illisible.
     func codeProblem(since original: LoginDraft) -> String? {
-        guard hasCode, otp != original.otp else { return nil }
+        guard hasCode, !hasSameCode(as: original) else { return nil }
         if isOtpExport(text: otp) {
             return "Ce QR code exporte plusieurs codes à la fois. Exportez celui de ce compte seul."
         }
         do {
-            _ = try readOtp(text: otp)
+            _ = try readOtp(text: codeSettings.link(for: otp))
             return nil
         } catch {
             return error.localizedDescription
@@ -93,7 +103,7 @@ struct LoginDraft: Equatable, Sendable {
         if username != original.username { login.username = username }
         if password != original.password { login.password = password }
         if urls != original.urls { login.urls = sites }
-        if otp != original.otp { login.otp = namedCode }
+        if !hasSameCode(as: original) { login.otp = namedCode }
         if notes != original.notes { item.notes = notes }
         if isFavorite != original.isFavorite { item.favorite = isFavorite }
         item.payload = .login(login)
@@ -112,7 +122,7 @@ struct LoginDraft: Equatable, Sendable {
     private var namedCode: SecretString? {
         guard hasCode else { return nil }
         return otpNamed(
-            otp, issuer: title.trimmingCharacters(in: .whitespacesAndNewlines), account: username
+            codeLink, issuer: title.trimmingCharacters(in: .whitespacesAndNewlines), account: username
         )
     }
 }

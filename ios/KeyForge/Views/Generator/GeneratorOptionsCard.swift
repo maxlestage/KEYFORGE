@@ -129,6 +129,7 @@ struct TextOption: View {
     let title: String
     @Binding var text: String
     let hint: String
+    var keyboard = UIKeyboardType.asciiCapable
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -137,7 +138,7 @@ struct TextOption: View {
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
+                .keyboardType(keyboard)
                 .padding(14)
                 .background(Color.well, in: RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.line))
