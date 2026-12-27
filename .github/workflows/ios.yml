@@ -256,7 +256,7 @@ jobs:
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               -resultBundlePath "$RUNNER_TEMP/Interface.xcresult" \
               -test-timeouts-enabled YES -default-test-execution-time-allowance 360 \
-              -maximum-test-execution-time-allowance 900 \
+              -maximum-test-execution-time-allowance 1200 \
               ARCHS="$(uname -m)" test-without-building > "$RUNNER_TEMP/interface.log" 2>&1
           }
           run_tests

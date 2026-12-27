@@ -46,9 +46,13 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       exportés chiffrés, clé de signature d'un contact, claviers tiers refusés, remplissage automatique couvert
       pendant une capture. Relu en adversaire, et regardé en captures sur iPhone et sur iPad. Premier build livré
       avec ses empreintes attestées, dans les versions publiées sur GitHub.
+- [x] 13. Build TestFlight 119 (version 2.0, commit ff515f4) envoyé le 27 décembre. L'app se pilote maintenant
+      d'un bout à l'autre sur le simulateur : premier lancement, forger et ranger, verrouiller et rouvrir, et
+      l'audit d'accessibilité d'Apple sur les cinq onglets, les cinq outils et une fiche. Il a fait corriger ce
+      que VoiceOver dit d'une valeur du coffre. Noms de champ entiers à la plus grande taille de texte.
 
-Au commit 576d087 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 366
-dans l'app sur le simulateur, dont deux sautés.
+Au commit ff515f4 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 366
+dans l'app sur le simulateur, dont deux sautés, et 4 tests d'interface.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.

@@ -1930,8 +1930,8 @@ fn accessibility(l: Lang) -> Doc {
                         "Dynamic Type: text follows the size chosen in iOS.",
                     ),
                     t(
-                        "VoiceOver\u{a0}: les boutons, les jauges et les erreurs se disent à voix haute.",
-                        "VoiceOver: buttons, gauges and errors are spoken aloud.",
+                        "VoiceOver\u{a0}: les boutons, les jauges et les erreurs se disent à voix haute, une valeur du coffre s'annonce par son nom, et un mot de passe s'épelle.",
+                        "VoiceOver: buttons, gauges and errors are spoken aloud, a vault value is announced by its name, and a password is spelled out.",
                     ),
                     t(
                         "Contraste d'au moins 4,5 pour 1 pour le texte, en clair comme en sombre.",

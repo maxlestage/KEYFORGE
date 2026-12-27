@@ -273,6 +273,8 @@ jobs:
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: EMPREINTES.txt
+      # GitHub refuse à ce jeton d'étiqueter un commit dont les fichiers de .github/workflows ne sont plus
+      # ceux de master : ne pas y toucher pendant une livraison.
       - name: Étiquette et release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -284,4 +286,7 @@ jobs:
             echo; echo '```'; cat EMPREINTES.txt; echo '```'
           } > notes.md
           gh release create "$ETIQUETTE" EMPREINTES.txt --repo "$GITHUB_REPOSITORY" --target "$COMMIT" \
-            --title "$TITRE" --notes-file notes.md --prerelease
+            --title "$TITRE" --notes-file notes.md --prerelease || {
+            echo "::error::Le build est sur TestFlight, mais sans release. Si .github/workflows a changé sur master depuis $COMMIT, l'y remettre comme à ce commit, puis relancer ce seul job."
+            exit 1
+          }
