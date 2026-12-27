@@ -50,9 +50,12 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       d'un bout à l'autre sur le simulateur : premier lancement, forger et ranger, verrouiller et rouvrir, et
       l'audit d'accessibilité d'Apple sur les cinq onglets, les cinq outils et une fiche. Il a fait corriger ce
       que VoiceOver dit d'une valeur du coffre. Noms de champ entiers à la plus grande taille de texte.
+- [x] 14. Build TestFlight 120 (version 2.0, commit db7f7cb) envoyé le 27 décembre. Une adresse, une clé ou un
+      mot de passe trop long pour sa ligne passe à la suivante sans tiret de coupure, qu'on aurait pu recopier.
 
-Au commit ff515f4 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 366
-dans l'app sur le simulateur, dont deux sautés, et 4 tests d'interface.
+Au commit db7f7cb : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 367
+sont lancés dans l'app sur le simulateur, dont deux sautés et aucun en échec. Les 4 tests d'interface passent au
+commit e490ee5, dont le code de l'app est le même.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.
