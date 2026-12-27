@@ -32,6 +32,12 @@ final class ToolLogicTests: XCTestCase {
             XCTAssertEqual(text.withBreakableKeys.replacingOccurrences(of: cut, with: ""), text)
         }
         XCTAssertEqual("Aujourd'hui, l'eau est froide.".withBreakableKeys, "Aujourd'hui, l'eau est froide.")
+        // Dans une phrase, une adresse seulement.
+        XCTAssertEqual("Compte\u{A0}: ada@ex.fr. Merci".withBreakableAddresses, "Compte\u{A0}: \("ada@ex.fr.".breakable) Merci")
+        XCTAssertEqual("Pour banque.example".withBreakableKeys, "Pour \("banque.example".breakable)")
+        for text in ["Boulangerie", "Fin. Puis 3.14159", "Anniversaire.", ""] {
+            XCTAssertEqual(text.withBreakableAddresses, text)
+        }
         XCTAssertTrue("cheval-Bleu.nuage_72".looksLikeWords)
         for secret in ["", "16xW-.6k5wA:9YNEjeAk", "motdepasse", "anticonstitutionnellement-et-vite"] {
             XCTAssertFalse(secret.looksLikeWords, secret)

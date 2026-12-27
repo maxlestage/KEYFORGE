@@ -304,6 +304,22 @@ struct AdaptiveRow<Content: View>: View {
     }
 }
 
+/// Un texte où peut se trouver une adresse, coupée sans tiret. VoiceOver le lit tel qu'il est.
+struct AddressText: View {
+    let text: String
+    /// Le texte entier est une valeur, comme un nom d'utilisateur.
+    var isValue = false
+
+    init(_ text: String, isValue: Bool = false) {
+        self.text = text
+        self.isValue = isValue
+    }
+
+    var body: some View {
+        Text(isValue ? text.withBreakableKeys : text.withBreakableAddresses).accessibilityLabel(text)
+    }
+}
+
 extension View {
     func forgeCard(padding: CGFloat = 18) -> some View {
         modifier(ForgeCard(padding: padding))

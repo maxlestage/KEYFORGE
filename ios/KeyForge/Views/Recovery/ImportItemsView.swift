@@ -382,7 +382,7 @@ private struct ImportRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Label(line.summary.title.isEmpty ? "Sans titre" : line.summary.title, systemImage: line.summary.kind.symbol)
             if !line.summary.subtitle.isEmpty {
-                Text(line.summary.subtitle).font(.footnote).foregroundStyle(Color.textSecondary)
+                AddressText(line.summary.subtitle, isValue: true).font(.footnote).foregroundStyle(Color.textSecondary)
             }
             ForEach(line.notices, id: \.self) { RemarkLine($0) }
         }

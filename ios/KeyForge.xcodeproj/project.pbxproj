@@ -74,6 +74,7 @@
 				Services/KeychainItems.swift,
 				Services/VaultEnclave.swift,
 				Session/AutofillSuggestions.swift,
+				Stores/BreakableText.swift,
 				Stores/GeneratorOptions.swift,
 				Theme/Theme.swift,
 				Views/Components/OptionControls.swift,

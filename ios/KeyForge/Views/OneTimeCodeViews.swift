@@ -351,8 +351,8 @@ private struct OneTimeCodePicker: View {
                             if item.hasOtp { replacing = item } else { attach(to: item.id) }
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).foregroundStyle(Color.textPrimary)
-                                Text(item.hasOtp ? "A déjà un code\u{A0}: il sera remplacé" : item.subtitle.isEmpty ? item.site ?? "" : item.subtitle)
+                                AddressText(item.title).foregroundStyle(Color.textPrimary)
+                                AddressText(item.hasOtp ? "A déjà un code\u{A0}: il sera remplacé" : item.subtitle.isEmpty ? item.site ?? "" : item.subtitle)
                                     .font(.caption)
                                     .foregroundStyle(item.hasOtp ? Color.gold : Color.textSecondary)
                             }

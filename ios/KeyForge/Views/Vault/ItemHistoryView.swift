@@ -53,7 +53,7 @@ struct ItemHistoryView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Jusqu'au \(revision.replacedAt.formatted(date: .long, time: .shortened))")
                                 .font(.body.weight(.semibold))
-                            Text([revision.title, revision.subtitle].filter { !$0.isEmpty }.joined(separator: " · "))
+                            AddressText([revision.title, revision.subtitle].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.textSecondary)
                             if revision.secretReplaced {

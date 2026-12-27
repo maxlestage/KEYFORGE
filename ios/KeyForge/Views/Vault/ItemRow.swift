@@ -16,7 +16,7 @@ struct ItemRow: View {
             ItemBadge(kind: item.kind, title: item.title, side: 42)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(item.title.isEmpty ? "Sans titre" : item.title)
+                    AddressText(item.title.isEmpty ? "Sans titre" : item.title)
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Color.textPrimary)
                         .lineLimit(lines)
@@ -28,7 +28,7 @@ struct ItemRow: View {
                     }
                 }
                 if !details.isEmpty {
-                    Text(details)
+                    AddressText(details, isValue: home == nil && !item.subtitle.isEmpty)
                         .font(.subheadline)
                         .foregroundStyle(Color.textSecondary)
                         .lineLimit(lines)

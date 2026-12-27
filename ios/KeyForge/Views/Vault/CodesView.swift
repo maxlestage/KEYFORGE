@@ -114,10 +114,10 @@ struct CodesView: View {
             AdaptiveRow(spacing: 14, column: .leading) {
                 ItemBadge(kind: item.kind, title: item.title, side: 42)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title.isEmpty ? "Sans titre" : item.title)
+                    AddressText(item.title.isEmpty ? "Sans titre" : item.title)
                         .font(.body.weight(.semibold))
                     if !item.subtitle.isEmpty {
-                        Text(item.subtitle).font(.footnote).foregroundStyle(Color.textSecondary)
+                        AddressText(item.subtitle, isValue: true).font(.footnote).foregroundStyle(Color.textSecondary)
                     }
                     OneTimeCodeCard(source: .item(item.id), isCompact: true, isRevealed: revealedAt != nil)
                 }

@@ -137,10 +137,10 @@ private struct LockedView: View {
                 .foregroundStyle(Theme.ember)
                 .symbolEffect(.pulse, isActive: isUnlocking)
                 .accessibilityHidden(true)
-            Text(title)
+            AddressText(title)
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
-            Text(explanation)
+            AddressText(explanation)
                 .font(.subheadline)
                 .foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
@@ -362,7 +362,10 @@ private struct PasskeyRow: View {
 
     var body: some View {
         Button(action: choose) {
-            RowLabel(title: passkey.username.isEmpty ? passkey.title : passkey.username, subtitle: passkey.title) {
+            RowLabel(
+                title: passkey.username.isEmpty ? passkey.title : passkey.username, subtitle: passkey.title,
+                isAccountFirst: !passkey.username.isEmpty
+            ) {
                 Image(systemName: "person.badge.key.fill").foregroundStyle(Color.ember)
             }
         }
@@ -375,6 +378,8 @@ private struct PasskeyRow: View {
 private struct RowLabel<Accessory: View>: View {
     let title: String
     let subtitle: String
+    /// Le compte est dans le titre, le nom de l'entrée dessous.
+    var isAccountFirst = false
     @ViewBuilder let accessory: Accessory
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -393,11 +398,11 @@ private struct RowLabel<Accessory: View>: View {
                     .background(Theme.ember, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                AddressText(title, isValue: isAccountFirst)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(Color.textPrimary)
                 if !subtitle.isEmpty {
-                    Text(subtitle)
+                    AddressText(subtitle, isValue: !isAccountFirst)
                         .font(.subheadline)
                         .foregroundStyle(Color.textSecondary)
                 }
@@ -448,6 +453,7 @@ private struct SaveView: View {
     let model: AutoFillModel
     let draft: SaveRequest
     let place: AutofillPlace
+    @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = 22
 
     private var updated: AutofillEntry? {
         if case .update(let entry) = model.savePlan { return entry }
@@ -463,6 +469,7 @@ private struct SaveView: View {
                 .accessibilityHidden(true)
             Text(updated == nil ? "Enregistrer dans KeyForge\u{202F}?" : "Mettre à jour dans KeyForge\u{202F}?")
                 .font(.title3.bold())
+                .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 12) {
                 if let name = place.name {
                     line(
@@ -504,16 +511,82 @@ private struct SaveView: View {
 
     private func line(_ title: String, _ value: String, symbol: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(Color.ember).frame(width: 22)
+            Image(systemName: symbol).foregroundStyle(Color.ember).frame(width: symbolWidth).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.caption.weight(.semibold)).foregroundStyle(Color.textSecondary)
-                Text(value).foregroundStyle(Color.textPrimary).lineLimit(1).truncationMode(.middle)
+                // En entier : c'est à ce site et à ce compte que le mot de passe sera rangé.
+                AddressText(value, isValue: true).foregroundStyle(Color.textPrimary)
             }
         }
     }
 }
 
 // MARK: Forger et insérer
+
+/// Le choix du type, comme dans l'app : un sélecteur d'iOS couperait « Mot de passe ».
+private struct ForgeModePicker: View {
+    @Binding var mode: GeneratorMode
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var symbolHeight: CGFloat = 18
+
+    var body: some View {
+        if typeSize.isAccessibilitySize { menu } else { row }
+    }
+
+    private var menu: some View {
+        Menu {
+            Picker("Type", selection: $mode) {
+                ForEach(GeneratorMode.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Text(mode.title)
+                    .font(.headline)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.up.chevron.down")
+            }
+            .foregroundStyle(Color.textPrimary)
+            .forgeCard(padding: 16)
+        }
+        .accessibilityLabel("Type")
+        .accessibilityValue(mode.title)
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 4) {
+            ForEach(GeneratorMode.allCases) { cell($0) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(5)
+        .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).fill(Color.surface))
+        .overlay(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous).strokeBorder(Color.line))
+    }
+
+    private func cell(_ choice: GeneratorMode) -> some View {
+        let isSelected = mode == choice
+        return Button { mode = choice } label: {
+            VStack(spacing: 5) {
+                Image(systemName: choice.symbol).frame(height: symbolHeight)
+                Text(choice.shortTitle).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isSelected ? Color.onAccent : Color.textSecondary)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: Theme.corner - 5, style: .continuous).fill(Theme.ember)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(choice.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
 
 private struct ForgeInsertView: View {
     /// L'app qui demande est quittée : le secret forgé ne l'attend pas.
@@ -534,10 +607,7 @@ private struct ForgeInsertView: View {
                 .buttonStyle(.bordered)
                 .accessibilityHint("Insère un identifiant, un mot de passe ou un code que vous avez déjà")
 
-                Picker("Type", selection: $options.mode) {
-                    ForEach(GeneratorMode.allCases) { Text($0.shortTitle).tag($0) }
-                }
-                .pickerStyle(.segmented)
+                ForgeModePicker(mode: $options.mode)
 
                 secretCard
                 actions
