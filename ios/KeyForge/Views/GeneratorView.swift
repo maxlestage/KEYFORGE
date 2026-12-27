@@ -178,7 +178,8 @@ struct GeneratorView: View {
                 VStack(spacing: 10) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         SecretText(
-                            value: line, name: lines.count > 1 ? "\(title) \(index + 1)" : title, font: secretFont, isAnimated: lines.count <= 4,
+                            value: line, name: lines.count > 1 ? "\(title) \(index + 1)" : title,
+                            font: secretFont, isAnimated: lines.count <= 4,
                             fitsLine: model.secret.mode == .uuid && lines.count > 1 && !typeSize.isAccessibilitySize
                         )
                     }
@@ -199,7 +200,7 @@ struct GeneratorView: View {
             SecretText(
                 value: model.secret.value.value, name: title, isSpelled: model.secret.mode != .passphrase, font: secretFont
             )
-                .frame(maxWidth: .infinity, minHeight: 90)
+            .frame(maxWidth: .infinity, minHeight: 90)
         }
     }
 

@@ -431,7 +431,7 @@ struct RecoveryCodesCard: View {
             .accessibilityValue(isUsed ? "Utilisé" : "Encore valable")
             .accessibilityHint(isUsed ? "Le remet parmi les codes valables" : "Le marque comme utilisé")
             VStack(alignment: .leading, spacing: 2) {
-                Text(isShown ? code.code.value : String(repeating: "•", count: min(code.code.value.count, 12)))
+                Text(isShown ? code.code.value.breakable : String(repeating: "•", count: min(code.code.value.count, 12)))
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                     .foregroundStyle(isUsed ? Color.textSecondary : Color.textPrimary)
                     .spoken("Valeur du code \(index + 1)", isShown ? code.code.value : "Masqué", isSpelled: isShown)

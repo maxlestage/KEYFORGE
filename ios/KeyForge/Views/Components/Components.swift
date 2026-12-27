@@ -281,8 +281,12 @@ struct SecretText: View {
     private static let glyphs = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789#$%&*+=?@")
 
     var body: some View {
-        shown.reduce(Text("")) { text, character in
-            text + Text(String(character)).foregroundColor(.secret(character))
+        // Trop long pour sa ligne, il se coupe où il peut : iOS y ajouterait sinon un tiret qu'il n'a pas.
+        // Une phrase de passe garde ses mots entiers.
+        let isOneLine = isMasked || fitsLine, keepsWords = value.looksLikeWords
+        return shown.reduce(Text("")) { text, character in
+            let cut = isOneLine || keepsWords && character.isLetter ? "" : "\u{200B}"
+            return text + Text(String(character) + cut).foregroundColor(.secret(character))
         }
         .font(font)
         .multilineTextAlignment(alignment)

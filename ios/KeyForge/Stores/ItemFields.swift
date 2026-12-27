@@ -205,3 +205,30 @@ extension Payload {
         }
     }
 }
+
+extension String {
+    /// Une clé ou une empreinte, qui passe à la ligne n'importe où : iOS y ajouterait sinon un tiret de
+    /// coupure, qu'elle n'a pas. À afficher seulement, jamais à copier.
+    var breakable: String { map(String.init).joined(separator: "\u{200B}") }
+
+    /// Une phrase de passe : trois mots ordinaires au moins, collés par autre chose que des lettres.
+    var looksLikeWords: Bool {
+        let words = split { !$0.isLetter }
+        return words.count >= 3 && words.allSatisfy { (3...12).contains($0.count) }
+    }
+
+    /// Un long texte à afficher : ses mots démesurés, une clé ou une adresse, passent à la ligne sans tiret.
+    var withBreakableKeys: String {
+        guard contains(where: \.isWhitespace) else { return breakable }
+        var result = "", word = ""
+        func close() {
+            result += word.count > 20 ? word.breakable : word
+            word = ""
+        }
+        for character in self {
+            if character.isWhitespace { close(); result.append(character) } else { word.append(character) }
+        }
+        close()
+        return result
+    }
+}

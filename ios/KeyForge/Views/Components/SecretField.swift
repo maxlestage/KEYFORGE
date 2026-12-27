@@ -29,7 +29,7 @@ struct SecretField: View {
                     // Sans sélection, qui emporterait les coupures invisibles : le bouton copie la valeur.
                     Text(field.value.value.breakable).spoken(field.label, field.value.value, isSpelled: true)
                 } else {
-                    Text(field.value.value).textSelection(.enabled).spoken(field.label, field.value.value)
+                    ValueText(value: field.value.value, name: field.label)
                 }
             }
             Spacer()
@@ -65,7 +65,7 @@ struct SecretField: View {
             title.accessibilityHidden(true)
             Group {
                 if isShown, isLong {
-                    Text(field.value.value)
+                    Text(field.value.value.withBreakableKeys)
                         .font(.system(.footnote, design: .monospaced))
                         .spoken(field.label, field.value.value)
                 } else {

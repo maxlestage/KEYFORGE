@@ -381,10 +381,29 @@ struct CodeName: View {
     }
 }
 
-extension String {
-    /// Une clé ou une empreinte, qui passe à la ligne n'importe où : iOS y ajouterait sinon un tiret de
-    /// coupure, qu'elle n'a pas. À afficher seulement, jamais à copier.
-    var breakable: String { map(String.init).joined(separator: "\u{200B}") }
+/// Une valeur à lire et à recopier. D'un seul tenant et trop longue pour sa ligne, une adresse se coupe
+/// sans le tiret qu'iOS y ajouterait, qu'elle n'a pas.
+struct ValueText: View {
+    let value: String
+    /// Ce que c'est, pour VoiceOver. `nil` : la ligne le dit déjà.
+    var name: String?
+
+    var body: some View {
+        if value.contains(where: \.isWhitespace) {
+            voiced(Text(value)).textSelection(.enabled)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                voiced(Text(value)).lineLimit(1).textSelection(.enabled)
+                // Sans sélection, qui emporterait les coupures invisibles.
+                voiced(Text(value.breakable))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func voiced(_ text: Text) -> some View {
+        if let name { text.spoken(name, value) } else { text.accessibilityLabel(value) }
+    }
 }
 
 /// Une liste de noms sous un titre, repliée : une comparaison, un aperçu d'import.

@@ -139,10 +139,9 @@ struct FactRow: View {
                     Button { Clipboard.copyPublic(value) } label: { Label("Copier", systemImage: "doc.on.doc") }
                 }
         } else {
-            Text(value)
+            ValueText(value: value)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.textPrimary)
-                .textSelection(.enabled)
         }
     }
 }

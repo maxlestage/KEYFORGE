@@ -21,6 +21,23 @@ final class ToolLogicTests: XCTestCase {
         return file
     }
 
+    // MARK: Coupures
+
+    func testNothingIsLostWhenALongValueWraps() {
+        let cut = "\u{200B}"
+        XCTAssertEqual("ada@ex.fr".withBreakableKeys, "ada@ex.fr".breakable)
+        let key = String(repeating: "aZ9+", count: 10)
+        XCTAssertEqual("Ma clé\u{A0}:\n\(key) fin".withBreakableKeys, "Ma clé\u{A0}:\n\(key.breakable) fin")
+        for text in ["", " ", "a\n\nb ", "Aujourd'hui, l'eau est froide.", "\(key)\n\(key)\n", "🥦 \(key)"] {
+            XCTAssertEqual(text.withBreakableKeys.replacingOccurrences(of: cut, with: ""), text)
+        }
+        XCTAssertEqual("Aujourd'hui, l'eau est froide.".withBreakableKeys, "Aujourd'hui, l'eau est froide.")
+        XCTAssertTrue("cheval-Bleu.nuage_72".looksLikeWords)
+        for secret in ["", "16xW-.6k5wA:9YNEjeAk", "motdepasse", "anticonstitutionnellement-et-vite"] {
+            XCTAssertFalse(secret.looksLikeWords, secret)
+        }
+    }
+
     // MARK: Générateur
 
     @MainActor

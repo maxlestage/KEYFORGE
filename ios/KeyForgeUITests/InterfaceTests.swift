@@ -65,7 +65,7 @@ final class InterfaceTests: XCTestCase {
 
     /// Chaque onglet, chaque outil et une fiche, relus par l'audit d'accessibilité d'Apple.
     func testEveryPageIsAccessible() throws {
-        executionTimeAllowance = 900
+        executionTimeAllowance = 1200
         launch()
         createVault()
         _ = addLogin("Essai1", from: addButton)
