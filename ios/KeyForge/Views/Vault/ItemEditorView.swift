@@ -323,6 +323,8 @@ private struct CustomFieldsSection: View {
                     AdaptiveRow(column: .leading) {
                         TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"), axis: .vertical)
                             .font(.subheadline.weight(.semibold))
+                            // Deux champs qui s'étirent dans une même ligne : sans cela, l'un écrase l'autre.
+                            .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 26) {
                             Button {
                                 field.isHidden.toggle()
@@ -347,6 +349,7 @@ private struct CustomFieldsSection: View {
                         SecretInput(title: title, hint: "Valeur", text: $field.value.value, allowsLines: true)
                     } else {
                         TextField(title, text: $field.value.value, prompt: .hint("Valeur"), axis: .vertical)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.vertical, 4)

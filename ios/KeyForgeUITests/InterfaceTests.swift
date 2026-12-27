@@ -191,13 +191,20 @@ final class InterfaceTests: XCTestCase {
             }
             if result.waitForExistence(timeout: 15) { return }
         }
-        let area = element.exists ? "\(element.frame), touchable : \(element.isHittable)" : "disparu"
+        let area = (try? element.snapshot().frame).map { "\($0)" } ?? "disparu"
         XCTFail("Après un toucher sur \(element) (\(area)), pas de \(result)", file: file, line: line)
     }
 
+    /// `isHittable` fait échouer le test sur un élément sans place à l'écran, pendant une transition : elle se
+    /// lit d'abord, d'une façon qui n'échoue pas.
     private func isTouchable(_ element: XCUIElement, within delay: TimeInterval) -> Bool {
-        let touchable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: element)
-        return XCTWaiter().wait(for: [touchable], timeout: delay) == .completed
+        let end = Date(timeIntervalSinceNow: delay)
+        repeat {
+            if let frame = try? element.snapshot().frame, !frame.isEmpty, app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)),
+               element.isHittable { return true }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        } while Date() < end
+        return false
     }
 
     private func type(_ value: String, in field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
