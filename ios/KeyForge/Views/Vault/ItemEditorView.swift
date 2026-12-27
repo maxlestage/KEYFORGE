@@ -319,26 +319,28 @@ private struct CustomFieldsSection: View {
                 let name = field.label.trimmed
                 let title = name.isEmpty ? "Valeur" : name
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack {
+                    // En très grand texte, le nom prend toute la largeur, et les boutons passent dessous.
+                    AdaptiveRow(column: .leading) {
                         TextField("Nom du champ", text: $field.label, prompt: .hint("Nom du champ"), axis: .vertical)
                             .font(.subheadline.weight(.semibold))
-                        Button {
-                            field.isHidden.toggle()
-                        } label: {
-                            Image(systemName: field.isHidden ? "lock.fill" : "lock.open")
-                                .foregroundStyle(field.isHidden ? Color.gold : Color.textSecondary)
-                                .tapTarget()
+                        HStack(spacing: 26) {
+                            Button {
+                                field.isHidden.toggle()
+                            } label: {
+                                Image(systemName: field.isHidden ? "lock.fill" : "lock.open")
+                                    .foregroundStyle(field.isHidden ? Color.gold : Color.textSecondary)
+                                    .tapTarget()
+                            }
+                            .accessibilityLabel(field.isHidden ? "Champ secret" : "Champ visible")
+                            .accessibilityHint(field.isHidden ? "Le montre sans attendre sur la fiche" : "Le masque sur la fiche")
+                            Button {
+                                let id = field.id
+                                fields.removeAll { $0.id == id }
+                            } label: {
+                                Image(systemName: "minus.circle.fill").foregroundStyle(Color.danger).tapTarget()
+                            }
+                            .accessibilityLabel(name.isEmpty ? "Retirer ce champ" : "Retirer le champ \(name)")
                         }
-                        .accessibilityLabel(field.isHidden ? "Champ secret" : "Champ visible")
-                        .accessibilityHint(field.isHidden ? "Le montre sans attendre sur la fiche" : "Le masque sur la fiche")
-                        Button {
-                            let id = field.id
-                            fields.removeAll { $0.id == id }
-                        } label: {
-                            Image(systemName: "minus.circle.fill").foregroundStyle(Color.danger).tapTarget()
-                        }
-                        .accessibilityLabel(name.isEmpty ? "Retirer ce champ" : "Retirer le champ \(name)")
-                        .padding(.leading, 18)
                     }
                     .buttonStyle(.borderless)
                     if field.isHidden {

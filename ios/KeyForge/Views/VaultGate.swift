@@ -195,9 +195,9 @@ struct ChoiceButtons: View {
         VStack(spacing: 12) {
             ForEach(Array(choices.enumerated()), id: \.element) { index, choice in
                 if index == 0 {
-                    button(choice).buttonStyle(EmberButtonStyle())
+                    button(choice) { Text(choice.label) }.buttonStyle(EmberButtonStyle())
                 } else {
-                    button(choice).buttonStyle(.bordered).tint(.ember)
+                    button(choice) { Text(choice.label).wideLabel() }.buttonStyle(.bordered).tint(.ember)
                 }
             }
         }
@@ -224,18 +224,18 @@ struct ChoiceButtons: View {
     }
 
     @ViewBuilder
-    private func button(_ choice: StartupChoice) -> some View {
+    private func button(_ choice: StartupChoice, @ViewBuilder label: () -> some View) -> some View {
         switch choice {
         case .exportReport:
-            ShareLink(item: diagnosis ?? "") { Text(choice.label).wideLabel() }
+            ShareLink(item: diagnosis ?? "", label: label)
                 .disabled(diagnosis == nil)
                 .accessibilityHint("Un texte sans titre, ni nom, ni secret")
         case .updateApp:
             if let store = URL(string: "itms-apps://apps.apple.com") {
-                Link(destination: store) { Text(choice.label).wideLabel() }
+                Link(destination: store, label: label)
             }
         default:
-            Button { select(choice) } label: { Text(choice.label).wideLabel() }
+            Button(action: { select(choice) }, label: label)
         }
     }
 

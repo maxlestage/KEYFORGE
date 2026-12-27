@@ -327,7 +327,7 @@ extension View {
 
     /// Le libellé d'un bouton bordé, sur toute la largeur : 44 points de haut avec son cadre.
     func wideLabel() -> some View {
-        frame(maxWidth: .infinity, minHeight: 30)
+        frame(maxWidth: .infinity, minHeight: 30).fixedSize(horizontal: false, vertical: true)
     }
 
     /// Le même, à la largeur de ses mots.
