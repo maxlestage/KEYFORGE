@@ -169,15 +169,16 @@ struct GeneratorView: View {
     /// Une liste défile dans une hauteur fixe : en ajouter un ne pousse pas le curseur sous le doigt.
     @ViewBuilder
     private var secretText: some View {
+        let title = ModePicker.title(of: model.secret.mode)
         switch model.secret.mode {
         case .recoveryCodes, .uuid:
             let lines = model.secret.value.value.components(separatedBy: "\n")
             ScrollView {
                 // Un texte par ligne : replié sur deux, chacun se distingue encore du suivant.
                 VStack(spacing: 10) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                         SecretText(
-                            value: line, font: secretFont, isAnimated: lines.count <= 4,
+                            value: line, name: lines.count > 1 ? "\(title) \(index + 1)" : title, font: secretFont, isAnimated: lines.count <= 4,
                             fitsLine: model.secret.mode == .uuid && lines.count > 1 && !typeSize.isAccessibilitySize
                         )
                     }
@@ -195,7 +196,9 @@ struct GeneratorView: View {
                 .opacity(mayHide ? 1 : 0)
                 .accessibilityHidden(!mayHide)
         default:
-            SecretText(value: model.secret.value.value, font: secretFont)
+            SecretText(
+                value: model.secret.value.value, name: title, isSpelled: model.secret.mode != .passphrase, font: secretFont
+            )
                 .frame(maxWidth: .infinity, minHeight: 90)
         }
     }
@@ -341,6 +344,7 @@ struct GeneratorView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(Color.textPrimary.opacity(0.85))
+                            .spoken(ModePicker.title(of: secret.mode), secret.value.value, isSpelled: secret.mode != .passphrase)
                         Spacer()
                         Circle()
                             .fill(secret.strength.level.color)

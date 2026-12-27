@@ -262,6 +262,10 @@ extension StrengthReading {
 /// symbols in pink. When it changes, it "decodes": random glyphs settle from left to right.
 struct SecretText: View {
     let value: String
+    /// Ce que c'est, pour VoiceOver, qui le dit avant de l'épeler.
+    let name: String
+    /// Une phrase de passe se lit mot à mot.
+    var isSpelled = true
     /// Des points à la place du secret : VoiceOver le dit au lieu de les compter.
     var isMasked = false
     var font: Font = .system(.title2, design: .monospaced).weight(.semibold)
@@ -287,7 +291,7 @@ struct SecretText: View {
         .minimumScaleFactor(isMasked ? 0.3 : fitsLine ? 0.7 : 1)
         .fixedSize(horizontal: false, vertical: true)
         // Pas de sélection : copié par le menu d'iOS, il échapperait à la politique du presse-papiers.
-        .accessibilityLabel(Text(isMasked ? "Masqué" : value))
+        .spoken(name, isMasked ? "Masqué" : value, isSpelled: isSpelled && !isMasked)
         .onAppear { shown = Array(value) }
         .onChange(of: value) { _, newValue in scramble(to: newValue) }
         .onDisappear { task?.cancel() }

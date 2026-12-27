@@ -11,6 +11,8 @@ struct ModePicker: View {
 
     private static let modes = secretModes()
 
+    static func title(of mode: SecretMode) -> String { modes.first { $0.mode == mode }?.title ?? "" }
+
     var body: some View {
         if typeSize.isAccessibilitySize { menu } else { grid }
     }
@@ -23,7 +25,7 @@ struct ModePicker: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Text(Self.modes.first { $0.mode == model.mode }?.title ?? "")
+                Text(Self.title(of: model.mode))
                     .font(.headline)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -33,7 +35,7 @@ struct ModePicker: View {
             .forgeCard(padding: 16)
         }
         .accessibilityLabel("Mode")
-        .accessibilityValue(Self.modes.first { $0.mode == model.mode }?.title ?? "")
+        .accessibilityValue(Self.title(of: model.mode))
     }
 
     private var grid: some View {

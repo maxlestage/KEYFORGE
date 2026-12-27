@@ -124,6 +124,7 @@ struct OneTimeCodeCard: View {
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .contentTransition(.numericText())
+            .accessibilityLabel(Text(code.value).speechSpellsOutCharacters())
     }
 
     private func countdown(to end: Date, period: TimeInterval) -> some View {

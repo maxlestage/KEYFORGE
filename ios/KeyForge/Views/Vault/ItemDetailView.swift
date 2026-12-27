@@ -434,7 +434,7 @@ struct RecoveryCodesCard: View {
                 Text(isShown ? code.code.value : String(repeating: "•", count: min(code.code.value.count, 12)))
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                     .foregroundStyle(isUsed ? Color.textSecondary : Color.textPrimary)
-                    .accessibilityLabel(isShown ? code.code.value : "Masqué")
+                    .spoken("Valeur du code \(index + 1)", isShown ? code.code.value : "Masqué", isSpelled: isShown)
                 if let usedAt = code.usedAt {
                     Text("Utilisé le \(usedAt.formatted(date: .abbreviated, time: .omitted))")
                         .font(.caption)

@@ -24,12 +24,12 @@ struct SecretField: View {
     private var plain: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                title
+                title.accessibilityHidden(true)
                 if field.isCode {
                     // Sans sélection, qui emporterait les coupures invisibles : le bouton copie la valeur.
-                    Text(field.value.value.breakable).accessibilityLabel(field.value.value)
+                    Text(field.value.value.breakable).spoken(field.label, field.value.value, isSpelled: true)
                 } else {
-                    Text(field.value.value).textSelection(.enabled)
+                    Text(field.value.value).textSelection(.enabled).spoken(field.label, field.value.value)
                 }
             }
             Spacer()
@@ -62,15 +62,16 @@ struct SecretField: View {
 
     private var secret: some View {
         VStack(alignment: .leading, spacing: 10) {
-            title
+            title.accessibilityHidden(true)
             Group {
                 if isShown, isLong {
                     Text(field.value.value)
                         .font(.system(.footnote, design: .monospaced))
+                        .spoken(field.label, field.value.value)
                 } else {
                     SecretText(
                         value: isShown ? field.value.value : String(repeating: "•", count: min(field.value.value.count, 24)),
-                        isMasked: !isShown, alignment: .leading
+                        name: field.label, isMasked: !isShown, alignment: .leading
                     )
                 }
             }

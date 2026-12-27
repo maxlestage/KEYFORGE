@@ -538,6 +538,13 @@ extension View {
     func inWell() -> some View {
         padding(12).frame(minHeight: 44).background(Color.well, in: RoundedRectangle(cornerRadius: 14))
     }
+
+    /// Une valeur du coffre pour VoiceOver : ce qu'elle est, puis son contenu, caractère par caractère si
+    /// `isSpelled`. Lue seule, elle ne dirait pas de quoi il s'agit.
+    func spoken(_ name: String, _ value: String, isSpelled: Bool = false) -> some View {
+        accessibilityLabel(name)
+            .accessibilityValue(isSpelled ? Text(value).speechSpellsOutCharacters() : Text(value))
+    }
 }
 
 /// Un menu de choix dans une carte, avec son nom : iOS n'y montrerait que la valeur choisie.

@@ -123,9 +123,9 @@ final class InterfaceTests: XCTestCase {
 
     /// Masqué d'abord, montré à la demande, et le bon.
     private func reveal(_ password: String) {
-        XCTAssertFalse(text(password).exists, "Le mot de passe se lit avant d'être demandé")
+        XCTAssertFalse(text(password).exists || secret(password).exists, "Le mot de passe se lit avant d'être demandé")
         tap(button("Afficher\u{A0}: Mot de passe"), until: button("Masquer\u{A0}: Mot de passe"))
-        XCTAssertTrue(text(password).waitForExistence(timeout: 10), "Le mot de passe affiché n'est pas celui enregistré")
+        XCTAssertTrue(secret(password).waitForExistence(timeout: 10), "Le mot de passe affiché n'est pas celui enregistré")
     }
 
     /// Ce qui ne s'entend pas, ou s'annonce pour autre chose, est un échec. Le reste s'écrit dans le journal :
@@ -151,6 +151,11 @@ final class InterfaceTests: XCTestCase {
 
     private func text(_ label: String) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// Un secret montré : son nom est l'étiquette, lui la valeur.
+    private func secret(_ value: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "value == %@", value)).firstMatch
     }
 
     private func element(_ name: String) -> XCUIElement {
