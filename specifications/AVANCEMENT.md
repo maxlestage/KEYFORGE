@@ -57,8 +57,7 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       secret à forger se lit en entier, et le site et le compte sont complets avant d'enregistrer.
 
 Au commit 7c38be4 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 368
-sont lancés dans l'app sur le simulateur, dont deux sautés et aucun en échec. Les 4 tests d'interface passent au
-commit db7f7cb ; ils sont en cours à celui-ci.
+sont lancés dans l'app sur le simulateur, dont deux sautés et aucun en échec, et 4 tests d'interface.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.
