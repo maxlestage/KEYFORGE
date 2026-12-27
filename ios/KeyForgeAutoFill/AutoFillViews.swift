@@ -163,16 +163,19 @@ private struct LockedView: View {
 
     private var title: String {
         switch request {
-        case .create: "Créer une passkey pour \(place.name ?? "ce site")"
-        case .signIn: "Se connecter à \(place.name ?? "ce site")"
+        case .create: "Créer une passkey pour\(site)"
+        case .signIn: "Se connecter à\(site)"
         default: "Coffre KeyForge verrouillé"
         }
     }
 
+    /// Le nom du site a sa ligne : au milieu d'une phrase, il se couperait en deux là où elle finit.
+    private var site: String { place.name.map { "\n" + $0 } ?? " ce site" }
+
     private var explanation: String {
         switch request {
         case .create(let creation):
-            "Compte\u{A0}: \(creation.request.username). La passkey est gardée dans votre coffre KeyForge et remplace le mot de passe sur ce site."
+            "Compte\u{A0}: \(creation.request.username)\nLa passkey est gardée dans votre coffre KeyForge et remplace le mot de passe sur ce site."
         case .signIn: "Confirmez pour utiliser votre passkey."
         case .save: "Déverrouillez-le pour enregistrer cet identifiant."
         case .configuration: "Déverrouillez-le pour proposer vos identifiants au-dessus du clavier."
