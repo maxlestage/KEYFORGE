@@ -25,7 +25,7 @@ final class InterfaceTests: XCTestCase {
         }
         tap(button("Commencer"), until: text("Votre coffre"))
         tap(button("Commencer"), until: text("Votre coffre est prêt"))
-        let password = addLogin("Essai1", from: button("Ajouter un identifiant"))
+        let password = addLogin("Essai1", from: addButton)
         reveal(password)
     }
 
@@ -33,14 +33,14 @@ final class InterfaceTests: XCTestCase {
     func testLockAndReopen() {
         let vault = launch()
         createVault()
-        let password = addLogin("Essai1", from: button("Ajouter un identifiant"))
+        let password = addLogin("Essai1", from: addButton)
 
-        tap(tab("Accueil"), until: button("Verrouiller le coffre"))
-        tap(button("Verrouiller le coffre"), until: text("Coffre verrouillé"))
+        tap(tab("Accueil"), until: lockButton)
+        tap(lockButton, until: text("Coffre verrouillé"))
         // Le temps que l'écran d'avant s'efface.
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element("Essai1"))
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "Un titre se lit coffre verrouillé")
-        tap(button("Ouvrir le coffre"), until: button("Verrouiller le coffre"))
+        tap(button("Ouvrir le coffre"), until: lockButton)
         tap(tab("Coffre"), until: element("Essai1"))
         tap(element("Essai1"), until: button("Afficher\u{A0}: Mot de passe"))
         reveal(password)
@@ -68,7 +68,7 @@ final class InterfaceTests: XCTestCase {
         executionTimeAllowance = 900
         launch()
         createVault()
-        _ = addLogin("Essai1", from: button("Ajouter un identifiant"))
+        _ = addLogin("Essai1", from: addButton)
         // Une page en défaut ne cache pas les suivantes.
         continueAfterFailure = true
         try audit("Fiche")
@@ -157,6 +157,14 @@ final class InterfaceTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
     }
 
+    // Le menu des raccourcis clavier tient à des boutons invisibles, du même nom que ceux-ci (Shortcuts.swift) :
+    // cherchés partout, ce sont eux qui répondent.
+    private var addButton: XCUIElement {
+        app.scrollViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Ajouter un identifiant")).firstMatch
+    }
+
+    private var lockButton: XCUIElement { app.navigationBars.buttons["Verrouiller le coffre"].firstMatch }
+
     private func tab(_ name: String) -> XCUIElement { app.tabBars.buttons[name].firstMatch }
 
     /// Le nom qu'iOS lui donne, quand il en donne un ; sinon le premier bouton de la barre.
@@ -179,13 +187,7 @@ final class InterfaceTests: XCTestCase {
                     // Sous la barre d'onglets, ou défilé trop loin.
                     if attempt == 1 { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
                 }
-                if isTouchable(element, within: 3) {
-                    element.tap()
-                } else if attempt == 2, app.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) {
-                    // À l'écran, mais XCUITest ne le croit pas : touché là où il est, comme le ferait un doigt.
-                    print("Toucher : \(element) touché à sa place, \(element.frame)")
-                    element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                }
+                if isTouchable(element, within: 3) { element.tap() }
             }
             if result.waitForExistence(timeout: 15) { return }
         }
