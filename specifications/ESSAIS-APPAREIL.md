@@ -6,7 +6,7 @@ indication ; dans l'ordre, compter une petite heure, plus l'attente d'iCloud.
 
 **Avant de commencer.** Dans l'app : *Outils → Récupération → Sauvegarder maintenant*, et ranger le fichier
 et sa phrase ailleurs que sur l'appareil. Essayer avec des identifiants inventés. Relever la version dans
-*Réglages → À propos → Version* : `2.0 (120)`, par exemple.
+*Réglages → À propos → Version* : `2.0 (121)`, par exemple.
 
 **Après chaque étape**, une ligne dans le tableau du bas : réussi, ou ce qui s'est passé à la place. Une étape
 qui échoue vaut une capture d'écran ; aucun vrai secret dessus.

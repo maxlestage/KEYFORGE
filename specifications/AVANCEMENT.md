@@ -52,10 +52,13 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
       que VoiceOver dit d'une valeur du coffre. Noms de champ entiers à la plus grande taille de texte.
 - [x] 14. Build TestFlight 120 (version 2.0, commit db7f7cb) envoyé le 27 décembre. Une adresse, une clé ou un
       mot de passe trop long pour sa ligne passe à la suivante sans tiret de coupure, qu'on aurait pu recopier.
+- [x] 15. Build TestFlight 121 (version 2.0, commit 7c38be4) envoyé le 27 décembre. Les écrans de l'extension de
+      remplissage sont capturés et relus comme ceux de l'app. Une adresse n'y prend plus de tiret, le type de
+      secret à forger se lit en entier, et le site et le compte sont complets avant d'enregistrer.
 
-Au commit db7f7cb : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 367
+Au commit 7c38be4 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 368
 sont lancés dans l'app sur le simulateur, dont deux sautés et aucun en échec. Les 4 tests d'interface passent au
-commit e490ee5, dont le code de l'app est le même.
+commit db7f7cb ; ils sont en cours à celui-ci.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.
