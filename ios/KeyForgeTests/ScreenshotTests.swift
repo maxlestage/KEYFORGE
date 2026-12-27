@@ -419,6 +419,74 @@ final class ScreenshotTests: XCTestCase {
         ])
     }
 
+    /// L'extension de remplissage : ce qu'iOS ouvre par-dessus Safari ou une app.
+    func testAutoFillExtension() async throws {
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "forge.options") }
+        let device = try FakeDevice(self), stage = Stage(device)
+        try await stage.vault.startNew()
+        _ = try await SampleVault.fill(stage.vault, for: self)
+        stage.vault.lock()
+        await stage.vault.refresh()
+        let fake = FakeExtension(device), bank = AutofillPlace(sites: ["https://banque.example/connexion"])
+        func model(_ request: AutoFillModel.Request) async -> AutoFillModel {
+            let model = AutoFillModel(desk: fake.desk())
+            model.start(request)
+            await eventually("la demande aboutit") {
+                model.phase == .answered || (model.phase != .unlocking && (model.phase != .locked || !fake.accepts))
+            }
+            return model
+        }
+        func screen(_ model: AutoFillModel) -> some View { AutoFillRootView(model: model) }
+
+        let creation = PasskeyCreation(
+            request: PasskeyRequest(
+                relyingParty: "banque.example", username: "ada@example.com", userHandle: Data([1]), algorithms: [-7]
+            ),
+            clientDataHash: Data(repeating: 2, count: 32)
+        )
+        let created = await model(.create(creation))
+        XCTAssertEqual(created.phase, .answered)
+        let demand = PasskeyDemand(relyingParty: "banque.example", clientDataHash: Data(repeating: 3, count: 32))
+        let list = await model(.list(bank, demand)), codes = await model(.codes(bank))
+        XCTAssertEqual([list.passkeys.count, list.list.suggested.count, codes.list.suggested.count], [1, 1, 1])
+        let unnamed = await model(.list(AutofillPlace(app: "Banque+"), nil))
+        let nothing = await model(.list(bank, nil))
+        nothing.search = "zzz"
+        let fresh = await model(.save(SaveRequest(
+            service: "nouveau.example", username: "ada@example.com", password: "Un-n0uveau!", title: nil
+        ), AutofillPlace(sites: ["nouveau.example"])))
+        let changed = await model(.save(SaveRequest(
+            service: "banque.example", username: "ada@example.com", password: "Un-n0uveau!", title: nil
+        ), bank))
+        let forge = await model(.insertText), vault = await model(.insertFromVault)
+        let ready = await model(.configuration)
+        let covered = await model(.list(bank, demand))
+        covered.hostBecame(.inactive)
+        let trouble = await model(.signIn(Data([1, 2]), demand))
+        XCTAssertEqual([list, codes, unnamed, nothing, fresh, changed, forge, vault, ready, covered].map(\.phase), Array(repeating: .ready, count: 10))
+        guard case .failed = trouble.phase else { return XCTFail("\(trouble.phase)") }
+        fake.accepts = false
+        let locked = await model(.list(bank, nil)), passkey = await model(.create(creation))
+        try await shoot(stage, [
+            shot("extension-verrouillee", screen(locked)), shot("extension-creer-passkey", screen(passkey)),
+            shot("extension-liste", screen(list)), shot("extension-codes", screen(codes)),
+            shot("extension-app-sans-site", screen(unnamed)), shot("extension-aucun-resultat", screen(nothing), styles: [.light]),
+            shot("extension-enregistrer", screen(fresh)), shot("extension-mettre-a-jour", screen(changed)),
+            shot("extension-forger", screen(forge)), shot("extension-depuis-le-coffre", screen(vault)),
+            shot("extension-prete", screen(ready)), shot("extension-cachee", screen(covered)), shot("extension-panne", screen(trouble)),
+        ])
+        try await shoot(stage, [
+            shot("extension-verrouillee", screen(locked), isLarge: true),
+            shot("extension-creer-passkey", screen(passkey), isLarge: true),
+            shot("extension-liste", screen(list), size: Self.tall, isLarge: true),
+            shot("extension-codes", screen(codes), isLarge: true),
+            shot("extension-mettre-a-jour", screen(changed), size: Self.tall, isLarge: true),
+            shot("extension-forger", screen(forge), size: Self.tall, isLarge: true),
+            shot("extension-prete", screen(ready), isLarge: true), shot("extension-cachee", screen(covered), isLarge: true),
+            shot("extension-panne", screen(trouble), isLarge: true),
+        ])
+    }
+
     /// Les rappels : coupés, activés, puis refusés par iOS.
     func testReminders() async throws {
         let stage = Stage(try FakeDevice(self), reminders: FakeReminders())

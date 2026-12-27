@@ -240,9 +240,12 @@ jobs:
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
-          perl -e 'alarm 60; exec @ARGV' xcrun simctl spawn "$UDID" \
-            defaults write com.apple.Accessibility ReduceMotionEnabled -bool true \
-            || echo "::warning::« Réduire les animations » n'a pas pu être activé."
+          # Le simulateur vient de démarrer : la première demande attend parfois longtemps.
+          for _ in 1 2; do
+            perl -e 'alarm 120; exec @ARGV' xcrun simctl spawn "$UDID" \
+              defaults write com.apple.Accessibility ReduceMotionEnabled -bool true && exit 0
+          done
+          echo "::warning::« Réduire les animations » n'a pas pu être activé."
 
       # Trois bornes : chaque test, l'étape, le job. Par xcodebuild seulement : simctl fige cette image.
       - name: Test the interface

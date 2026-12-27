@@ -365,6 +365,7 @@ struct RecoveryCodesCard: View {
     @Environment(VaultStore.self) private var vault
     @Environment(AppSettings.self) private var settings
     @Environment(ToastCenter.self) private var toasts
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// Quand les codes ont été montrés. `nil` : ils sont masqués.
     @State private var revealedAt: Date?
 
@@ -381,7 +382,7 @@ struct RecoveryCodesCard: View {
                 Text(left == 0 ? "Tous utilisés" : "\(left) sur \(codes.codes.count) encore valables")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(left == 0 ? Color.danger : left <= 2 ? Color.warning : Color.textSecondary)
-                    .multilineTextAlignment(.trailing)
+                    .multilineTextAlignment(typeSize.isAccessibilitySize ? .leading : .trailing)
             }
             if left == 0, !codes.codes.isEmpty {
                 Text("Demandez une nouvelle liste au service, puis remplacez celle-ci avec «\u{A0}Modifier\u{A0}».")

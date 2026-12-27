@@ -1,4 +1,8 @@
 import SwiftUI
+#if KEYFORGE_TESTS
+// Les tests compilent aussi ces écrans, pour les capturer : le reste leur vient de l'app.
+@testable import KeyForge
+#endif
 
 /// L'écran de l'extension, aux couleurs de la forge.
 struct AutoFillRootView: View {
@@ -510,12 +514,6 @@ private struct SaveView: View {
 }
 
 // MARK: Forger et insérer
-
-/// Les réglages partagés avec l'app vibrent ; ici non : l'extension ne sait pas si l'utilisateur l'a coupé.
-enum Haptics {
-    static func tap() {}
-    static func selection() {}
-}
 
 private struct ForgeInsertView: View {
     /// L'app qui demande est quittée : le secret forgé ne l'attend pas.
