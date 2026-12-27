@@ -41,8 +41,14 @@ une étape change d'état **pour l'utilisateur** (build TestFlight compris), y c
 - [x] 11. Build TestFlight 117 (version 2.0, commit f1cc317) envoyé le 24 décembre. Après les premiers essais du
       propriétaire : un réglage partout où un secret se forge, un texte du coffre à insérer dans n'importe quel
       champ, des phrases exactes, et tous les écrans de l'iPhone relus à la plus grande taille de texte ordinaire.
+- [x] 12. Build TestFlight 118 (version 2.0, commit 576d087) envoyé le 27 décembre. Le cahier des charges repris
+      point par point, iCloud gardé : échéances et rappels, profils et modèles, dossiers et étiquettes, projets
+      exportés chiffrés, clé de signature d'un contact, claviers tiers refusés, remplissage automatique couvert
+      pendant une capture. Relu en adversaire, et regardé en captures sur iPhone et sur iPad. Premier build livré
+      avec ses empreintes attestées, dans les versions publiées sur GitHub.
 
-898 tests passent dans l'espace de travail le 24 décembre.
+Au commit 576d087 : 944 tests passent dans l'espace de travail, plus 83 de compatibilité avec Brocolis, et 366
+dans l'app sur le simulateur, dont deux sautés.
 
 ## À faire
 Rien d'autre que ce qui revient au propriétaire.

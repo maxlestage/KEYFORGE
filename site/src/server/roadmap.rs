@@ -408,6 +408,46 @@ pub const ROADMAP: &[Entry] = &[
             "See your score, the state of your backups and the first thing to fix, right from the home screen.",
         ),
     },
+    Entry {
+        id: "own-settings",
+        state: State::Available,
+        icon: "dice",
+        title: ("Vos propres réglages", "Your own settings"),
+        text: (
+            "Gardez vos réglages du générateur sous un nom, et partez d'un modèle tout prêt pour une pièce d'identité, des coordonnées ou un compte bancaire.",
+            "Keep your generator settings under a name, and start from a ready-made template for an ID document, contact details or a bank account.",
+        ),
+    },
+    Entry {
+        id: "reminders",
+        state: State::Available,
+        icon: "sparkles",
+        title: ("Rappels d'échéance", "Expiry reminders"),
+        text: (
+            "Une notification quand un secret, une carte ou une clé arrive à échéance, sans jamais le nommer. Coupée par défaut.",
+            "A notification when a secret, a card or a key is about to expire, without ever naming it. Off by default.",
+        ),
+    },
+    Entry {
+        id: "keyboards",
+        state: State::Available,
+        icon: "eyeoff",
+        title: ("Claviers tiers refusés", "Third-party keyboards refused"),
+        text: (
+            "Dans KeyForge, seul le clavier d'iOS s'affiche\u{a0}: un clavier ajouté ne peut pas lire ce que vous tapez. Vous pouvez en décider autrement.",
+            "In KeyForge, only the iOS keyboard shows up: an added keyboard cannot read what you type. You can decide otherwise.",
+        ),
+    },
+    Entry {
+        id: "fingerprints",
+        state: State::Available,
+        icon: "shield",
+        title: ("Des versions vérifiables", "Verifiable versions"),
+        text: (
+            "Chaque version de test publie sur GitHub le code dont elle vient et ses empreintes, attestées par GitHub.",
+            "Each test version publishes on GitHub the code it comes from and its fingerprints, attested by GitHub.",
+        ),
+    },
 ];
 
 /// Les étapes avant la sortie sur l'App Store, dans l'ordre.

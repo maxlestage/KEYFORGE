@@ -1143,6 +1143,14 @@ fn changelog(l: Lang) -> Doc {
                             "iCloud sync, entry by entry, still optional. The vault's keys stay on the device.",
                         ),
                         t(
+                            "Vos propres profils de générateur, des modèles de fiche, et les QR codes lus aussi dans une image.",
+                            "Your own generator profiles, entry templates, and QR codes read from a picture too.",
+                        ),
+                        t(
+                            "Rappels d'échéance en option, claviers tiers refusés par défaut, et un remplissage automatique qui se couvre quand l'écran est enregistré.",
+                            "Optional expiry reminders, third-party keyboards refused by default, and an AutoFill screen that covers itself while the screen is recorded.",
+                        ),
+                        t(
                             "Cinq onglets sur iPhone\u{202f}; sur iPad, une barre latérale, avec la liste et la fiche côte à côte.",
                             "Five tabs on iPhone; on iPad, a sidebar, with the list and the entry side by side.",
                         ),
