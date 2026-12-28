@@ -49,7 +49,7 @@ jobs:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - &xcode
         name: Select the newest Xcode
@@ -186,7 +186,7 @@ jobs:
 
       - name: Upload the screenshots
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: KeyForge-captures
           path: ${{ runner.temp }}/captures
@@ -194,7 +194,7 @@ jobs:
 
       - name: Upload the test results
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: KeyForge-xcresult
           path: ${{ runner.temp }}/KeyForge.xcresult
@@ -212,7 +212,7 @@ jobs:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - *xcode
       - *coeur
 
@@ -282,7 +282,7 @@ jobs:
       # Une capture et l'arbre des éléments à l'endroit de l'échec.
       - name: Upload the interface test results
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: KeyForge-interface-xcresult
           path: ${{ runner.temp }}/Interface.xcresult
@@ -303,7 +303,7 @@ jobs:
       run:
         working-directory: ios
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - *xcode
       - *coeur
@@ -370,7 +370,7 @@ jobs:
 
       - name: Upload the simulator screenshot
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: KeyForge-simulator
           path: ${{ runner.temp }}/screens

@@ -49,7 +49,7 @@ jobs:
       run:
         working-directory: site
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
@@ -69,7 +69,7 @@ jobs:
     needs: check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
@@ -99,7 +99,7 @@ jobs:
           grep -q '"/KEYFORGE/pkg/keyforge_site.js' "$RUNNER_TEMP/dist/fr/index.html"
           grep -q '"start_url":"/KEYFORGE/fr/"' "$RUNNER_TEMP/dist/fr/manifest.webmanifest"
           ! grep -o 'href="/[^K]' "$RUNNER_TEMP/dist/fr/index.html"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: keyforge-site
           path: |
