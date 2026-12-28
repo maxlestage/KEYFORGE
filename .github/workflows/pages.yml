@@ -40,12 +40,12 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Adresse de GitHub Pages
         id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
@@ -63,7 +63,7 @@ jobs:
           ./target/release/keyforge-site export ../dist
           test -f ../dist/index.html && test -f ../dist/404.html && test -f ../dist/sw.js
           grep -q "\"$BASE_PATH/pkg/keyforge_site.js" ../dist/fr/index.html
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
 
@@ -77,6 +77,6 @@ jobs:
     steps:
       - name: Publier sur GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
       - name: Résumé
         run: echo "### 🚀 Publié sur [${{ steps.deployment.outputs.page_url }}](${{ steps.deployment.outputs.page_url }})" >> "$GITHUB_STEP_SUMMARY"
